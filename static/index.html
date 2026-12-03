@@ -1432,6 +1432,9 @@
     opacity: 1;
     transform: scale(1);
   }
+  /* Closing only fades the picker out; without this it stays in place,
+     invisible, and a later click there sets another todo's status. */
+  #status-picker:not(.visible) { pointer-events: none; }
   .sp-item {
     display: flex;
     flex-direction: column;
