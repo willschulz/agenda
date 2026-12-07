@@ -1690,6 +1690,9 @@
   /* The gap above a first child sits right under the parent's action
      buttons: keep its hit strip below that edge so it can't steal their clicks. */
   .todo-insert-gap[data-leading]::before { top: 0; height: 9px; }
+  /* The gap after a list's last item sits right above the Later… toggle (or
+     the card's bottom edge): keep its hit strip inside the last row. */
+  .todo-insert-gap[data-trailing]::before { top: -9px; height: 9px; }
   .todo-insert-gap:hover:not(.open)::after {
     content: "";
     position: absolute;
@@ -5184,7 +5187,7 @@ function renderCard(project) {
 
   // Main todo list
   const todoList = el('div', { class: 'todos' });
-  appendTodosWithInsertGaps(todoList, mainRoots, mainGroup, card, project);
+  appendTodosWithInsertGaps(todoList, mainRoots, mainGroup, card, project, null, true);
   card.appendChild(todoList);
   initSortable(todoList, mainGroup, card);
 
@@ -5208,7 +5211,7 @@ function renderCard(project) {
     ]);
     card.appendChild(toggleBtn);
     const list = el('div', { class: `followups-list ${isOpen ? 'open' : ''}` });
-    appendTodosWithInsertGaps(list, laterRoots, laterGroup, card, project);
+    appendTodosWithInsertGaps(list, laterRoots, laterGroup, card, project, null, true);
     card.appendChild(list);
     initSortable(list, laterGroup, card);
     // The Later… toggle is handled by the unified pointer tracker in initSortable
@@ -5913,8 +5916,10 @@ function findProjectById(projectId) {
  * Append todo nodes interleaved with clickable insert gaps between siblings.
  * With parentTodo (a sub-item list), a leading gap also sits between the
  * parent and its first child, so a new first child can be added there.
+ * With trailing (a card's top-level lists), a gap also follows the last item,
+ * for adding at the bottom or as a sub-item of the last item.
  */
-function appendTodosWithInsertGaps(container, nodes, group, card, project, parentTodo) {
+function appendTodosWithInsertGaps(container, nodes, group, card, project, parentTodo, trailing) {
   const list = nodes || [];
   list.forEach((node, i) => {
     if (project && (i > 0 || parentTodo)) {
@@ -5922,6 +5927,9 @@ function appendTodosWithInsertGaps(container, nodes, group, card, project, paren
     }
     container.appendChild(renderTodoNode(node, group, card));
   });
+  if (project && trailing && list.length) {
+    container.appendChild(renderInsertGap(project, card, list[list.length - 1], null, null));
+  }
 }
 
 function closeInsertGap(gap) {
@@ -5965,6 +5973,8 @@ function setInsertGapMode(gap, asChild) {
  *
  * A leading gap (prevTodo null) sits between parentTodo and its first child.
  * It has no child zone: the whole strip adds a new first child.
+ * A trailing gap (nextTodo null) follows the last item of a list: its sibling
+ * zone adds a new last item.
  */
 function renderInsertGap(project, card, prevTodo, nextTodo, parentTodo) {
   const leading = !prevTodo;
@@ -5977,6 +5987,7 @@ function renderInsertGap(project, card, prevTodo, nextTodo, parentTodo) {
   });
   gap.dataset.insertMode = 'sibling';
   if (leading) gap.dataset.leading = '1';
+  if (!nextTodo) gap.dataset.trailing = '1';
   gap.appendChild(el('span', {
     class: 'todo-insert-gap-plus',
     'aria-hidden': 'true',
@@ -6025,6 +6036,9 @@ function renderInsertGap(project, card, prevTodo, nextTodo, parentTodo) {
         parentId = parentTodo.id;
         displayOrder = nextTodo.display_order - 5;
         insertBeforeId = nextTodo.id;
+      } else if (!nextTodo) {
+        parentId = prevTodo.parent_id ?? null;
+        displayOrder = prevTodo.display_order + 5;
       } else {
         parentId = prevTodo.parent_id ?? null;
         displayOrder = Math.floor((prevTodo.display_order + nextTodo.display_order) / 2);
@@ -6052,7 +6066,7 @@ function renderInsertGap(project, card, prevTodo, nextTodo, parentTodo) {
               ? a.display_order - b.display_order
               : a.id - b.id);
         const sequence = [];
-        if (childMode) {
+        if (childMode || insertBeforeId == null) {
           for (const s of siblings) sequence.push(s);
           sequence.push(created);
         } else {
