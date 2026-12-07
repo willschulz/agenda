@@ -1687,6 +1687,9 @@
     height: 14px;
     cursor: pointer;
   }
+  /* The gap above a first child sits right under the parent's action
+     buttons: keep its hit strip below that edge so it can't steal their clicks. */
+  .todo-insert-gap[data-leading]::before { top: 0; height: 9px; }
   .todo-insert-gap:hover:not(.open)::after {
     content: "";
     position: absolute;
@@ -2104,7 +2107,9 @@
   .subtodo-toggle.open .chev { transform: rotate(90deg); }
   /* Collapsed by default; .open reveals children */
   .subtodos-wrap.collapsible { height: 0; overflow: hidden; }
-  .subtodos-wrap.collapsible.open { height: auto; }
+  /* Visible overflow when open, so the first child's drop line and the
+     leading insert gap's hover strip aren't clipped at the top edge. */
+  .subtodos-wrap.collapsible.open { height: auto; overflow: visible; }
   /* Progress ring on super-item (conic-gradient donut, mirrors header today-dot ring) */
   .subtodo-ring {
     position: relative;
@@ -4868,6 +4873,20 @@ function resolveDropTarget(card, x, y, ignoreItem) {
       return { kind: 'child', row: todoEl };
     }
 
+    if (band === 'after' && wrap && wrap.getBoundingClientRect().height > 0) {
+      // Children are showing right below this header, so "just below the
+      // header" means the top of that list: drop as the first child.
+      const subtodosEl = wrap.querySelector(':scope > .subtodos');
+      const firstChild = subtodosEl
+        ? Array.from(subtodosEl.children).find(n =>
+            n.classList && n.classList.contains('todo') &&
+            n.getClientRects().length > 0 &&
+            n !== ignoreItem && !(ignoreItem && ignoreItem.contains(n))
+          )
+        : null;
+      if (firstChild) return { kind: 'before', row: firstChild };
+    }
+
     return { kind: band, row: todoEl };
   }
 
@@ -5858,7 +5877,7 @@ function renderTodoNode(node, group, card) {
   {
     const subtodosContainer = el('div', { class: 'subtodos' });
     const project = findProjectById(Number(card.dataset.projectId));
-    appendTodosWithInsertGaps(subtodosContainer, node.children || [], group, card, project);
+    appendTodosWithInsertGaps(subtodosContainer, node.children || [], group, card, project, node);
     const hasChildren = node.children && node.children.length > 0;
     const isExpanded = hasChildren && state.subtodosExpanded.has(String(node.id));
     const wrapClasses = ['subtodos-wrap', ...(hasChildren ? ['collapsible'] : []), ...(isExpanded ? ['open'] : [])].join(' ');
@@ -5890,12 +5909,16 @@ function findProjectById(projectId) {
   return null;
 }
 
-/** Append todo nodes interleaved with clickable insert gaps between siblings. */
-function appendTodosWithInsertGaps(container, nodes, group, card, project) {
+/**
+ * Append todo nodes interleaved with clickable insert gaps between siblings.
+ * With parentTodo (a sub-item list), a leading gap also sits between the
+ * parent and its first child, so a new first child can be added there.
+ */
+function appendTodosWithInsertGaps(container, nodes, group, card, project, parentTodo) {
   const list = nodes || [];
   list.forEach((node, i) => {
-    if (i > 0 && project) {
-      container.appendChild(renderInsertGap(project, card, list[i - 1], node));
+    if (project && (i > 0 || parentTodo)) {
+      container.appendChild(renderInsertGap(project, card, i > 0 ? list[i - 1] : null, node, parentTodo));
     }
     container.appendChild(renderTodoNode(node, group, card));
   });
@@ -5905,8 +5928,8 @@ function closeInsertGap(gap) {
   if (!gap || !gap.classList.contains('open')) return;
   gap.classList.remove('open', 'child-mode');
   gap.dataset.insertMode = 'sibling';
-  gap.title = 'Add todo here';
-  gap.setAttribute('aria-label', 'Add todo between these items');
+  gap.title = gap.dataset.leading ? 'Add sub-item at the top' : 'Add todo here';
+  gap.setAttribute('aria-label', gap.dataset.leading ? 'Add sub-item at the top of this list' : 'Add todo between these items');
   gap.replaceChildren();
   gap.appendChild(el('span', {
     class: 'todo-insert-gap-plus',
@@ -5930,8 +5953,8 @@ function setInsertGapMode(gap, asChild) {
     gap.title = 'Add sub-item under the item above';
     gap.setAttribute('aria-label', 'Add sub-item under the item above');
   } else {
-    gap.title = 'Add todo here';
-    gap.setAttribute('aria-label', 'Add todo between these items');
+    gap.title = gap.dataset.leading ? 'Add sub-item at the top' : 'Add todo here';
+    gap.setAttribute('aria-label', gap.dataset.leading ? 'Add sub-item at the top of this list' : 'Add todo between these items');
   }
 }
 
@@ -5939,16 +5962,21 @@ function setInsertGapMode(gap, asChild) {
  * Thin hit-target between two sibling todos. Click opens an inline composer.
  * Left 2/3 inserts a sibling between neighbors; right 1/3 adds a last child
  * of the todo above. Keyboard Enter/Space always uses sibling mode.
+ *
+ * A leading gap (prevTodo null) sits between parentTodo and its first child.
+ * It has no child zone: the whole strip adds a new first child.
  */
-function renderInsertGap(project, card, prevTodo, nextTodo) {
+function renderInsertGap(project, card, prevTodo, nextTodo, parentTodo) {
+  const leading = !prevTodo;
   const gap = el('div', {
     class: 'todo-insert-gap',
     role: 'button',
     tabindex: '0',
-    title: 'Add todo here',
-    'aria-label': 'Add todo between these items',
+    title: leading ? 'Add sub-item at the top' : 'Add todo here',
+    'aria-label': leading ? 'Add sub-item at the top of this list' : 'Add todo between these items',
   });
   gap.dataset.insertMode = 'sibling';
+  if (leading) gap.dataset.leading = '1';
   gap.appendChild(el('span', {
     class: 'todo-insert-gap-plus',
     'aria-hidden': 'true',
@@ -5964,7 +5992,7 @@ function renderInsertGap(project, card, prevTodo, nextTodo) {
 
     const input = el('input', {
       type: 'text',
-      placeholder: asChild ? 'Add sub-item…' : 'Add todo here…',
+      placeholder: (asChild || leading) ? 'Add sub-item…' : 'Add todo here…',
       'aria-label': asChild ? 'Add sub-item under the item above' : 'Add todo here',
     });
 
@@ -5975,8 +6003,8 @@ function renderInsertGap(project, card, prevTodo, nextTodo) {
         return;
       }
       const isLong = rawInput.length > 60;
-      const forLater = !!prevTodo.for_later;
-      const childMode = !!asChild;
+      const forLater = !!(prevTodo || nextTodo).for_later;
+      const childMode = !!asChild && !leading;
       let parentId;
       let displayOrder;
       let insertBeforeId = null;
@@ -5993,6 +6021,10 @@ function renderInsertGap(project, card, prevTodo, nextTodo) {
         displayOrder = existingChildren.length
           ? existingChildren[existingChildren.length - 1].display_order + 5
           : 0;
+      } else if (leading) {
+        parentId = parentTodo.id;
+        displayOrder = nextTodo.display_order - 5;
+        insertBeforeId = nextTodo.id;
       } else {
         parentId = prevTodo.parent_id ?? null;
         displayOrder = Math.floor((prevTodo.display_order + nextTodo.display_order) / 2);
@@ -6073,7 +6105,7 @@ function renderInsertGap(project, card, prevTodo, nextTodo) {
 
   gap.addEventListener('mousemove', (e) => {
     if (gap.classList.contains('open')) return;
-    setInsertGapMode(gap, insertGapIsChildZone(gap, e.clientX));
+    setInsertGapMode(gap, !leading && insertGapIsChildZone(gap, e.clientX));
   });
   gap.addEventListener('mouseleave', () => {
     if (gap.classList.contains('open')) return;
@@ -6083,7 +6115,7 @@ function renderInsertGap(project, card, prevTodo, nextTodo) {
     if (gap.classList.contains('open')) return;
     e.preventDefault();
     e.stopPropagation();
-    openComposer(insertGapIsChildZone(gap, e.clientX));
+    openComposer(!leading && insertGapIsChildZone(gap, e.clientX));
   });
   gap.addEventListener('keydown', (e) => {
     if (gap.classList.contains('open')) return;
