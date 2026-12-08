@@ -408,6 +408,14 @@ final class MobileSyncController: ObservableObject {
         }
     }
 
+    /// Mark a day as flipped from its natural workday/weekend status (or
+    /// not), as a click on a Mac progress dot does.
+    func setDayOverride(date: String, overridden: Bool) {
+        submit(statusText: overridden ? "Changing the day…" : "Changing the day back…") {
+            try self.store.makeDayOverrideMutation(date: date, overridden: overridden)
+        }
+    }
+
     /// Push deferred store changes to the UI now, even mid-typing (used
     /// after the person's own edit, so it shows while the keyboard stays up).
     func refreshUI() {

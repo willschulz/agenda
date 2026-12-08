@@ -136,9 +136,79 @@ def apply_mutation(
     return result
 
 
+def apply_day_mutation(
+    conn: sqlite3.Connection,
+    *,
+    mutation: MutationProposal,
+) -> dict[str, Any]:
+    """Set one day's workday/holiday override from a phone, idempotently.
+
+    The proposal carries the desired state, {"overridden": bool}, not a
+    toggle, so a replay or a late duplicate can't flip the day back. Days
+    have no revisions: the last proposal applied wins.
+    """
+    date = mutation.entity_id
+    datetime.strptime(date, "%Y-%m-%d")  # ValueError on anything else
+    if mutation.operation is not MutationOperation.SCALAR_EDIT:
+        raise ValueError("day mutations are scalar edits")
+    payload = json.loads(mutation.proposed_payload or "{}")
+    overridden = payload["overridden"]
+    if not isinstance(overridden, bool):
+        raise ValueError("overridden must be a boolean")
+
+    fingerprint = fingerprint_mutation(mutation)
+    prior = conn.execute(
+        "SELECT fingerprint, result_json FROM sync_day_mutations WHERE mutation_id = ?",
+        (mutation.mutation_id,),
+    ).fetchone()
+    if prior is not None:
+        if prior["fingerprint"] == fingerprint:
+            return json.loads(prior["result_json"])
+        decision = ContractDecision(ContractOutcome.CONFLICT, "mutation_id_reuse")
+        return _result(mutation, fingerprint, decision)
+
+    if overridden:
+        conn.execute(
+            "INSERT OR IGNORE INTO day_overrides (date) VALUES (?)", (date,)
+        )
+    else:
+        conn.execute("DELETE FROM day_overrides WHERE date = ?", (date,))
+    result = _result(
+        mutation, fingerprint, ContractDecision(ContractOutcome.ACCEPT, "day_override")
+    )
+    conn.execute(
+        """
+        INSERT INTO sync_day_mutations (
+            mutation_id, fingerprint, device_id, date, payload_json,
+            result_json, received_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            mutation.mutation_id,
+            fingerprint,
+            mutation.device_id,
+            date,
+            json.dumps(mutation.__dict__, default=_json_default, sort_keys=True),
+            json.dumps(result, sort_keys=True),
+            _now(),
+        ),
+    )
+    return result
+
+
 def list_results(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_day_mutations'"
+    ).fetchone() is None:
+        rows = conn.execute(
+            "SELECT result_json FROM sync_results ORDER BY created_at, mutation_id"
+        ).fetchall()
+        return [json.loads(row["result_json"]) for row in rows]
     rows = conn.execute(
-        "SELECT result_json FROM sync_results ORDER BY created_at, mutation_id"
+        "SELECT result_json, created_at, mutation_id FROM sync_results "
+        "UNION ALL "
+        "SELECT result_json, received_at, mutation_id FROM sync_day_mutations "
+        "ORDER BY 2, 3"
     ).fetchall()
     return [json.loads(row["result_json"]) for row in rows]
 

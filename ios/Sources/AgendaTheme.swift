@@ -25,6 +25,7 @@ enum AgendaPalette {
     static let reviewBackground = dynamic(light: 0xFDF6E0, dark: 0x2A2008)
     static let reviewBar = dynamic(light: 0xC09400, dark: 0xC49020)
     static let blockerBackground = dynamic(light: 0xFFF3EF, dark: 0x2E1C19)
+    static let runningBackground = dynamic(light: 0xE8F8F8, dark: 0x0D2424)
 
     private static func dynamic(light: Int, dark: Int) -> Color {
         Color(

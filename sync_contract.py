@@ -35,6 +35,9 @@ class MutationOperation(str, Enum):
 class EntityKind(str, Enum):
     PROJECT = "project"
     TODO = "todo"
+    # A calendar day's workday/holiday override (entity_id: "YYYY-MM-DD").
+    # Not a board entity: no revisions, last write wins.
+    DAY = "day"
 
 
 class PriorMutation(str, Enum):

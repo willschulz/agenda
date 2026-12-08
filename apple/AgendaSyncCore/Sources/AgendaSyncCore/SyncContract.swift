@@ -22,6 +22,9 @@ public enum AgendaMutationOperation: String, Codable, Sendable {
 public enum AgendaContractEntityKind: String, Codable, Sendable {
     case project
     case todo
+    /// A calendar day's workday/holiday override (entity ID "YYYY-MM-DD").
+    /// Not a board entity: no revisions; the Mac applies the latest one.
+    case day
 }
 
 public enum AgendaPriorMutation: String, Codable, Sendable {

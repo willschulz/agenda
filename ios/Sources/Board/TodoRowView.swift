@@ -7,11 +7,14 @@ import SwiftUI
 struct AgendaStatusCheck: View {
     let todo: TodoViewValue
     let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
 
     var body: some View {
         ZStack {
             if let fill {
                 Circle().fill(fill)
+                    .opacity(todo.showsRunning && pulse ? 0.45 : 1)
                 mark
             } else {
                 Circle()
@@ -22,11 +25,28 @@ struct AgendaStatusCheck: View {
             }
         }
         .frame(width: size, height: size)
+        .onAppear { startPulse() }
+        .onChange(of: todo.showsRunning) { _, _ in startPulse() }
+    }
+
+    /// Running pulses, as on the Mac (not with Reduce Motion, and not under
+    /// UI tests, which wait for the app to stop animating).
+    private func startPulse() {
+        guard todo.showsRunning, !reduceMotion,
+              !UserDefaults.standard.bool(forKey: "AgendaNoPulse")
+        else {
+            pulse = false
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+            pulse = true
+        }
     }
 
     private var fill: Color? {
         if todo.completed { return AgendaPalette.green }
         if todo.inProgress { return AgendaPalette.inProgress }
+        if todo.showsRunning { return AgendaPalette.running }
         if todo.awaitingReview { return AgendaPalette.review }
         if todo.flagged { return AgendaPalette.flagged }
         return nil
@@ -36,6 +56,7 @@ struct AgendaStatusCheck: View {
         let symbol: String? =
             todo.completed ? "checkmark"
             : todo.inProgress ? "play.fill"
+            : todo.showsRunning ? "play"
             : todo.awaitingReview ? "star.fill"
             : todo.flagged ? "exclamationmark"
             : nil
@@ -43,7 +64,7 @@ struct AgendaStatusCheck: View {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.5, weight: .heavy))
                 .foregroundStyle(.white)
-                .offset(x: symbol == "play.fill" ? size * 0.04 : 0)
+                .offset(x: symbol.hasPrefix("play") ? size * 0.04 : 0)
         }
     }
 }
@@ -52,6 +73,7 @@ enum AgendaRowTint {
     static func bar(for todo: TodoViewValue) -> Color? {
         if todo.completed { return nil }
         if todo.inProgress { return AgendaPalette.inProgress }
+        if todo.showsRunning { return AgendaPalette.running }
         if todo.awaitingReview { return AgendaPalette.reviewBar }
         if todo.flagged { return AgendaPalette.flagged }
         return nil
@@ -60,6 +82,7 @@ enum AgendaRowTint {
     static func background(for todo: TodoViewValue) -> Color {
         if todo.completed { return AgendaPalette.elevated }
         if todo.inProgress { return AgendaPalette.inProgressBackground }
+        if todo.showsRunning { return AgendaPalette.runningBackground }
         if todo.awaitingReview { return AgendaPalette.reviewBackground }
         if todo.flagged { return AgendaPalette.flaggedBackground }
         return AgendaPalette.elevated
@@ -472,6 +495,7 @@ struct AgendaTodoRowView: View {
         var parts: [String] = []
         if todo.completed { parts.append("completed") }
         if todo.inProgress { parts.append("in progress") }
+        if todo.showsRunning { parts.append("an agent is working on it") }
         if todo.flagged { parts.append("flagged") }
         if todo.awaitingReview { parts.append("needs review") }
         if todo.isBlocker { parts.append("blocker") }

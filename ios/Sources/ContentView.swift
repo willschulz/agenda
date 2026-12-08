@@ -29,7 +29,7 @@ struct ContentView: View {
     var body: some View {
         let presentation = AgendaBoardPresentation(
             projects: sync.store.projects,
-            todos: sync.store.todos,
+            todos: Self.markRunning(sync.store.todos, sync.store.runningTodoIDs),
             boardOrderRows: sync.store.boardOrderRows,
             rowDefinitions: sync.store.rowDefinitions,
             now: Date(),
@@ -46,7 +46,11 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                AgendaTopBar(showMeetings: {
+                AgendaTopBar(history: AgendaProgressHistory(
+                    todos: sync.store.todos,
+                    projects: sync.store.projects,
+                    pointsEnabled: sync.store.pointsEnabled
+                ), showMeetings: {
                     meetingProjectID = nil
                     showingMeetings = true
                 })
@@ -181,16 +185,29 @@ struct ContentView: View {
 }
 
 /// The Mac's top bar: the serif wordmark, then a few round buttons.
+extension ContentView {
+    static func markRunning(_ todos: [TodoViewValue], _ running: Set<String>) -> [TodoViewValue] {
+        guard !running.isEmpty else { return todos }
+        return todos.map { todo in
+            guard running.contains(todo.id) else { return todo }
+            var value = todo
+            value.running = true
+            return value
+        }
+    }
+}
+
 struct AgendaTopBar: View {
     @EnvironmentObject private var sync: MobileSyncController
+    /// Finished work by day, for the progress dots that lead the bar (in
+    /// place of a title, as the Mac's header has its dots).
+    let history: AgendaProgressHistory
     let showMeetings: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("Agenda")
-                .font(.system(size: 24, weight: .semibold, design: .serif))
-                .foregroundStyle(AgendaPalette.text)
-            Spacer(minLength: 8)
+            AgendaProgressDots(history: history)
+                .frame(maxWidth: .infinity)
             Button(action: showMeetings) {
                 Image(systemName: "waveform.and.mic")
                     .agendaRoundButton()

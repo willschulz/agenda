@@ -373,19 +373,45 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     /// Whether the Mac uses effort points. Optional: older snapshots omit it,
     /// and clients then treat points as on. Stored efforts are never dropped.
     public let pointsEnabled: Bool?
+    /// The Mac's daily goal in points (or tasks, with points off), for the
+    /// progress dots. Optional: older snapshots omit it.
+    public let dailyGoal: Int?
+    /// Dates ("YYYY-MM-DD") whose workday/holiday status is flipped from
+    /// the natural weekday/weekend one. Optional: older snapshots omit it.
+    public let dayOverrides: [String]?
+    /// Open todos an agent is working on right now. Carried here, not on
+    /// the todos, so starting or stopping never changes a todo's revision.
+    public let runningTodoIDs: [String]?
 
     public init(
         schemaVersion: Int = agendaContractSchemaVersion,
         generatedAt: String,
         rows: [String: [String]],
         rowDefinitions: [AgendaRowDefinition]? = nil,
-        pointsEnabled: Bool? = nil
+        pointsEnabled: Bool? = nil,
+        dailyGoal: Int? = nil,
+        dayOverrides: [String]? = nil,
+        runningTodoIDs: [String]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
         self.rows = rows
         self.rowDefinitions = rowDefinitions
         self.pointsEnabled = pointsEnabled
+        self.dailyGoal = dailyGoal
+        self.dayOverrides = dayOverrides
+        self.runningTodoIDs = runningTodoIDs
+    }
+
+    /// Whether two snapshots say the same thing (ignoring when each was
+    /// generated): the Mac republishes only when this is false.
+    public func hasSameContent(as other: AgendaBoardOrderSnapshot) -> Bool {
+        rows == other.rows
+            && rowDefinitions == other.rowDefinitions
+            && pointsEnabled == other.pointsEnabled
+            && dailyGoal == other.dailyGoal
+            && dayOverrides == other.dayOverrides
+            && runningTodoIDs == other.runningTodoIDs
     }
 
     enum CodingKeys: String, CodingKey {
@@ -394,6 +420,9 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         case rows
         case rowDefinitions = "row_definitions"
         case pointsEnabled = "points_enabled"
+        case dailyGoal = "daily_goal"
+        case dayOverrides = "day_overrides"
+        case runningTodoIDs = "running_todo_ids"
     }
 }
 

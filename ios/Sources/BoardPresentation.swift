@@ -79,6 +79,11 @@ struct TodoViewValue: Identifiable, Hashable {
     var notes: [AgendaNote] = []
     /// Someone other than the user who is responsible ("" = the user).
     var owner: String = ""
+    /// An agent is working on it right now (from the Mac's board order).
+    var running: Bool = false
+
+    /// What the row shows, in the Mac's order of precedence.
+    var showsRunning: Bool { running && !inProgress && !completed }
 }
 
 struct AgendaTodoEditValues: Hashable {

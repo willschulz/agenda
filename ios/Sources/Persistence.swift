@@ -181,6 +181,15 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     @Published private(set) var rowDefinitions: [AgendaRowDefinition]?
     /// Effort points are shown unless the Mac has switched them off.
     @Published private(set) var pointsEnabled = true
+    /// The Mac's daily goal, for the progress dots.
+    @Published private(set) var dailyGoal = 10
+    /// Days flipped from their natural workday/weekend status on the Mac.
+    @Published private(set) var dayOverrides = Set<String>()
+    /// Open todos an agent is working on right now.
+    @Published private(set) var runningTodoIDs = Set<String>()
+    /// Day overrides sent from this phone and not yet shown back by the
+    /// Mac: date to the desired state.
+    @Published private(set) var pendingDayOverrides: [String: Bool] = [:]
     @Published private(set) var heldDeletionBatch: AgendaHeldDeletionBatch?
 
     private let container: ModelContainer
@@ -241,6 +250,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         }
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         upsertMetadata(key: key, value: data)
+        publishBoardOrder(snapshot)
+        reconcilePendingDays(snapshot: snapshot)
+        try? context.save()
+    }
+
+    private func publishBoardOrder(_ snapshot: AgendaBoardOrderSnapshot) {
         if boardOrderRows != snapshot.rows {
             boardOrderRows = snapshot.rows
         }
@@ -250,7 +265,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if pointsEnabled != (snapshot.pointsEnabled ?? true) {
             pointsEnabled = snapshot.pointsEnabled ?? true
         }
-        try? context.save()
+        let goal = max(1, snapshot.dailyGoal ?? 10)
+        if dailyGoal != goal { dailyGoal = goal }
+        let overrides = Set(snapshot.dayOverrides ?? [])
+        if dayOverrides != overrides { dayOverrides = overrides }
+        let running = Set(snapshot.runningTodoIDs ?? [])
+        if runningTodoIDs != running { runningTodoIDs = running }
     }
 
     private func reloadBoardOrder() {
@@ -262,15 +282,48 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             ),
             snapshot.schemaVersion == agendaContractSchemaVersion
         else { return }
-        if boardOrderRows != snapshot.rows {
-            boardOrderRows = snapshot.rows
+        publishBoardOrder(snapshot)
+    }
+
+    // MARK: Day overrides from the phone
+
+    /// Ask the Mac to mark `date` ("YYYY-MM-DD") as flipped from its
+    /// natural workday/weekend status (or not). Desired state, so a
+    /// duplicate delivery can't flip it back.
+    func makeDayOverrideMutation(date: String, overridden: Bool) throws -> CKRecord {
+        try prepareMutation(
+            entityID: date,
+            operation: .scalarEdit,
+            baseRevision: 0,
+            proposedPayload: canonicalJSON(["overridden": overridden]),
+            entityKind: .day
+        )
+    }
+
+    /// A day change stays pending until the Mac's board order shows it, or
+    /// until a board order arrives after the Mac accepted it (someone may
+    /// have flipped the day back on the Mac meanwhile).
+    private func reconcilePendingDays(snapshot: AgendaBoardOrderSnapshot) {
+        let shown = Set(snapshot.dayOverrides ?? [])
+        for proposal in pendingMutations() where proposal.entityKind == .day {
+            let wanted = Self.dayOverrideValue(proposal)
+            let accepted = metadataValue(
+                key: "day-mutation-accepted-\(proposal.mutationID)"
+            ) != nil
+            if wanted == shown.contains(proposal.entityID) || accepted {
+                clearPendingMutationMetadata(mutationID: proposal.mutationID)
+                deleteMetadata(key: "day-mutation-accepted-\(proposal.mutationID)")
+            }
         }
-        if rowDefinitions != snapshot.rowDefinitions {
-            rowDefinitions = snapshot.rowDefinitions
-        }
-        if pointsEnabled != (snapshot.pointsEnabled ?? true) {
-            pointsEnabled = snapshot.pointsEnabled ?? true
-        }
+        reloadPublishedValues()
+    }
+
+    static func dayOverrideValue(_ proposal: AgendaMutationProposal) -> Bool? {
+        guard
+            let data = proposal.proposedPayload?.data(using: .utf8),
+            let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return payload["overridden"] as? Bool
     }
 
     func saveEngineState(
@@ -1262,6 +1315,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     title: todo.text,
                     projectName: projectByID[todo.projectStableID]?.name
                 )
+            case .day:
+                return nil
             }
         }
         .sorted {
@@ -1363,6 +1418,19 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     }
 
     private func reconcilePending(result: AgendaMutationResultRecord) {
+        if result.outcome == .accept || result.outcome == .idempotent,
+           let proposalData = metadataValue(key: "pending-mutation-\(result.mutationID)"),
+           let proposal = try? JSONDecoder().decode(
+               AgendaMutationProposal.self, from: proposalData
+           ),
+           proposal.entityKind == .day {
+            // Cleared by the next board order (reconcilePendingDays).
+            upsertMetadata(
+                key: "day-mutation-accepted-\(result.mutationID)",
+                value: Data([1])
+            )
+            return
+        }
         guard
             result.outcome == .accept || result.outcome == .idempotent,
             let requiredRevision = result.canonicalRevision,
@@ -1792,14 +1860,28 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             pending.filter { $0.entityKind == .project }.map(\.entityID)
         )
         var nextPendingTodoIDs = Set(
-            pending.filter { $0.entityKind != .project }.map(\.entityID)
+            pending.filter { $0.entityKind == .todo || $0.entityKind == nil }
+                .map(\.entityID)
         )
+        var nextPendingDays: [String: Bool] = [:]
+        for mutation in pending.sorted(by: {
+            (observedAt[$0.mutationID] ?? .distantPast)
+                < (observedAt[$1.mutationID] ?? .distantPast)
+        }) where mutation.entityKind == .day {
+            if let value = Self.dayOverrideValue(mutation) {
+                nextPendingDays[mutation.entityID] = value
+            }
+        }
+        if pendingDayOverrides != nextPendingDays {
+            pendingDayOverrides = nextPendingDays
+        }
         let nextPendingCreateTodoIDs = Set(
             pending.filter {
                 $0.entityKind == .todo && $0.operation == .create
             }.map(\.entityID)
         )
         for mutation in pending {
+            if mutation.entityKind == .day { continue }
             if mutation.operation == .delete {
                 var suppressed = Set([mutation.entityID])
                 var changed = true
