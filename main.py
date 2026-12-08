@@ -37,6 +37,7 @@ import claude_statusline_setup
 import db
 import insights as native_insights
 import meetings
+import meeting_drop
 import sync_recovery
 import sync_tombstones
 import todo_structure
@@ -2577,6 +2578,223 @@ async def import_meeting(payload: MeetingImport):
         "chosen_by": chosen_by,
         "project_id": row["id"] if row is not None else None,
     }
+
+
+# ---------------------------------------------------------------------------
+# API: meeting files dropped on a project card
+# ---------------------------------------------------------------------------
+
+# Drops in progress: id -> (project id, folder, title, date). A drop lives
+# only while its files upload; the folder on disk is what persists.
+_meeting_drops: dict[str, dict[str, Any]] = {}
+_meeting_drop_tasks: set[asyncio.Task] = set()
+MEETING_SUMMARY_TIMEOUT_SECONDS = 150
+
+
+class MeetingDropStart(BaseModel):
+    names: list[str] = Field(default_factory=list, max_length=500)
+    last_modified: Optional[float] = None
+
+
+def _project_meetings_root(project_id: int) -> tuple[Any, Path, str]:
+    conn = db.get_conn()
+    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    try:
+        paths = json.loads(row["paths_json"] or "[]")
+    except Exception:
+        paths = []
+    root, chosen_by = meetings.resolve_root(
+        paths if isinstance(paths, list) else [], row["name"]
+    )
+    return row, root, chosen_by
+
+
+def _meeting_drop(project_id: int, drop_id: str) -> dict[str, Any]:
+    drop = _meeting_drops.get(drop_id)
+    if drop is None or drop["project_id"] != project_id:
+        raise HTTPException(status_code=404, detail="unknown drop")
+    return drop
+
+
+@app.post("/api/projects/{project_id}/meeting-drop", status_code=201)
+async def start_meeting_drop(project_id: int, payload: MeetingDropStart):
+    """Start filing files dropped on a project card; returns the folder."""
+    _, root, chosen_by = _project_meetings_root(project_id)
+    title, when = meeting_drop.guess_title_and_date(
+        payload.names, payload.last_modified
+    )
+    try:
+        folder = meeting_drop.create_folder(root, title, when)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=507, detail=f"could not create a folder in {root}: {exc}"
+        )
+    drop_id = uuid.uuid4().hex
+    _meeting_drops[drop_id] = {
+        "project_id": project_id,
+        "folder": folder,
+        "title": title,
+        "date": when,
+    }
+    return {
+        "drop_id": drop_id,
+        "folder": str(folder),
+        "title": title,
+        "chosen_by": chosen_by,
+    }
+
+
+@app.put("/api/projects/{project_id}/meeting-drop/{drop_id}/files")
+async def upload_meeting_drop_file(
+    project_id: int, drop_id: str, request: Request, path: str = Query(...)
+):
+    """Write one dropped file (the raw request body) into the drop folder."""
+    drop = _meeting_drop(project_id, drop_id)
+    try:
+        rel = meeting_drop.safe_relative(path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    folder: Path = drop["folder"]
+    target = folder.joinpath(*rel.parts)
+    partial = target.with_name(target.name + ".part")
+    size = 0
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            raise HTTPException(status_code=409, detail="file already uploaded")
+        with partial.open("wb") as handle:
+            async for chunk in request.stream():
+                handle.write(chunk)
+                size += len(chunk)
+        os.replace(partial, target)
+    except OSError as exc:
+        partial.unlink(missing_ok=True)
+        raise HTTPException(status_code=507, detail=f"could not write {rel}: {exc}")
+    return {"path": rel.as_posix(), "size": size}
+
+
+async def _summarize_meeting_material(
+    analysis: "meeting_drop.Analysis",
+) -> tuple[Optional[str], Optional[str]]:
+    """(summary, reason it's missing). Apple's on-device model only."""
+    if _local_ai_availability.get("status") != "available":
+        return None, "Apple Intelligence isn't available on this Mac"
+    material = analysis.material()
+    if not material.strip():
+        return None, "nothing readable to summarize (no transcript or notes)"
+    context = analysis.title
+    people = [s["name"] for s in analysis.speakers()]
+    if people:
+        context += " — participants: " + ", ".join(people)
+    pieces = meeting_drop.chunks(material)
+    if len(pieces) == 1:
+        # Short meeting: summarize the material itself, not bullets of it.
+        result = await _invoke_local_ai(
+            {
+                "operation": "summarize",
+                "mode": "combine",
+                "text": pieces[0],
+                "context": context,
+            },
+            timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
+        )
+        if result.get("status") == "ok" and result.get("summary"):
+            return str(result["summary"]).strip(), None
+    partials: list[str] = []
+    for piece in pieces:
+        result = await _invoke_local_ai(
+            {
+                "operation": "summarize",
+                "mode": "chunk",
+                "text": piece,
+                "context": context,
+            },
+            timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
+        )
+        if result.get("status") == "ok" and result.get("summary"):
+            partials.append(str(result["summary"]).strip())
+    if not partials:
+        return None, "the on-device model couldn't summarize this material"
+    if len(partials) == 1:
+        combined_input = partials[0]
+    else:
+        combined_input = "\n\n".join(
+            f"Part {i + 1} of {len(partials)}:\n{p}" for i, p in enumerate(partials)
+        )
+    result = await _invoke_local_ai(
+        {
+            "operation": "summarize",
+            "mode": "combine",
+            "text": combined_input[:9000],
+            "context": context,
+        },
+        timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
+    )
+    if result.get("status") == "ok" and result.get("summary"):
+        return str(result["summary"]).strip(), None
+    return "\n\n".join(partials), None
+
+
+async def _finish_meeting_drop(drop: dict[str, Any]) -> None:
+    folder: Path = drop["folder"]
+    try:
+        analysis = await asyncio.to_thread(
+            meeting_drop.analyze, folder, drop["title"], drop["date"]
+        )
+        summary, reason = await _summarize_meeting_material(analysis)
+        markdown = meeting_drop.render_summary(analysis, folder, summary, reason)
+        await asyncio.to_thread(
+            (folder / meeting_drop.SUMMARY_FILE).write_text, markdown, "utf-8"
+        )
+        text = meeting_drop.note_text(analysis, folder, summary)
+    except Exception as exc:  # the files are safe on disk; say so in the note
+        log.warning("meeting drop summary failed: %s", exc)
+        text = (
+            f"Meeting files filed: {drop['title']} in {folder}. "
+            f"Couldn't summarize them: {exc}"
+        )
+    conn = db.get_conn()
+    row = conn.execute(
+        "SELECT notes FROM projects WHERE id = ?", (drop["project_id"],)
+    ).fetchone()
+    if row is None:
+        return
+    now = _now()
+    try:
+        existing = json.loads(row["notes"] or "[]")
+        if not isinstance(existing, list):
+            existing = []
+    except Exception:
+        existing = []
+    conn.execute(
+        "UPDATE projects SET notes = ?, updated_at = ? WHERE id = ?",
+        (json.dumps([note_entry(text, "human", now)] + existing), now, drop["project_id"]),
+    )
+    _notify_change()
+
+
+@app.post("/api/projects/{project_id}/meeting-drop/{drop_id}/finish", status_code=202)
+async def finish_meeting_drop(project_id: int, drop_id: str):
+    """All files are in: summarize them and add the project note (async)."""
+    drop = _meeting_drop(project_id, drop_id)
+    _meeting_drops.pop(drop_id, None)
+    folder: Path = drop["folder"]
+    files = [
+        p for p in folder.rglob("*")
+        if p.is_file() and not p.name.endswith(".part")
+    ]
+    if not files:
+        try:
+            folder.rmdir()
+        except OSError:
+            pass
+        raise HTTPException(status_code=422, detail="no files were uploaded")
+    task = asyncio.create_task(_finish_meeting_drop(drop))
+    _meeting_drop_tasks.add(task)
+    task.add_done_callback(_meeting_drop_tasks.discard)
+    return {"folder": str(folder), "files": len(files), "title": drop["title"]}
 
 
 # ---------------------------------------------------------------------------

@@ -13,6 +13,9 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `POST` | `/api/todos/<id>/notes` | Append a todo lab note |
 | `POST` | `/api/projects/<id>/notes` | Append a project lab-note rollup |
 | `POST` | `/api/meetings/import` | File a meeting transcript from Agenda for iPhone into its project's `meetings/` folder (used by the Mac app) |
+| `POST` | `/api/projects/<id>/meeting-drop` | Start filing files dropped on a project card (`{"names": [...], "last_modified": ms}`); returns `drop_id` and the folder |
+| `PUT` | `/api/projects/<id>/meeting-drop/<drop_id>/files?path=<relative path>` | Upload one dropped file as the raw request body |
+| `POST` | `/api/projects/<id>/meeting-drop/<drop_id>/finish` | Summarize the dropped files (on-device model when available) into `summary.md` and a project lab note |
 | `POST` | `/api/todos` | Create a todo or review handoff |
 | `POST` | `/api/todos/reorder` | Reorder or reparent todos |
 | `PATCH` | `/api/projects/<id>` | Update project northstars or paths |

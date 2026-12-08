@@ -83,6 +83,7 @@ public struct LocalAIResponse: Codable, Equatable {
     public let insights: [NativeInsightDraft]?
     public let provider: String?
     public let reason: String?
+    public let summary: String?
 
     enum CodingKeys: String, CodingKey {
         case status
@@ -90,6 +91,7 @@ public struct LocalAIResponse: Codable, Equatable {
         case insights
         case provider
         case reason
+        case summary
     }
 
     public init(
@@ -97,13 +99,15 @@ public struct LocalAIResponse: Codable, Equatable {
         title: String? = nil,
         insights: [NativeInsightDraft]? = nil,
         provider: String? = nil,
-        reason: String? = nil
+        reason: String? = nil,
+        summary: String? = nil
     ) {
         self.status = status
         self.title = title
         self.insights = insights
         self.provider = provider
         self.reason = reason
+        self.summary = summary
     }
 }
 
@@ -472,4 +476,82 @@ public enum LocalTitleGenerator {
         }
     }
     #endif
+}
+
+
+/// Summarizes meeting material (transcript, notes, chat) on device. The
+/// server sends long meetings in pieces ("chunk") and then combines the
+/// piece summaries ("combine"), because the on-device model's context is
+/// small.
+public enum LocalMeetingSummarizer {
+    public static func generate(
+        mode: String,
+        text: String,
+        context: String?
+    ) async -> LocalAIResponse {
+        let availability = LocalTitleGenerator.availability()
+        guard availability.status == "available" else { return availability }
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            let about = (context?.isEmpty == false) ? "Meeting: \(context!)\n\n" : ""
+            let task: String
+            if mode == "combine" {
+                task = """
+                Below is a meeting (a transcript, notes, or summaries of its \
+                consecutive parts). Write the summary: first a 2-3 sentence \
+                overview of what the meeting was about and what was \
+                concluded, naming the main decision. Then a line \
+                "Decisions:" with bullets for what the group agreed, and a \
+                line "Action items:" with bullets for tasks someone took on, \
+                naming who. Don't repeat an item in both lists. Leave a \
+                section out if there is nothing for it.
+                """
+            } else {
+                task = """
+                Below is part of a meeting transcript or meeting notes. \
+                Summarize it in at most 6 short bullet points: topics \
+                discussed, findings, decisions, and action items with the \
+                person responsible.
+                """
+            }
+            do {
+                let session = LanguageModelSession(
+                    model: SystemLanguageModel.default,
+                    instructions: """
+                    You summarize work meetings for the participants' own \
+                    notes. Be factual and concise. Use only what the text \
+                    says; never invent names, numbers, decisions or dates. \
+                    Write plain text with "- " bullets, no headings.
+                    """
+                )
+                let options = GenerationOptions(
+                    sampling: .greedy,
+                    temperature: 0,
+                    maximumResponseTokens: mode == "combine" ? 500 : 300
+                )
+                let response = try await session.respond(
+                    to: "\(about)\(task)\n\n---\n\(text)",
+                    options: options
+                )
+                let summary = response.content
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !summary.isEmpty else {
+                    return LocalAIResponse(status: "error", reason: "empty-summary")
+                }
+                return LocalAIResponse(
+                    status: "ok",
+                    provider: "apple-foundation-models",
+                    summary: summary
+                )
+            } catch {
+                return LocalAIResponse(
+                    status: "error",
+                    provider: "apple-foundation-models",
+                    reason: "generation-failed: \(error.localizedDescription)"
+                )
+            }
+        }
+        #endif
+        return LocalAIResponse(status: "unavailable", reason: "os-unsupported")
+    }
 }

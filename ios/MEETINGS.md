@@ -111,3 +111,17 @@ In a Debug build in the simulator, launch arguments load a fixture:
 `-AgendaOpenMeetings YES -AgendaMeetingFixture /path/to/audio.wav
 -AgendaMeetingEnrollFixture /path/to/enroll.wav -AgendaOpenFirstMeeting YES`.
 Keep fixtures outside `~/Documents`.
+
+## Meeting files dropped on the Mac board
+
+Drag files or a folder (a Zoom recording folder, a `.vtt` transcript, chat,
+notes) onto a project card's header in Agenda for Mac. The header outlines
+while files are over it. The files are copied into the same `meetings/`
+folder as above, under `<date>_<title>/`, and Agenda writes `summary.md`
+(overview, decisions, action items, who spoke, file list) and adds a project
+note. Zoom folder and file names give the title and time. The summary comes
+from Apple's on-device model when Apple Intelligence is on; without it the
+note still lists participants, talk time and the files. Readable formats:
+WebVTT/SRT transcripts (Zoom's "Name: text" speaker prefix or `<v Name>`
+tags), Zoom's `closed_caption.txt`, Zoom chat files, and `.txt`/`.md`
+notes. Audio and video are stored but not transcribed.

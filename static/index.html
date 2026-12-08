@@ -1002,6 +1002,14 @@
     background: var(--bg-row);
   }
 
+  /* Files dragged over a project header: the header is a drop zone for
+     meeting files (Zoom recordings, transcripts, notes). Nothing shows
+     until files are dragged. */
+  .card-header.file-drop-target {
+    outline: 2px dashed var(--accent);
+    outline-offset: -4px;
+    background: var(--accent-soft);
+  }
   .card-header {
     position: relative;
     padding: 16px 16px 10px;
@@ -3613,6 +3621,132 @@ async function api(method, path, body) {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Meeting files dropped on a project header
+// ---------------------------------------------------------------------------
+// Drag files or a folder (a Zoom recording folder, a transcript, notes) onto
+// a project card's header. They're copied into the project's meetings
+// folder, and the server adds a lab note summarizing them.
+
+let _meetingDropTarget = null;
+let _meetingDropBusy = false;
+
+function _dragHasFiles(e) {
+  const types = e.dataTransfer ? Array.from(e.dataTransfer.types || []) : [];
+  return types.includes('Files');
+}
+
+function _meetingDropHeader(target) {
+  const header = target && target.closest ? target.closest('.card-header') : null;
+  const card = header ? header.parentElement : null;
+  if (!card || !card.classList.contains('card') || !card.dataset.projectId) return null;
+  return header;
+}
+
+function _setMeetingDropTarget(header) {
+  if (_meetingDropTarget === header) return;
+  if (_meetingDropTarget) _meetingDropTarget.classList.remove('file-drop-target');
+  _meetingDropTarget = header;
+  if (header) header.classList.add('file-drop-target');
+}
+
+function _readDirectoryEntries(reader) {
+  return new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+}
+
+async function _collectDroppedEntries(entries) {
+  const out = [];
+  async function walk(entry, prefix) {
+    if (entry.name.startsWith('.')) return;
+    if (entry.isFile) {
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+      out.push({ file, path: prefix + entry.name });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await _readDirectoryEntries(reader);
+        if (!batch.length) break;
+        for (const child of batch) await walk(child, prefix + entry.name + '/');
+      }
+    }
+  }
+  for (const entry of entries) await walk(entry, '');
+  return out;
+}
+
+async function uploadMeetingDrop(projectId, topNames, items) {
+  if (!items.length) { toast('Nothing to file'); return; }
+  _meetingDropBusy = true;
+  const lastModified = Math.max(...items.map(i => i.file.lastModified || 0)) || null;
+  try {
+    const start = await api('POST', `/api/projects/${projectId}/meeting-drop`, {
+      names: topNames, last_modified: lastModified,
+    });
+    let done = 0;
+    for (const item of items) {
+      setStatus(`Filing meeting files ${done + 1} of ${items.length}…`);
+      const url = `/api/projects/${projectId}/meeting-drop/${start.drop_id}/files?path=${encodeURIComponent(item.path)}`;
+      const r = await fetch(url, { method: 'PUT', body: item.file });
+      if (!r.ok) {
+        let detail = r.statusText;
+        try { detail = (await r.json()).detail || detail; } catch {}
+        throw new Error(`${item.path}: ${detail}`);
+      }
+      done += 1;
+    }
+    await api('POST', `/api/projects/${projectId}/meeting-drop/${start.drop_id}/finish`);
+    setStatus('');
+    toast(`Filed ${items.length} file${items.length === 1 ? '' : 's'}; summary note coming`);
+  } catch (err) {
+    setStatus('');
+    toast(`Couldn't file meeting files: ${err.message}`);
+  } finally {
+    _meetingDropBusy = false;
+  }
+}
+
+document.addEventListener('dragover', e => {
+  if (!_dragHasFiles(e)) return;
+  // Always claim file drags, so a drop that misses a header doesn't make the
+  // page navigate to the file.
+  e.preventDefault();
+  const header = _meetingDropBusy ? null : _meetingDropHeader(e.target);
+  e.dataTransfer.dropEffect = header ? 'copy' : 'none';
+  _setMeetingDropTarget(header);
+});
+
+document.addEventListener('dragleave', e => {
+  if (!_dragHasFiles(e)) return;
+  if (!e.relatedTarget || !document.documentElement.contains(e.relatedTarget)) {
+    _setMeetingDropTarget(null);
+  }
+});
+
+document.addEventListener('drop', e => {
+  if (!_dragHasFiles(e)) return;
+  e.preventDefault();
+  const header = _meetingDropBusy ? null : _meetingDropHeader(e.target);
+  _setMeetingDropTarget(null);
+  if (!header) return;
+  const projectId = header.parentElement.dataset.projectId;
+  // Entries must be taken synchronously: the drop's data is gone after an await.
+  const items = Array.from(e.dataTransfer.items || []).filter(i => i.kind === 'file');
+  const entries = items.map(i => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
+  const files = Array.from(e.dataTransfer.files || []);
+  (async () => {
+    let collected;
+    let names;
+    if (entries.length && entries.every(Boolean)) {
+      names = entries.map(en => en.name);
+      collected = await _collectDroppedEntries(entries);
+    } else {
+      names = files.map(f => f.name);
+      collected = files.filter(f => !f.name.startsWith('.')).map(f => ({ file: f, path: f.name }));
+    }
+    await uploadMeetingDrop(projectId, names, collected);
+  })();
+});
 
 // ---------------------------------------------------------------------------
 // Toast
