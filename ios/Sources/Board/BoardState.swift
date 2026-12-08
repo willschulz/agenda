@@ -35,6 +35,12 @@ struct AgendaBoardScale: Equatable {
         min(Self.cardWidth * min(max(typeFactor, 1), 1.35), maxCardWidth) * zoom
     }
 
+    /// Space between cards in a row, at 100%.
+    static let cardGap: CGFloat = 14
+
+    /// One card plus the gap after it: the distance between card edges.
+    var cardStep: CGFloat { cardWidth + s(Self.cardGap) }
+
     static func clamp(_ zoom: CGFloat) -> CGFloat {
         min(maximumZoom, max(minimumZoom, zoom))
     }

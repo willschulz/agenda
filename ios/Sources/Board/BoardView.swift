@@ -71,8 +71,27 @@ struct AgendaBoardView: View {
     @State private var registry = AgendaScrollRegistry()
     @State private var lastSnapped = false
     @State private var pinch = AgendaPinchHandler()
+    /// Scroll positions when the pinch began. The live preview scales the
+    /// content (not the screen) around the fingers, so rows and cards
+    /// outside the old view come into sight as the board shrinks.
+    @State private var pinchStart = AgendaPinchStart()
 
-    private var zoom: CGFloat { AgendaBoardScale.clamp(CGFloat(storedZoom)) }
+    private var zoom: CGFloat { clamp(CGFloat(storedZoom)) }
+
+    /// The closest zoom: one card fills the screen's width, with the same
+    /// margin on both sides.
+    private var maximumZoom: CGFloat {
+        guard viewportWidth.isFinite, viewportWidth > 0 else {
+            return AgendaBoardScale.maximumZoom
+        }
+        let unit = boardScale(1)
+        let fit = viewportWidth / (unit.cardWidth + 2 * unit.s(AgendaBoardRow.margin))
+        return min(AgendaBoardScale.maximumZoom, max(1, fit))
+    }
+
+    private func clamp(_ value: CGFloat) -> CGFloat {
+        min(maximumZoom, max(AgendaBoardScale.minimumZoom, value))
+    }
 
     private var typeFactor: CGFloat {
         switch dynamicTypeSize {
@@ -101,7 +120,9 @@ struct AgendaBoardView: View {
         GeometryReader { geometry in
             let scale = boardScale(zoom)
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: scale.s(26)) {
+                // Eager, so the rest of the board is already there when a
+                // pinch shrinks it into view.
+                VStack(alignment: .leading, spacing: scale.s(26)) {
                     ForEach(presentation.sections) { section in
                         AgendaBoardRow(
                             section: section,
@@ -119,6 +140,7 @@ struct AgendaBoardView: View {
                 }
                 .padding(.top, scale.s(14))
                 .padding(.bottom, scale.s(40) + 60)
+                .transformEffect(livePinchTransform)
                 .background(
                     AgendaScrollProbe { scrollView in
                         registry.vertical = scrollView
@@ -129,19 +151,23 @@ struct AgendaBoardView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDisabled(isPinching)
+            .scrollClipDisabled()
             .environment(\.agendaBoardScale, scale)
-            .scaleEffect(
-                livePinch,
-                anchor: UnitPoint(
-                    x: geometry.size.width > 0 ? pinchAnchor.x / geometry.size.width : 0.5,
-                    y: geometry.size.height > 0 ? pinchAnchor.y / geometry.size.height : 0.5
-                )
-            )
             .coordinateSpace(.named("agenda-board-viewport"))
             .contentShape(Rectangle())
             .onAppear {
                 configurePinch()
                 viewportWidth = geometry.size.width
+                #if DEBUG
+                // Screenshots of a pinch in progress: hold the live preview
+                // at this scale, around the middle of the screen.
+                let held = UserDefaults.standard.double(forKey: "AgendaHoldPinch")
+                if held > 0 {
+                    pinchAnchor = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                    isPinching = true
+                    livePinch = held
+                }
+                #endif
             }
             .onChange(of: geometry.size.width) { _, width in viewportWidth = width }
             .overlay(alignment: .bottom) {
@@ -160,7 +186,7 @@ struct AgendaBoardView: View {
                 case .zoomOut: target = zoom / 1.25
                 }
                 animateZoom(
-                    to: AgendaBoardScale.clamp(target),
+                    to: clamp(target),
                     anchor: CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 )
             }
@@ -170,12 +196,22 @@ struct AgendaBoardView: View {
         .accessibilityIdentifier("agenda-board")
     }
 
+    /// Scale the content around the point under the fingers (in content
+    /// coordinates), which matches scaling the screen around that point.
+    private var livePinchTransform: CGAffineTransform {
+        guard abs(livePinch - 1) > 0.0001 else { return .identity }
+        let shift = pinchStart.translation(scale: livePinch, anchor: pinchAnchor)
+        return CGAffineTransform(translationX: shift.x, y: shift.y)
+            .scaledBy(x: livePinch, y: livePinch)
+    }
+
     // MARK: Pinch
 
     private func configurePinch() {
         pinch.began = { location in
             isPinching = true
             pinchAnchor = location
+            pinchStart = AgendaPinchStart(registry: registry)
             board.editingTodoID = nil
             lastSnapped = abs(zoom - 1) < 0.001
             for row in registry.allRows { row.panGestureRecognizer.isEnabled = false }
@@ -183,7 +219,7 @@ struct AgendaBoardView: View {
         pinch.changed = { magnification in
             var factor = magnification
             let lower = AgendaBoardScale.minimumZoom / zoom
-            let upper = AgendaBoardScale.maximumZoom / zoom
+            let upper = maximumZoom / zoom
             // Resist past the limits instead of stopping dead.
             if factor < lower { factor = lower * pow(factor / lower, 0.25) }
             if factor > upper { factor = upper * pow(factor / upper, 0.25) }
@@ -194,7 +230,7 @@ struct AgendaBoardView: View {
         }
         pinch.ended = {
             for row in registry.allRows { row.panGestureRecognizer.isEnabled = true }
-            var target = AgendaBoardScale.clamp(zoom * livePinch)
+            var target = clamp(zoom * livePinch)
             if abs(target - 1) < 0.04 { target = 1 }
             if abs(target - zoom * livePinch) > 0.001 {
                 // Settle back inside the limits (or onto 100%) first.
@@ -222,6 +258,9 @@ struct AgendaBoardView: View {
         let vertical = registry.vertical
         let oldY = vertical?.contentOffset.y ?? 0
         let rowOffsets = registry.allRows.map { ($0, $0.contentOffset.x) }
+        // Land exactly where the preview showed the board.
+        let shift = AgendaPinchStart(registry: registry)
+            .translation(scale: ratio, anchor: anchor)
 
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -237,7 +276,7 @@ struct AgendaBoardView: View {
                 vertical.layoutIfNeeded()
                 let maxY = max(0, vertical.contentSize.height - vertical.bounds.height
                     + vertical.adjustedContentInset.bottom)
-                let y = (oldY + anchor.y) * ratio - anchor.y
+                let y = oldY - shift.y
                 vertical.setContentOffset(
                     CGPoint(x: vertical.contentOffset.x,
                             y: min(maxY, max(-vertical.adjustedContentInset.top, y))),
@@ -246,21 +285,19 @@ struct AgendaBoardView: View {
             }
             // Keep the spot under the fingers, then settle each row on the
             // nearest card edge so no row is left showing half a card.
-            let newScale = boardScale(target)
-            let step = newScale.cardWidth + newScale.s(14)
+            let step = boardScale(target).cardStep
             for (row, oldX) in rowOffsets {
                 row.layoutIfNeeded()
                 let maxX = max(0, row.contentSize.width - row.bounds.width)
-                var x = (oldX + anchor.x) * ratio - anchor.x
-                if step > 0, x < maxX - 1 { x = (x / step).rounded() * step }
-                row.setContentOffset(
-                    CGPoint(x: min(maxX, max(0, x)), y: row.contentOffset.y),
-                    animated: false
+                let x = AgendaCardSnap.nearest(
+                    to: oldX * ratio - shift.x,
+                    step: step,
+                    maxX: maxX
                 )
+                row.setContentOffset(CGPoint(x: x, y: row.contentOffset.y), animated: false)
             }
             if let alignRow, let row = registry.row(alignRow.key) {
-                let scale = boardScale(target)
-                let x = CGFloat(alignRow.index) * (scale.cardWidth + scale.s(14))
+                let x = CGFloat(alignRow.index) * step
                 let maxX = max(0, row.contentSize.width - row.bounds.width)
                 row.setContentOffset(
                     CGPoint(x: min(maxX, max(0, x)), y: 0),
@@ -280,6 +317,7 @@ struct AgendaBoardView: View {
             return
         }
         pinchAnchor = anchor
+        pinchStart = AgendaPinchStart(registry: registry)
         board.editingTodoID = nil
         withAnimation(.smooth(duration: 0.3)) {
             livePinch = target / zoom
@@ -297,7 +335,7 @@ struct AgendaBoardView: View {
         let ratio = target / zoom
         guard ratio > 1.001 else { return }
         let finalOrigin = CGPoint(
-            x: boardScale(target).s(18),
+            x: boardScale(target).s(AgendaBoardRow.margin),
             y: min(max(frame.minY, 12), 140)
         )
         let anchor = CGPoint(
@@ -318,7 +356,7 @@ struct AgendaBoardView: View {
     }
 
     private func zoomPill(viewport: CGSize) -> some View {
-        let shown = AgendaBoardScale.clamp(zoom * livePinch)
+        let shown = clamp(zoom * livePinch)
         return Button {
             animateZoom(
                 to: 1,
@@ -347,9 +385,57 @@ extension Notification.Name {
     static let agendaBoardZoomCommand = Notification.Name("AgendaBoardZoomCommand")
 }
 
+/// Where the board's scroll views stood when a zoom began, and how the
+/// zoomed content should be shifted to keep the fingers' spot in place
+/// without opening a gap above the board's top or left of its rows.
+struct AgendaPinchStart {
+    var offset: CGPoint = .zero
+    var insetTop: CGFloat = 0
+    var visibleHeight: CGFloat = 0
+    var contentHeight: CGFloat = 0
+    /// The smallest horizontal offset of any row (usually 0).
+    var leastRowOffset: CGFloat = 0
+
+    init() {}
+
+    @MainActor
+    init(registry: AgendaScrollRegistry) {
+        if let vertical = registry.vertical {
+            offset = vertical.contentOffset
+            insetTop = vertical.adjustedContentInset.top
+            visibleHeight = vertical.bounds.height
+                - vertical.adjustedContentInset.top
+                - vertical.adjustedContentInset.bottom
+            contentHeight = vertical.contentSize.height
+        }
+        leastRowOffset = registry.allRows.map(\.contentOffset.x).min() ?? 0
+    }
+
+    /// Content point c is drawn at `translation + c * scale` (in the
+    /// content's own coordinates).
+    func translation(scale: CGFloat, anchor: CGPoint) -> CGPoint {
+        var x = (anchor.x + offset.x) * (1 - scale)
+        var y = (anchor.y + offset.y) * (1 - scale)
+        // Top: the board's first row may not move below where it rests.
+        let top = offset.y + insetTop
+        if contentHeight * scale <= visibleHeight {
+            y = top
+        } else {
+            let bottom = top + visibleHeight - contentHeight * scale
+            y = min(top, max(bottom, y))
+        }
+        // Left: a row scrolled to its start may not move right.
+        x = min(x, leastRowOffset * scale)
+        return CGPoint(x: x, y: y)
+    }
+}
+
 /// A board row: the serif row title and its count, then the row's cards in
 /// a horizontal track.
 struct AgendaBoardRow: View {
+    /// Space before the first card and after the last, at 100%.
+    static let margin: CGFloat = 18
+
     @Environment(\.agendaBoardScale) private var scale
     let section: AgendaBoardSection
     let registry: AgendaScrollRegistry
@@ -366,13 +452,13 @@ struct AgendaBoardRow: View {
                     .font(scale.font(12).monospacedDigit())
                     .foregroundStyle(AgendaPalette.faint)
             }
-            .padding(.horizontal, scale.s(18))
+            .padding(.horizontal, scale.s(Self.margin))
             .accessibilityAddTraits(.isHeader)
 
             ScrollView(.horizontal) {
                 // Eager, so every card is measured and the row is as tall as
                 // its tallest card.
-                HStack(alignment: .top, spacing: scale.s(14)) {
+                HStack(alignment: .top, spacing: scale.s(AgendaBoardScale.cardGap)) {
                     ForEach(Array(section.projects.enumerated()), id: \.element.id) { index, card in
                         AgendaProjectCardView(card: card)
                             .allowsHitTesting(scale.isInteractive)
@@ -394,7 +480,7 @@ struct AgendaBoardRow: View {
                             }
                     }
                 }
-                .padding(.horizontal, scale.s(18))
+                .padding(.horizontal, scale.s(Self.margin))
                 .padding(.vertical, scale.s(4))
                 .background(
                     AgendaScrollProbe { registry.registerRow(section.key, $0) }
@@ -402,7 +488,30 @@ struct AgendaBoardRow: View {
                 )
             }
             .scrollIndicators(.hidden)
+            // Cards past the screen's edge stay drawn, so a pinch out shows
+            // the rest of the row; the board itself clips to the screen.
+            .scrollClipDisabled()
+            .scrollTargetBehavior(AgendaCardSnap(step: scale.cardStep))
         }
+    }
+}
+
+/// Swiping a row comes to rest with a card at the row's margin (or at the
+/// row's end), so the closest zoom always frames exactly one card.
+struct AgendaCardSnap: ScrollTargetBehavior {
+    let step: CGFloat
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let maxX = max(0, context.contentSize.width - context.containerSize.width)
+        target.rect.origin.x = Self.nearest(to: target.rect.minX, step: step, maxX: maxX)
+    }
+
+    /// The card edge (a multiple of `step`) or row end nearest `x`.
+    static func nearest(to x: CGFloat, step: CGFloat, maxX: CGFloat) -> CGFloat {
+        guard step > 0, maxX > 0 else { return 0 }
+        let clamped = min(maxX, max(0, x))
+        let edge = min(maxX, (clamped / step).rounded() * step)
+        return abs(maxX - clamped) < abs(edge - clamped) ? maxX : edge
     }
 }
 
