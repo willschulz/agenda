@@ -1589,6 +1589,54 @@
   .todo.has-context:hover .todo-context-btn,
   .todo.has-context:focus-within .todo-context-btn { opacity: 1; }
 
+  /* ---- Others section: what other people are responsible for ----
+     Open by default (Later… is closed by default). Rows are quieter than the
+     user's own todos: muted italic text, a name pill, and a left rule. */
+  .others-toggle {
+    width: 100%;
+    background: transparent;
+    border: none;
+    border-top: 1px solid var(--border-soft);
+    padding: 10px 14px;
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: color .15s, background .15s;
+  }
+  .others-toggle:hover { color: var(--text-muted); background: var(--bg-row); }
+  .others-toggle.open { color: var(--text-muted); }
+  .others-toggle .chev { transition: transform .2s; display: inline-block; }
+  .others-toggle.open .chev { transform: rotate(90deg); }
+  .others-toggle > .todo { display: none !important; }
+  .others-list { display: block; height: 0; overflow: hidden; }
+  .others-list.open { height: auto; }
+  .others-toggle.search-hidden, .others-list.search-hidden { display: none !important; }
+  .others-list.search-force-open { height: auto; }
+  .others-list > .todo { box-shadow: inset 3px 0 0 var(--border); }
+  .todo.owned > .todo-text { color: var(--text-muted); font-style: italic; }
+  .todo.owned > .todo-text::before {
+    content: attr(data-owner);
+    display: inline-block;
+    margin-right: 6px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-row);
+    color: var(--text-muted);
+    font-style: normal;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 17px;
+    vertical-align: 1px;
+  }
+
   /* ---- Followup section ---- */
   .followups-toggle {
     width: 100%;
@@ -3173,6 +3221,12 @@
         <div class="help">Optional. Assigns a hard deadline to this task. The project deadline badge shows the soonest open task deadline.</div>
       </div>
       <div class="todo-only">
+        <label for="f-todo-owner">Who's responsible</label>
+        <input id="f-todo-owner" name="owner" type="text" maxlength="60" list="f-todo-owner-names" placeholder="You" autocomplete="off" />
+        <datalist id="f-todo-owner-names"></datalist>
+        <div class="help">Someone else's name moves a task to the project's Others… section, a reminder of what to expect from them. Leave empty for your own tasks.</div>
+      </div>
+      <div class="todo-only">
         <label id="f-todo-text-label" for="f-todo-text">Todo</label>
         <div id="f-todo-text" class="help" style="font-size: 14px; color: var(--text); padding: 4px 0; min-height: 1.4em;"></div>
       </div>
@@ -3394,6 +3448,7 @@ function isRetired(t) {
 let state = {
   projects: { top_of_mind: [], near_publication: [], in_development: [], early_stage: [], side_project: [], future_ideas: [] },
   laterOpen: new Set(loadOpenLater()),  // set of project ids (strings)
+  othersClosed: new Set(loadClosedOthers()), // project ids (strings) whose Others… is collapsed
   subtodosExpanded: new Set(loadExpandedSubtodos()), // set of todo ids (strings) whose children are expanded
   cardSearchOpen: new Set(loadCardSearchOpen()), // set of project ids (strings) with the per-card search row open
   cardSearchQuery: loadCardSearchQuery(),        // { [projectId: string]: query string }
@@ -3559,6 +3614,24 @@ function loadOpenLater() {
     );
   }
   catch { return []; }
+}
+function loadClosedOthers() {
+  try { return JSON.parse(localStorage.getItem('agenda.closedOthers') || '[]'); }
+  catch { return []; }
+}
+function saveClosedOthers() {
+  localStorage.setItem('agenda.closedOthers', JSON.stringify([...state.othersClosed]));
+}
+/** Owner of a todo's root ('' = the user's own). Its root's owner decides
+ *  whether a todo shows in the card's Others… section. */
+function rootOwnerOf(todo, byId) {
+  let cur = todo;
+  const seen = new Set();
+  while (cur.parent_id != null && byId[cur.parent_id] && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    cur = byId[cur.parent_id];
+  }
+  return (cur.owner || '').trim();
 }
 function saveOpenLater() {
   localStorage.setItem('agenda.openLater', JSON.stringify([...state.laterOpen]));
@@ -4587,11 +4660,11 @@ function collectCardOrder(card) {
   const updates = [];
   const projectId = Number(card.dataset.projectId);
 
-  function walk(container, parentId, forLater) {
+  function walk(container, parentId, forLater, start = 0) {
     const rows = Array.from(container.children).filter(n => n.dataset && n.dataset.todoId);
     rows.forEach((row, i) => {
       const id = Number(row.dataset.todoId);
-      const item = { id, project_id: projectId, parent_id: parentId ?? null, display_order: i * 10 };
+      const item = { id, project_id: projectId, parent_id: parentId ?? null, display_order: (start + i) * 10 };
       if (parentId === null) item.for_later = forLater;
       updates.push(item);
       const sub = row.querySelector(':scope > .subtodos-wrap > .subtodos');
@@ -4601,6 +4674,15 @@ function collectCardOrder(card) {
 
   const mainList = card.querySelector('.todos');
   if (mainList) walk(mainList, null, false);
+
+  // Others… roots share the main list's sibling group; number them after it.
+  const othersList = card.querySelector(':scope > .others-list');
+  if (othersList) {
+    const mainCount = mainList
+      ? Array.from(mainList.children).filter(n => n.dataset && n.dataset.todoId).length
+      : 0;
+    walk(othersList, null, false, mainCount);
+  }
 
   const followupList = card.querySelector('.followups-list');
   if (followupList) walk(followupList, null, true);
@@ -5096,7 +5178,8 @@ function resolveDropTarget(card, x, y, ignoreItem) {
     return null;
   }
 
-  return tailFor(':scope > .todos', ':scope > .followups-toggle')
+  return tailFor(':scope > .todos', ':scope > .others-toggle, :scope > .followups-toggle')
+      || tailFor(':scope > .others-list.open', ':scope > .followups-toggle')
       || tailFor(':scope > .followups-list.open', null);
 }
 
@@ -5367,7 +5450,11 @@ function renderCard(project) {
   // Build the main and human-parked Later trees.
   // Retired todos (completed > 24h ago) are hidden; their children float to root.
   const todos = (project.todos || []).filter(t => !isRetired(t));
-  const mainTodos  = todos.filter(t => !t.for_later);
+  const todoById = {};
+  for (const t of (project.todos || [])) todoById[t.id] = t;
+  const activeTodos = todos.filter(t => !t.for_later);
+  const mainTodos  = activeTodos.filter(t => !rootOwnerOf(t, todoById));
+  const otherTodos = activeTodos.filter(t => rootOwnerOf(t, todoById));
   const laterTodos = todos.filter(t => t.for_later);
 
   const mainRoots  = buildTree(mainTodos);
@@ -5381,6 +5468,31 @@ function renderCard(project) {
   appendTodosWithInsertGaps(todoList, mainRoots, mainGroup, card, project, null, true);
   card.appendChild(todoList);
   initSortable(todoList, mainGroup, card);
+
+  // Others… (open by default): what other people are responsible for.
+  if (otherTodos.length) {
+    const key = String(project.id);
+    const isOpen = !state.othersClosed.has(key);
+    const othersRootCount = otherTodos.filter(t => t.parent_id == null || !todoById[t.parent_id]).length;
+    card.appendChild(el('button', {
+      class: `others-toggle ${isOpen ? 'open' : ''}`,
+      type: 'button',
+      title: 'Things other people are responsible for',
+      onclick: () => {
+        if (state.othersClosed.has(key)) state.othersClosed.delete(key);
+        else state.othersClosed.add(key);
+        saveClosedOthers();
+        render();
+      },
+    }, [
+      el('span', { class: 'chev' }, ['›']),
+      el('span', {}, [`Others… (${othersRootCount})`]),
+    ]));
+    const othersList = el('div', { class: `others-list ${isOpen ? 'open' : ''}` });
+    appendTodosWithInsertGaps(othersList, buildTree(otherTodos), mainGroup, card, project, null, true);
+    card.appendChild(othersList);
+    initSortable(othersList, mainGroup, card);
+  }
 
   // Later (collapsible) — always rendered so there is always a drop target
   {
@@ -5543,6 +5655,16 @@ function applyCardSearchFilter(card, project) {
     } else if (emptyMsg) {
       emptyMsg.remove();
     }
+  }
+
+  // Others… section: same treatment as Later… below.
+  const othersToggle = card.querySelector(':scope > .others-toggle');
+  const othersList = card.querySelector(':scope > .others-list');
+  if (othersToggle && othersList) {
+    const hasVisibleOther = !active || othersList.querySelector(':scope > .todo:not(.search-hidden)');
+    othersToggle.classList.toggle('search-hidden', active && !hasVisibleOther);
+    othersList.classList.toggle('search-hidden', active && !hasVisibleOther);
+    othersList.classList.toggle('search-force-open', active && !!hasVisibleOther);
   }
 
   // Later… section: hide entirely with no visible followups; force-open (without
@@ -5735,6 +5857,7 @@ function renderTodoNode(node, group, card) {
       t.completed ? 'completed' : '',
       hasCtx ? 'has-context' : '',
       t.deadline ? 'has-deadline' : '',
+      t.owner ? 'owned' : '',
     ].filter(Boolean).join(' '),
     dataset: { todoId: t.id },
   });
@@ -5885,6 +6008,7 @@ function renderTodoNode(node, group, card) {
   // Text (column 2, under the hover ID)
   const text = el('div', {
     class: ['todo-text', t.title_status === 'pending' ? 'title-pending' : ''].filter(Boolean).join(' '),
+    ...(t.owner ? { 'data-owner': t.owner, title: `${t.owner} is responsible for this` } : {}),
     contenteditable: 'true',
     spellcheck: 'false',
     onblur: (e) => commitTodoText(t, e.target.textContent),
@@ -6601,6 +6725,8 @@ const modalForm = document.getElementById('project-form');
 const fName = document.getElementById('f-name');
 const fCategory = document.getElementById('f-category');
 const fTodoDeadline = document.getElementById('f-todo-deadline');
+const fTodoOwner = document.getElementById('f-todo-owner');
+const fTodoOwnerNames = document.getElementById('f-todo-owner-names');
 const fPaths = document.getElementById('f-paths');
 const fGitRepo = document.getElementById('f-git-repo');
 const fNoteInput = document.getElementById('f-note-input');
@@ -6842,6 +6968,15 @@ async function openTodoContextModal(todo) {
   fTodoText.textContent = todo.text || '';
   fPaths.value = (todo.paths || []).join('\n');
   fTodoDeadline.value = todo.deadline || '';
+  fTodoOwner.value = todo.owner || '';
+  {
+    // Suggest names already used in this project, most recent first.
+    const ownerProject = findProjectByTodo(todo.id);
+    const names = [...new Set((ownerProject?.todos || [])
+      .slice().sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+      .map(t => (t.owner || '').trim()).filter(Boolean))];
+    fTodoOwnerNames.replaceChildren(...names.map(n => el('option', { value: n })));
+  }
   _setNotes([...notes]);
   _setNotesEdit(null); fNoteInput.value = '';
   renderNotesList();
@@ -6884,6 +7019,7 @@ modalForm.addEventListener('submit', async (e) => {
         paths: fPaths.value.split('\n').map(s => s.trim()).filter(Boolean),
         deadline: dlVal,
         deadline_set: true,
+        owner: fTodoOwner.value.trim().replace(/\s+/g, ' '),
       };
       await api('PATCH', `/api/todos/${state.modalTodoId}`, payload);
       toast('Saved');
@@ -7635,6 +7771,15 @@ function scrollToTodo(todo, project) {
     if (!state.laterOpen.has(key)) {
       state.laterOpen.add(key);
       saveOpenLater();
+      needsRender = true;
+    }
+  } else {
+    const ownerById = {};
+    for (const t of (project.todos || [])) ownerById[t.id] = t;
+    const key = String(project.id);
+    if (rootOwnerOf(todo, ownerById) && state.othersClosed.has(key)) {
+      state.othersClosed.delete(key);
+      saveClosedOthers();
       needsRender = true;
     }
   }

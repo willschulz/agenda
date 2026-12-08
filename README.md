@@ -45,8 +45,9 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
   tiers and lets the user shape their rows. Top of Mind starts with
   Correspondence, Life Stuff, and Work Miscellany. Replay it from Settings.
 - **Project cards**: name, optional deadline badge, and an ordered todo list
-  with the blocker pinned and highlighted at the top, plus a "Later…"
-  disclosure for parked `for_later` items.
+  with the blocker pinned and highlighted at the top, an "Others…" list
+  (open by default) of tasks other people are responsible for, and a
+  "Later…" disclosure for parked `for_later` items.
 - **Nested todos**: drag to reorder, nest, and move todos between projects.
 - **`in_progress` status**: a purple left bar with a play marker, toggled from
   each todo's hover controls. Completing a todo clears it.
@@ -228,6 +229,7 @@ todos (
   text,                            -- display title (may be shortened on-device)
   is_blocker, for_later,           -- for_later is human-owned Later parking
   in_progress, running, awaiting_review, flagged, display_order,
+  owner,                           -- '' = the user; else who else is responsible (Others…)
   completed, completed_at,
   effort,                          -- optional integer effort weight
   notes,                           -- JSON array of {ts,author,text} lab-note entries (newest first)

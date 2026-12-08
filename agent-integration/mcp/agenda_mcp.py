@@ -144,6 +144,8 @@ def _brief(todo: Dict[str, Any]) -> Dict[str, Any]:
     for key in ("deadline", "effort"):
         if todo.get(key) is not None:
             out[key] = todo[key]
+    if todo.get("owner"):
+        out["owner"] = todo["owner"]
     return out
 
 
@@ -227,20 +229,28 @@ class Agenda:
             children.setdefault(t.get("parent_id"), []).append(t)
 
         outline: List[str] = []
+        others: List[str] = []
         later_count = 0
 
-        def walk(parent: Optional[int], depth: int) -> None:
+        def walk(parent: Optional[int], depth: int, out: List[str]) -> None:
             nonlocal later_count
             for t in children.get(parent, []):
                 if depth == 0 and t.get("for_later") and not include_later:
                     later_count += 1
                     continue
+                if depth == 0 and t.get("owner") and not t.get("for_later") and out is outline:
+                    continue  # listed under others_todos
                 flags = [f for f in _flags(t) if f != "for_later" or depth == 0]
                 tag = f" [{', '.join(flags)}]" if flags else ""
-                outline.append(f"{'  ' * depth}#{t['id']} {t['text']}{tag}")
-                walk(t["id"], depth + 1)
+                who = f"{t['owner']}: " if t.get("owner") else ""
+                out.append(f"{'  ' * depth}#{t['id']} {who}{t['text']}{tag}")
+                walk(t["id"], depth + 1, out)
 
-        walk(None, 0)
+        walk(None, 0, outline)
+        for t in children.get(None, []):
+            if t.get("owner") and not t.get("for_later"):
+                others.append(f"#{t['id']} {t['owner']}: {t['text']}")
+                walk(t["id"], 1, others)
         result = {
             "id": project["id"],
             "name": project["name"],
@@ -251,6 +261,9 @@ class Agenda:
             "recent_notes": _notes(project.get("notes", []), notes_limit),
             "open_todos": outline,
         }
+        if others:
+            # What the user expects from other people (the card's Others section).
+            result["others_todos"] = others
         if later_count:
             result["later_todos_hidden"] = later_count
         return result
@@ -355,8 +368,10 @@ class Agenda:
         parent_id: Optional[int] = None,
         follows_todo_id: Optional[int] = None,
         start_work: bool = False,
+        owner: str = "",
     ) -> Any:
         title = self._check_title(title)
+        owner = " ".join((owner or "").split())
         if parent_id is not None and follows_todo_id is not None:
             raise AgendaError("Give parent_id or follows_todo_id, not both.")
         board = self._board()
@@ -379,6 +394,8 @@ class Agenda:
             "notes": _agent_notes(list(notes or [])),
             "paths": list(paths or []),
         }
+        if owner:
+            body["owner"] = owner
         if parent_id is not None:
             body["parent_id"] = parent_id
         created = self.client.request("POST", "/api/todos", body)
@@ -404,6 +421,9 @@ class Agenda:
 
         where = f"child of #{parent_id}" if parent_id is not None and antecedent is None else project["name"]
         msg = f"Created todo #{new_id} \"{title}\" ({where}, {placement})."
+        if owner:
+            msg += f" {owner} is responsible for it"
+            msg += "; it shows in the project's Others section." if parent_id is None else "."
         if start_work:
             msg += " It is marked running."
         return msg
@@ -626,6 +646,11 @@ TOOLS: List[Dict[str, Any]] = [
                 "parent_id": _int("Make it a child of this todo."),
                 "follows_todo_id": _int("Place it directly below this todo, as its sibling."),
                 "start_work": _bool("Also mark it running, for work starting now (default false)."),
+                "owner": _str(
+                    "Someone other than the user who is responsible for it, by name. A top-level "
+                    "todo with an owner goes in the project's Others section, which reminds the "
+                    "user what to expect from other people. Omit for the user's own work."
+                ),
             },
             "required": ["project_id", "title"],
         },

@@ -107,10 +107,8 @@ def _load_rows(conn) -> tuple[list[dict], list[dict]]:
     todos = [
         dict(row)
         for row in conn.execute(
-            """SELECT id, project_id, text, is_blocker, for_later,
-                      in_progress, running, awaiting_review, flagged, completed,
-                      completed_at, deadline, effort, updated_at
-               FROM todos"""
+            # SELECT * so older databases without newer columns (owner) still load.
+            "SELECT * FROM todos"
         ).fetchall()
     ]
     return projects, todos
@@ -120,7 +118,7 @@ def _plan_candidates(projects: list[dict], todos: list[dict], now: datetime) -> 
     project_by_id = {p["id"]: p for p in projects}
     candidates: list[dict] = []
     for todo in todos:
-        if todo.get("completed") or todo.get("for_later"):
+        if todo.get("completed") or todo.get("for_later") or todo.get("owner"):
             continue
         project = project_by_id.get(todo["project_id"])
         if not project:
@@ -192,7 +190,7 @@ def _stale_candidates(projects: list[dict], todos: list[dict], now: datetime) ->
                     latest_done_by_project.get(todo["project_id"], completed_at),
                     completed_at,
                 )
-        elif not todo.get("for_later"):
+        elif not todo.get("for_later") and not todo.get("owner"):
             open_by_project.setdefault(todo["project_id"], []).append(todo)
 
     for project_id, open_todos in open_by_project.items():

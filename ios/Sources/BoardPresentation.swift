@@ -77,6 +77,8 @@ struct TodoViewValue: Identifiable, Hashable {
     var completedAt: String? = nil
     /// Lab notes, oldest first, as the Mac synced them.
     var notes: [AgendaNote] = []
+    /// Someone other than the user who is responsible ("" = the user).
+    var owner: String = ""
 }
 
 struct AgendaTodoEditValues: Hashable {
@@ -89,6 +91,7 @@ struct AgendaTodoEditValues: Hashable {
     var completed: Bool
     var effort: Int?
     var deadline: String?
+    var owner: String
 
     init(todo: TodoViewValue) {
         text = todo.text
@@ -100,6 +103,7 @@ struct AgendaTodoEditValues: Hashable {
         completed = todo.completed
         effort = todo.effort
         deadline = todo.deadline
+        owner = todo.owner
     }
 }
 
@@ -122,6 +126,8 @@ extension AgendaTodoEditValues {
         if isBlocker != original.isBlocker { fields["is_blocker"] = isBlocker }
         if effort != original.effort { fields["effort"] = effort ?? NSNull() }
         if deadline != original.deadline { fields["deadline"] = deadline ?? NSNull() }
+        let cleanOwner = owner.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if cleanOwner != original.owner { fields["owner"] = String(cleanOwner.prefix(60)) }
         return fields
     }
 }
@@ -164,8 +170,14 @@ struct AgendaProjectCardModel: Identifiable, Hashable {
         rootTodos.flatMap { $0.flattened() }
     }
 
+    /// The user's own main list (not parked, nobody else responsible).
     var activeRootTodos: [AgendaTodoNode] {
-        rootTodos.filter { !$0.todo.forLater }
+        rootTodos.filter { !$0.todo.forLater && $0.todo.owner.isEmpty }
+    }
+
+    /// Others…: what other people are responsible for (open by default).
+    var othersRootTodos: [AgendaTodoNode] {
+        rootTodos.filter { !$0.todo.forLater && !$0.todo.owner.isEmpty }
     }
 
     var laterRootTodos: [AgendaTodoNode] {

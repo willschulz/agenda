@@ -48,7 +48,8 @@ ROW_LABEL_MAX = 60
 #   1: editable board rows (board_rows, projects.category CHECK removed)
 #   2: settings.points_enabled (effort points can be switched off)
 #   3: settings.board_sort (rows ordered by activity or manually)
-SCHEMA_VERSION = 3
+#   4: todos.owner (someone else responsible; the card's Others… section)
+SCHEMA_VERSION = 4
 PRE_MIGRATION_RETENTION = 5
 
 SCHEMA_SQL = f"""
@@ -405,6 +406,8 @@ def _migrate_add_sync_recovery(conn: sqlite3.Connection) -> None:
 
 def _migrate_add_sync_revision_triggers(conn: sqlite3.Connection) -> None:
     """Advance canonical revisions for ordinary Mac/API edits."""
+    todo_cols = {r[1] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
+    owner_clause = " OR\n            NEW.owner IS NOT OLD.owner" if "owner" in todo_cols else ""
     conn.executescript("""
         DROP TRIGGER IF EXISTS projects_sync_revision_after_update;
         CREATE TRIGGER projects_sync_revision_after_update
@@ -440,14 +443,14 @@ def _migrate_add_sync_revision_triggers(conn: sqlite3.Connection) -> None:
             NEW.completed_at IS NOT OLD.completed_at OR
             NEW.notes IS NOT OLD.notes OR
             NEW.effort IS NOT OLD.effort OR
-            NEW.deadline IS NOT OLD.deadline
+            NEW.deadline IS NOT OLD.deadline{owner_clause}
         )
         BEGIN
             UPDATE todos
             SET sync_revision = OLD.sync_revision + 1
             WHERE id = NEW.id;
         END;
-    """)
+    """.replace("{owner_clause}", owner_clause))
 
 
 def _migrate_rekey_schema2_launch_revisions(
@@ -547,6 +550,19 @@ def _migrate_add_todo_flagged(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE todos ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0"
         )
+
+
+def _migrate_add_todo_owner(conn: sqlite3.Connection) -> None:
+    """Idempotent: who else is responsible for a todo ('' = the user).
+
+    A root todo with an owner shows in its project's Others section, a
+    reminder of what to expect from someone else. Also re-creates the todo
+    sync-revision trigger so owner edits reach other devices.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
+    if "owner" not in cols:
+        conn.execute("ALTER TABLE todos ADD COLUMN owner TEXT NOT NULL DEFAULT ''")
+    _migrate_add_sync_revision_triggers(conn)
 
 
 def _migrate_add_top_of_mind_category(conn: sqlite3.Connection) -> None:
@@ -948,7 +964,7 @@ def init_schema() -> None:
     _migrate_add_sync_tombstones(conn)
     _migrate_add_sync_structure_revision(conn)
     _migrate_add_sync_recovery(conn)
-    _migrate_add_sync_revision_triggers(conn)
+    _migrate_add_todo_owner(conn)
     _migrate_rekey_schema2_launch_revisions(conn)
     _migrate_add_usage_tables(conn)
     _migrate_add_quota_tables(conn)

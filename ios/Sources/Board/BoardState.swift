@@ -72,6 +72,10 @@ final class AgendaBoardController: ObservableObject {
     @Published var showAllProjectIDs: Set<String> {
         didSet { save(showAllProjectIDs, key: Self.showAllKey) }
     }
+    /// Others… lists are open by default; this holds the ones closed.
+    @Published var closedOthersProjectIDs: Set<String> {
+        didSet { save(closedOthersProjectIDs, key: Self.closedOthersKey) }
+    }
     @Published var editingTodoID: String?
     @Published var editDraft: AgendaTodoEditDraft?
     @Published var deleteRequest: AgendaTodoDeleteRequest?
@@ -82,12 +86,13 @@ final class AgendaBoardController: ObservableObject {
     private static let expandedKey = "agenda.mobile.expandedTodos"
     private static let laterKey = "agenda.mobile.openLater"
     private static let showAllKey = "agenda.mobile.showAllTodos"
+    private static let closedOthersKey = "agenda.mobile.closedOthers"
 
     init() {
 #if DEBUG
         // UI tests start from a clean board state.
         if UserDefaults.standard.bool(forKey: "AgendaResetBoardState") {
-            for key in [Self.expandedKey, Self.laterKey, Self.showAllKey, "agenda.mobile.boardZoom"] {
+            for key in [Self.expandedKey, Self.laterKey, Self.showAllKey, Self.closedOthersKey, "agenda.mobile.boardZoom"] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }
@@ -95,6 +100,15 @@ final class AgendaBoardController: ObservableObject {
         expandedTodoIDs = Self.load(Self.expandedKey)
         openLaterProjectIDs = Self.load(Self.laterKey)
         showAllProjectIDs = Self.load(Self.showAllKey)
+        closedOthersProjectIDs = Self.load(Self.closedOthersKey)
+    }
+
+    func toggleOthers(_ projectID: String) {
+        if closedOthersProjectIDs.contains(projectID) {
+            closedOthersProjectIDs.remove(projectID)
+        } else {
+            closedOthersProjectIDs.insert(projectID)
+        }
     }
 
     func toggleExpanded(_ todoID: String) {

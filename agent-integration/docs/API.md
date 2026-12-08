@@ -31,6 +31,13 @@ Todo placement fields:
   human-owned choice, not a synonym for follow-up.
 - `is_followup` is accepted temporarily as a deprecated input alias for
   `for_later`; new integrations must use `for_later`.
+- `owner` names someone other than the user who is responsible (at most 60
+  characters; `""`, the default, means the user). A root todo with an owner,
+  and its sub-items, show in the card's `Others…` section, open by default,
+  as a reminder of what to expect from other people. Set it on
+  `POST /api/todos` or `PATCH /api/todos/<id>`; `PATCH` with `""` returns the
+  todo to the user's own list. Parking (`for_later`) still wins: an owned todo
+  in `Later…` stays there.
 
 Rows are user-defined. A project's `category` is a row `key` from
 `GET /api/rows` (or the `rows` list in `GET /api/projects`). Show users the
