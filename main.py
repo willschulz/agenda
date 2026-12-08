@@ -36,6 +36,7 @@ import board_order
 import claude_statusline_setup
 import db
 import insights as native_insights
+import meetings
 import sync_recovery
 import sync_tombstones
 import todo_structure
@@ -2494,6 +2495,88 @@ async def append_todo_note(todo_id: int, payload: NoteAppend):
     _notify_change()
     row = conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
     return _todo_to_dict(row)
+
+
+# ---------------------------------------------------------------------------
+# API: meeting transcripts from Agenda for iPhone
+# ---------------------------------------------------------------------------
+
+class MeetingImport(BaseModel):
+    meeting_id: str = Field(..., min_length=1, max_length=100)
+    project_stable_id: Optional[str] = None
+    revision: int = Field(1, ge=1)
+    markdown: str
+    transcript: dict[str, Any]
+    audio_path: Optional[str] = None
+    audio_ext: Optional[str] = None
+
+
+@app.post("/api/meetings/import")
+async def import_meeting(payload: MeetingImport):
+    """File a meeting transcript into its project's folder.
+
+    The Mac app calls this for each meeting the iPhone sends through iCloud.
+    The first filing of a meeting also appends a project lab note pointing at
+    the transcript; re-sending an edited version rewrites the files only.
+    """
+    conn = db.get_conn()
+    row = None
+    if payload.project_stable_id:
+        row = conn.execute(
+            "SELECT * FROM projects WHERE stable_uuid = ?",
+            (payload.project_stable_id,),
+        ).fetchone()
+    try:
+        paths = json.loads(row["paths_json"] or "[]") if row is not None else []
+    except Exception:
+        paths = []
+    root, chosen_by = meetings.resolve_root(
+        paths if isinstance(paths, list) else [],
+        row["name"] if row is not None else None,
+    )
+    try:
+        result = meetings.file_meeting(
+            root,
+            meeting_id=payload.meeting_id,
+            revision=payload.revision,
+            markdown=payload.markdown,
+            transcript=payload.transcript,
+            audio_path=payload.audio_path,
+            audio_ext=payload.audio_ext,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except OSError as exc:
+        raise HTTPException(
+            status_code=507,
+            detail=f"could not write meeting files to {root}: {exc}",
+        )
+    if result["created"] and row is not None:
+        now = _now()
+        entry = note_entry(
+            meetings.note_text(payload.transcript, result["folder"]),
+            "human",
+            now,
+        )
+        current = conn.execute(
+            "SELECT notes FROM projects WHERE id = ?", (row["id"],)
+        ).fetchone()
+        try:
+            existing = json.loads(current["notes"] or "[]")
+            if not isinstance(existing, list):
+                existing = []
+        except Exception:
+            existing = []
+        conn.execute(
+            "UPDATE projects SET notes = ?, updated_at = ? WHERE id = ?",
+            (json.dumps([entry] + existing), now, row["id"]),
+        )
+        _notify_change()
+    return {
+        **result,
+        "chosen_by": chosen_by,
+        "project_id": row["id"] if row is not None else None,
+    }
 
 
 # ---------------------------------------------------------------------------

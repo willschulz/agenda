@@ -24,3 +24,15 @@ license, and all of those licenses are compatible with the GPL.
 
 Exact Python package versions are pinned when the app is built. Each
 package's license file ships inside the bundled `site-packages`.
+
+## Fetched at build time and bundled in the iOS app
+
+| Component | License | How it's fetched |
+|---|---|---|
+| [FluidAudio](https://github.com/FluidInference/FluidAudio) 0.18.6 (speaker separation) | Apache-2.0 | Swift Package Manager (`apple/AgendaMeetingPipeline/Package.resolved`) |
+
+## Downloaded by the iOS app on first use
+
+| Component | License | Source |
+|---|---|---|
+| Speaker separation models (pyannote segmentation, WeSpeaker embedding, converted to Core ML) | See the model card | Hugging Face, `FluidInference/speaker-diarization-coreml` |

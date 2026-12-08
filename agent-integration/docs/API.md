@@ -12,6 +12,7 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `PATCH` | `/api/todos/<id>` | Update `running` or ordinary todo fields |
 | `POST` | `/api/todos/<id>/notes` | Append a todo lab note |
 | `POST` | `/api/projects/<id>/notes` | Append a project lab-note rollup |
+| `POST` | `/api/meetings/import` | File a meeting transcript from Agenda for iPhone into its project's `meetings/` folder (used by the Mac app) |
 | `POST` | `/api/todos` | Create a todo or review handoff |
 | `POST` | `/api/todos/reorder` | Reorder or reparent todos |
 | `PATCH` | `/api/projects/<id>` | Update project northstars or paths |

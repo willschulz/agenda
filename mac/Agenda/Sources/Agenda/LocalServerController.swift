@@ -10,6 +10,7 @@ final class LocalServerController: ObservableObject {
     let supervisor: PythonSupervisor
     private var supervisorObservation: AnyCancellable?
     private var cloudCoordinator: AnyObject?
+    private var meetingInbox: AnyObject?
 
     init() {
         supervisor = PythonSupervisor()
@@ -65,6 +66,11 @@ final class LocalServerController: ObservableObject {
         let coordinator = CloudKitCoordinator()
         cloudCoordinator = coordinator
         coordinator.start(localAPI: supervisor.localURL)
+        // Meetings recorded on iPhone arrive through their own iCloud zone
+        // and are filed into project folders by the local server.
+        let inbox = MeetingInbox(localAPI: supervisor.localURL)
+        meetingInbox = inbox
+        Task { await inbox.start() }
     }
 
     private static func hasAgendaCloudKitEntitlement() -> Bool {

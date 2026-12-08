@@ -6,6 +6,10 @@ options:
 packages:
   AgendaSyncCore:
     path: ../apple/AgendaSyncCore
+  AgendaMeetingCore:
+    path: ../apple/AgendaMeetingCore
+  AgendaMeetingPipeline:
+    path: ../apple/AgendaMeetingPipeline
 targets:
   AgendaMobile:
     type: application
@@ -15,6 +19,10 @@ targets:
     dependencies:
       - package: AgendaSyncCore
         product: AgendaSyncCore
+      - package: AgendaMeetingCore
+        product: AgendaMeetingCore
+      - package: AgendaMeetingPipeline
+        product: AgendaMeetingPipeline
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.willschulz.Agenda.iOS
@@ -32,6 +40,9 @@ targets:
         INFOPLIST_KEY_UIRequiresFullScreen: YES
         INFOPLIST_KEY_UIBackgroundModes:
           - remote-notification
+          - audio
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Agenda records meetings you start, so it can transcribe them on this iPhone.
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Agenda transcribes your meeting recordings on this iPhone. Audio isn't sent to Apple or anyone else.
         MARKETING_VERSION: 0.1.0
         CURRENT_PROJECT_VERSION: 1
         SWIFT_VERSION: 5.0

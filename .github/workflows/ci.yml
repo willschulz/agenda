@@ -47,6 +47,9 @@ jobs:
       - name: AgendaSyncCore
         working-directory: apple/AgendaSyncCore
         run: swift test
+      - name: AgendaMeetingCore
+        working-directory: apple/AgendaMeetingCore
+        run: swift test
       - name: macOS app
         working-directory: mac/Agenda
         run: swift test
