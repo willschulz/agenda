@@ -90,6 +90,12 @@ SCREEN_TEXT_CHARS = 400
 
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    # Phone meetings the user removed from Agenda: their folders stay on
+    # disk, so the startup backfill must not bring them back.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS meetings_removed ("
+        "external_id TEXT PRIMARY KEY, removed_at TEXT NOT NULL)"
+    )
     have = {r[1] for r in conn.execute("PRAGMA table_info(meetings)").fetchall()}
     for name, decl in LATER_COLUMNS.items():
         if name not in have:
@@ -230,8 +236,26 @@ def record_review(
 
 
 def delete(conn: sqlite3.Connection, meeting_id: int) -> bool:
-    cur = conn.execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
-    return cur.rowcount > 0
+    row = conn.execute("SELECT external_id FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
+    if row is None:
+        return False
+    if row["external_id"]:
+        conn.execute(
+            "INSERT OR REPLACE INTO meetings_removed (external_id, removed_at) VALUES (?, ?)",
+            (row["external_id"], _now()),
+        )
+    conn.execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
+    return True
+
+
+def was_removed(conn: sqlite3.Connection, external_id: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM meetings_removed WHERE external_id = ?", (external_id,)
+    ).fetchone() is not None
+
+
+def forget_removal(conn: sqlite3.Connection, external_id: str) -> None:
+    conn.execute("DELETE FROM meetings_removed WHERE external_id = ?", (external_id,))
 
 
 # ---------------------------------------------------------------------------
