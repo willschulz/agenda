@@ -2726,6 +2726,8 @@ async def import_meeting(payload: MeetingImport):
         return {**result, "meeting_id": existing, "project_id": project["id"] if project else None}
 
     fields = meetings.store_fields(payload.transcript, result["folder"], result["files"])
+    # Sending a meeting again from the phone brings back one removed here.
+    meeting_store.forget_removal(conn, payload.meeting_id)
     meeting_id = meeting_store.find_external(conn, payload.meeting_id)
     created = meeting_id is None
     if created:
@@ -3070,7 +3072,11 @@ def backfill_meetings(base: Optional[Path] = None) -> dict[str, int]:
         try:
             data = json.loads((folder / meetings.MEETING_FILE).read_text(encoding="utf-8"))
             external = str(data.get("meetingID") or "")
-            if not external or meeting_store.find_external(conn, external) is not None:
+            if (
+                not external
+                or meeting_store.find_external(conn, external) is not None
+                or meeting_store.was_removed(conn, external)
+            ):
                 counts["skipped"] += 1
                 continue
             files = sorted(

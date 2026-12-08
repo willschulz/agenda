@@ -92,6 +92,15 @@ class MeetingAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(notes, [])  # no second "filed" note
         again = main.backfill_meetings()
         self.assertEqual((again["imported"], again["skipped"]), (0, 2))
+        # A meeting removed from Agenda stays removed: its folder is still
+        # on disk, but the next backfill skips it.
+        self.assertTrue(meeting_store.delete(self.conn, garden["id"]))
+        after = main.backfill_meetings()
+        self.assertEqual((after["imported"], after["skipped"]), (0, 2))
+        self.assertNotIn("Garden sync", [m["title"] for m in meeting_store.list_meetings(self.conn)])
+        # Sending it again from the phone is what brings it back.
+        meeting_store.forget_removal(self.conn, "m-1")
+        self.assertEqual(main.backfill_meetings()["imported"], 1)
 
     # -- corrections -------------------------------------------------------------
 
