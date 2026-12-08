@@ -15,6 +15,7 @@ import uvicorn
 
 import db
 import main
+import meeting_store
 
 _MCP_PATH = Path(__file__).resolve().parent.parent / "agent-integration" / "mcp" / "agenda_mcp.py"
 _spec = importlib.util.spec_from_file_location("agenda_mcp", _MCP_PATH)
@@ -147,6 +148,69 @@ class AgendaMcpTests(unittest.TestCase):
                               "params": {"name": "list_projects", "arguments": {}}})
         self.assertTrue(resp["result"]["isError"])
         self.assertIn("open the Agenda app", resp["result"]["content"][0]["text"])
+
+    # -- meetings -----------------------------------------------------------
+
+    def _meeting(self, transcript):
+        conn = db.get_conn()
+        mid = meeting_store.create(
+            conn, title="GMT20261208 Recording", started_at="2026-12-08T14:00:00-05:00",
+            duration_seconds=1800, transcript=transcript,
+            participants=[{"name": "Alex"}, {"name": "Sam"}],
+        )
+        meeting_store.set_tag(conn, mid, self.pid, "tagged")
+        return mid
+
+    def test_prompt_lists_and_points_at_the_review_tool(self):
+        init = self.rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]
+        self.assertIn("prompts", init["capabilities"])
+        prompts = self.rpc("prompts/list")["result"]["prompts"]
+        self.assertEqual([p["name"] for p in prompts], ["meeting_review"])
+        got = self.rpc("prompts/get", {"name": "meeting_review", "arguments": {"meeting_id": "M7"}})["result"]
+        text = got["messages"][0]["content"]["text"]
+        self.assertIn("start_meeting_review with meeting_id 7", text)
+        self.assertIn("clarifying questions before drafting", text)
+        self.assertIn("error", self.rpc("prompts/get", {"name": "meeting_review", "arguments": {"meeting_id": "x"}}))
+
+    def test_meeting_tools_round_trip(self):
+        lines = "\n".join(f"[0:{i // 60:02d}:{i % 60:02d}] Alex: line {i} about the survey." for i in range(3000))
+        mid = self._meeting(lines)
+        listed = self.ok("list_meetings", project_id=self.pid)
+        self.assertEqual(listed["meetings"][0]["id"], mid)
+        self.assertEqual(self.ok("list_meetings", query="nothingmatcheshere"), "No meetings match.")
+
+        page = self.ok("get_meeting", meeting_id=mid, transcript_chars=5000)
+        self.assertTrue(page["transcript"].endswith("\n"))
+        self.assertLessEqual(len(page["transcript"]), 5000)
+        nxt = self.ok("get_meeting", meeting_id=mid, transcript_offset=page["transcript_next_offset"])
+        self.assertTrue(nxt["transcript"].startswith("[0:"))
+
+        start = self.ok("start_meeting_review")
+        self.assertEqual(start["meeting"]["id"], mid)
+        self.assertIn(f"M{mid}", start["workflow"])
+        self.assertIn("Check your premises with the user first", start["workflow"])
+
+        other = asyncio.run(main.create_project(main.ProjectCreate(name="Other P", category="side_project")))["id"]
+        self.assertIn("Other P", self.ok("tag_meeting", meeting_id=mid, project_id=other))
+        self.ok("record_meeting_review", meeting_id=mid, summary="We chose the survey design.",
+                decisions=["Use the two-wave survey (Alex, Sam agreed)"], title="Survey design")
+        project = self.ok("get_project", project_id=other)
+        self.assertEqual(project["recent_meetings"][0]["decisions"], ["Use the two-wave survey (Alex, Sam agreed)"])
+        self.assertIn("Other P", self.ok("tag_meeting", meeting_id=mid, project_id=self.pid, tagged=False))
+        self.assertEqual(self.ok("list_meetings", unreviewed_only=True), "No meetings match.")
+        self.assertIn("no unreviewed meetings", self.ok("start_meeting_review"))
+
+    def test_update_project_context_needs_approval_and_appends(self):
+        is_error, text = self.call("update_project_context", project_id=self.pid, user_approval=" ",
+                                   add_northstars=["x"])
+        self.assertTrue(is_error)
+        self.ok("update_project_context", project_id=self.pid, user_approval="yes add it",
+                add_northstars=["Keep surveys short"], add_paths=["notes/survey/"])
+        project = self.ok("get_project", project_id=self.pid)
+        self.assertEqual(project["northstars"], ["Keep surveys short"])
+        self.assertEqual(project["paths"], ["notes/survey/"])
+        self.assertIn("yes add it", project["recent_notes"][0]["text"])
+
 
     # -- reads --------------------------------------------------------------
 

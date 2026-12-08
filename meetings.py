@@ -1,18 +1,13 @@
-"""File meeting transcripts from Agenda for iPhone into a project's folder.
+"""File meeting transcripts from Agenda for iPhone.
 
 The iPhone records and transcribes a meeting on device and sends it through
 the user's private iCloud. The Mac app fetches it and posts it to
 ``POST /api/meetings/import``, which calls :func:`file_meeting`.
 
-Where a meeting goes:
-
-1. A project path whose last component is ``meetings`` (an existing folder):
-   used as is. Add one to a project to choose the folder yourself.
-2. Otherwise the first project path that is an existing folder outside any
-   git repository, plus ``meetings/``. Recordings and transcripts are notes,
-   not code, so they never land inside a repository.
-3. Otherwise ``~/Documents/Agenda Meetings/<project>/`` (override the base
-   with ``AGENDA_MEETINGS_DIR``).
+Meetings go to one folder each under ``~/Documents/Agenda Meetings/``
+(override the base with ``AGENDA_MEETINGS_DIR``), whatever projects they
+concern; the transcript also goes into the database (``meeting_store``),
+where projects attach as tags.
 
 Each meeting gets ``<YYYY-MM-DD>_<slug>/`` holding ``transcript.md``,
 ``meeting.json`` and, when sent, ``audio.<ext>``. Re-sending an edited
@@ -48,33 +43,6 @@ def slug(text: str, max_length: int = 48) -> str:
     value = re.sub(r"[^A-Za-z0-9]+", "-", folded).strip("-").lower()
     value = value[:max_length].rstrip("-")
     return value or "meeting"
-
-
-def _inside_git_repo(path: Path) -> bool:
-    for candidate in [path, *path.parents]:
-        if (candidate / ".git").exists():
-            return True
-    return False
-
-
-def resolve_root(paths: list[str], project_name: str | None, base: Path | None = None) -> tuple[Path, str]:
-    """Return (meetings folder, how it was chosen)."""
-    expanded: list[Path] = []
-    for raw in paths or []:
-        if not isinstance(raw, str) or not raw.strip():
-            continue
-        p = Path(raw.strip()).expanduser()
-        if p.is_absolute():
-            expanded.append(p)
-    for p in expanded:
-        if p.name.lower() == "meetings" and p.is_dir():
-            return p, "project meetings path"
-    for p in expanded:
-        if p.is_dir() and not _inside_git_repo(p):
-            return p / "meetings", "first project folder"
-    base = base or default_base()
-    name = slug(project_name or "", 64) if project_name else "unfiled"
-    return base / name, "default folder"
 
 
 def _parse_started_at(value: Any) -> datetime:
@@ -184,19 +152,52 @@ def file_meeting(
     return {"folder": str(folder), "files": files, "created": created, "skipped": False}
 
 
-def note_text(transcript: dict[str, Any], folder: str) -> str:
-    title = str(transcript.get("title") or "Meeting")
+def _clock(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
+def store_fields(transcript: dict[str, Any], folder: str, files: list[str]) -> dict[str, Any]:
+    """The meeting_store fields for a meeting sent from the iPhone."""
+    labels: dict[str, str] = {}
+    participants = []
+    for s in transcript.get("speakers") or []:
+        if not isinstance(s, dict):
+            continue
+        key = str(s.get("key") or "")
+        label = str(s.get("label") or key or "Speaker")
+        labels[key] = label
+        participants.append({
+            "name": label,
+            "seconds": round(float(s.get("speakingSeconds") or 0), 1),
+            "words": 0,
+        })
+    words: dict[str, int] = {}
+    lines = []
+    for turn in transcript.get("turns") or []:
+        if not isinstance(turn, dict):
+            continue
+        who = labels.get(str(turn.get("speakerKey") or ""), "Speaker")
+        text = str(turn.get("text") or "").strip()
+        if not text:
+            continue
+        words[who] = words.get(who, 0) + len(text.split())
+        lines.append(f"[{_clock(float(turn.get('start') or 0))}] {who}: {text}")
+    for p in participants:
+        p["words"] = words.get(p["name"], 0)
+    named = {p["name"] for p in participants}
+    for name in transcript.get("attendees") or []:
+        if isinstance(name, str) and name.strip() and name.strip() not in named:
+            participants.append({"name": name.strip(), "seconds": 0, "words": 0})
     started = _parse_started_at(transcript.get("startedAt")).astimezone()
-    seconds = float(transcript.get("durationSeconds") or 0)
-    minutes = max(1, int(seconds / 60 + 0.5)) if seconds else 0
-    speakers = [
-        str(s.get("label"))
-        for s in transcript.get("speakers") or []
-        if isinstance(s, dict) and s.get("label") and float(s.get("speakingSeconds") or 0) > 0
-    ]
-    parts = [f"{started:%Y-%m-%d %H:%M}"]
-    if minutes:
-        parts.append(f"{minutes} min")
-    if speakers:
-        parts.append("speakers: " + ", ".join(speakers))
-    return f"Meeting transcript filed: {title} ({'; '.join(parts)}). {folder}/{TRANSCRIPT_FILE}"
+    return {
+        "title": str(transcript.get("title") or "Meeting"),
+        "started_at": started.isoformat(timespec="seconds"),
+        "duration_seconds": float(transcript.get("durationSeconds") or 0),
+        "folder": folder,
+        "transcript": "\n".join(lines),
+        "notes_text": str(transcript.get("notes") or ""),
+        "chat_text": "",
+        "participants": participants,
+        "files": [{"path": f, "kind": "file", "size": None} for f in files],
+    }
