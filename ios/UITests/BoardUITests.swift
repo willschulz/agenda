@@ -9,7 +9,7 @@ final class BoardUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
-        app.launchArguments += ["-AgendaResetBoardState", "YES"]
+        app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
     }
@@ -163,6 +163,90 @@ final class BoardUITests: XCTestCase {
         app.otherElements["card-Agenda"].pinch(withScale: 0.5, velocity: -1.5)
         sleep(1)
         shot("dark-overview")
+    }
+
+    // MARK: Progress dots and running
+
+    private func dayKey(daysAgo: Int) -> String {
+        let date = Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date())!
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+    }
+
+    /// The most recent weekday at least `from` days ago.
+    private func weekdayKey(from: Int) -> String {
+        var days = from
+        while Calendar.current.isDateInWeekend(
+            Calendar.current.date(byAdding: .day, value: -days, to: Date())!
+        ) { days += 1 }
+        return dayKey(daysAgo: days)
+    }
+
+    func testHeaderShowsDotsInsteadOfTitle() {
+        XCTAssertTrue(any("progress-dots").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Agenda"].firstMatch.isHittable
+            && app.staticTexts["Agenda"].firstMatch.frame.minY < 100)
+        let today = any("progress-dot-\(dayKey(daysAgo: 0))")
+        XCTAssertTrue(today.exists)
+        XCTAssertTrue(today.label.contains("today"))
+        // Today is leftmost.
+        let yesterday = any("progress-dot-\(dayKey(daysAgo: 1))")
+        XCTAssertLessThan(today.frame.midX, yesterday.frame.midX)
+    }
+
+    func testTapDotShowsThatDaysAccomplishments() {
+        let day = any("progress-dot-\(dayKey(daysAgo: 2))")
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+        XCTAssertTrue(any("day-detail").waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Finished “Ship the coding manual” "]
+            .exists || app.staticTexts.containing(
+                NSPredicate(format: "label CONTAINS 'Ship the coding manual'")
+            ).firstMatch.exists)
+        app.buttons["day-project-Annotation Tool"].tap()
+        XCTAssertTrue(app.staticTexts["Manual chapter 1"].waitForExistence(timeout: 2))
+        shot("day-detail")
+    }
+
+    func testDoubleTapDotMarksDayOff() {
+        let key = weekdayKey(from: 1)
+        let day = any("progress-dot-\(key)")
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertTrue(day.label.contains("workday"))
+        day.doubleTap()
+        XCTAssertTrue(waitForLabelContains(day, "day off"))
+        shot("day-off")
+        // Pending until the Mac confirms: a second change waits.
+        day.doubleTap()
+        XCTAssertTrue(app.staticTexts["Waiting for your Mac to confirm the last change to this day"]
+            .waitForExistence(timeout: 3))
+    }
+
+    func testHolidayFromTheMacShowsAsDayOff() {
+        // The preview's Mac marks one past weekday as a holiday.
+        let key = weekdayKey(from: 4)
+        let day = any("progress-dot-\(key)")
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertTrue(day.label.contains("day off"))
+    }
+
+    func testRunningTodoShowsLikeTheMac() {
+        let text = app.staticTexts["Rerun models with new weights"]
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+        XCTAssertTrue((text.value as? String ?? "").contains("an agent is working on it"))
+        shot("running")
+    }
+
+    private func any(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any)[identifier].firstMatch
+    }
+
+    private func waitForLabelContains(_ element: XCUIElement, _ part: String) -> Bool {
+        let predicate = NSPredicate(format: "label CONTAINS %@", part)
+        return XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+            timeout: 6
+        ) == .completed
     }
 
     // MARK: Helpers

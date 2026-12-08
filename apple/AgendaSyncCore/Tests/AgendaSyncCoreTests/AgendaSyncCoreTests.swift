@@ -335,6 +335,41 @@ final class AgendaSyncCoreTests: XCTestCase {
         XCTAssertEqual(decoded.rows["top_of_mind"], ["project-a"])
     }
 
+    func testBoardOrderCarriesProgressFieldsAndComparesContent() throws {
+        let json = Data("""
+        {"schema_version": 2, "generated_at": "2026-12-08T10:00:00Z",
+         "rows": {}, "daily_goal": 7, "day_overrides": ["2026-12-24"],
+         "running_todo_ids": ["todo-1"]}
+        """.utf8)
+        let snapshot = try JSONDecoder().decode(AgendaBoardOrderSnapshot.self, from: json)
+        XCTAssertEqual(snapshot.dailyGoal, 7)
+        XCTAssertEqual(snapshot.dayOverrides, ["2026-12-24"])
+        XCTAssertEqual(snapshot.runningTodoIDs, ["todo-1"])
+        let record = try AgendaCloudRecord.boardOrder(snapshot)
+        XCTAssertEqual(try AgendaCloudRecord.decodeBoardOrder(record), snapshot)
+
+        let later = AgendaBoardOrderSnapshot(
+            generatedAt: "2026-12-08T10:01:00Z", rows: [:], dailyGoal: 7,
+            dayOverrides: ["2026-12-24"], runningTodoIDs: ["todo-1"]
+        )
+        XCTAssertTrue(snapshot.hasSameContent(as: later))
+        let stopped = AgendaBoardOrderSnapshot(
+            generatedAt: "2026-12-08T10:01:00Z", rows: [:], dailyGoal: 7,
+            dayOverrides: ["2026-12-24"], runningTodoIDs: []
+        )
+        XCTAssertFalse(snapshot.hasSameContent(as: stopped))
+    }
+
+    func testDayMutationRoundTripsItsEntityKind() throws {
+        let mutation = AgendaMutationProposal(
+            schemaVersion: 2, mutationID: "m-day", deviceID: "phone-a",
+            entityID: "2026-12-24", operation: .scalarEdit, baseRevision: 0,
+            proposedPayload: #"{"overridden":true}"#, entityKind: .day
+        )
+        let record = try AgendaCloudRecord.mutation(mutation)
+        XCTAssertEqual(try AgendaCloudRecord.decodeMutation(record).entityKind, .day)
+    }
+
     func testManifestTracksLatestLiveOrDeletedState() throws {
         let oldManifest = try JSONDecoder().decode(
             AgendaCanonicalManifestEntry.self,

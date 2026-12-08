@@ -1043,7 +1043,36 @@ async def sync_board_order():
         ],
         # Optional: when false, clients hide effort points (stored values are kept).
         "points_enabled": db.points_enabled(),
+        **_sync_progress_fields(db.get_conn()),
     }
+
+
+def _sync_progress_fields(conn) -> dict[str, Any]:
+    """Optional board-order fields for the iPhone's progress dots and statuses.
+
+    Older clients ignore them. Running is carried here rather than on each
+    todo so an agent starting or stopping work never bumps a todo's revision
+    (which would turn a phone edit made meanwhile into a conflict).
+    """
+    tables = {
+        r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    todo_columns = {r[1] for r in conn.execute("PRAGMA table_info(todos)")}
+    fields: dict[str, Any] = {"daily_goal": int(db.get_settings()["daily_goal"])}
+    if "day_overrides" in tables:
+        fields["day_overrides"] = sorted(
+            r["date"] for r in conn.execute("SELECT date FROM day_overrides")
+        )
+    if "running" in todo_columns:
+        fields["running_todo_ids"] = [
+            r["stable_uuid"]
+            for r in conn.execute(
+                "SELECT stable_uuid FROM todos "
+                "WHERE running = 1 AND completed = 0 AND sync_deleted_at IS NULL "
+                "ORDER BY stable_uuid"
+            )
+        ]
+    return fields
 
 
 @app.get("/api/sync/tombstones")
@@ -1142,6 +1171,16 @@ async def apply_sync_mutation(payload: SyncMutationApply):
                 "WHERE stable_uuid = ? ORDER BY revision DESC LIMIT 1",
                 (payload.entity_id,),
             ).fetchone()["entity_kind"]
+    if entity_kind == "day":
+        try:
+            mutation = sync_recovery.proposal_from_dict(payload.model_dump())
+            with db.transaction() as txn:
+                result = sync_recovery.apply_day_mutation(txn, mutation=mutation)
+        except (KeyError, TypeError, ValueError) as error:
+            raise HTTPException(status_code=400, detail="invalid mutation") from error
+        if result["outcome"] == "accept":
+            _notify_change()
+        return result
     if entity_kind not in {"project", "todo"}:
         raise HTTPException(status_code=400, detail="unsupported entity kind")
     try:

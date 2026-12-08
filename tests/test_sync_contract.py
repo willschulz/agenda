@@ -82,6 +82,10 @@ class SyncContractFixtureTests(unittest.TestCase):
                 mutation_data["operation"] = MutationOperation(
                     mutation_data["operation"]
                 )
+                if "entity_kind" in mutation_data:
+                    mutation_data["entity_kind"] = EntityKind(
+                        mutation_data["entity_kind"]
+                    )
                 self.assertEqual(
                     fingerprint_mutation(MutationProposal(**mutation_data)),
                     case["expected"],

@@ -18,10 +18,19 @@ enum AgendaPreviewData {
     static func seed(_ store: MobileAgendaStore) async {
         do {
             let records = try projects.map { try AgendaCloudRecord.project(projectRecord($0)) }
-                + todos.map { try AgendaCloudRecord.todo(todoRecord($0)) }
+                + (todos + history).map { try AgendaCloudRecord.todo(todoRecord($0)) }
             await store.applyFetchedCycle(
                 AgendaCloudFetchCycle(records: records, physicalDeletions: [], zoneDeleted: false)
             )
+            // What the Mac adds to its board order: the daily goal, one
+            // weekday marked as a holiday, and a todo an agent is working on.
+            store.applyBoardOrder(AgendaBoardOrderSnapshot(
+                generatedAt: ISO8601DateFormatter().string(from: Date()),
+                rows: [:],
+                dailyGoal: 8,
+                dayOverrides: [holiday],
+                runningTodoIDs: ["paper-3"]
+            ))
         } catch {
             print("AgendaMobile: preview seed failed: \(error)")
         }
@@ -105,6 +114,45 @@ enum AgendaPreviewData {
         todo("reading-1", "reading", "Pick next month's paper", flagged: true, effort: 2, order: 0),
         todo("future-1", "future", "Capture mobile research ideas", effort: 1, order: 0),
     ]
+
+    /// The most recent weekday at least four days ago, shown as a holiday.
+    static var holiday: String {
+        var days = 4
+        while true {
+            let date = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+            if !Calendar.current.isDateInWeekend(date) { return dayKey(date) }
+            days += 1
+        }
+    }
+
+    /// Finished work on earlier days, for the progress dots: a few tasks a
+    /// day, more on some, and one parent finished with its four sub-tasks.
+    static let history: [TodoViewValue] = {
+        let pattern: [(day: Int, project: String, effort: Int?)] = [
+            (1, "paper", 3), (1, "agenda", 5), (2, "site", 2), (2, "tool", 1), (2, "grant", 3),
+            (3, "agenda", 8), (3, "paper", 2), (5, "grant", 5), (6, "reading", 1), (7, "tool", 3),
+            (7, "agenda", 2), (8, "paper", 5), (8, "paper", 5), (9, "garden", nil), (10, "site", 3),
+            (13, "agenda", 1), (14, "paper", 8), (15, "tool", 2), (16, "grant", 3), (20, "agenda", 5),
+        ]
+        var values = pattern.enumerated().map { index, item in
+            todo("done-\(index)", item.project, "Finished task \(index + 1)",
+                 effort: item.effort, order: 1000 + index,
+                 completedMinutesAgo: item.day * 24 * 60 + 60)
+        }
+        values.append(todo("done-parent", "tool", "Ship the coding manual", effort: 3, order: 2000,
+                           completedMinutesAgo: 2 * 24 * 60 + 30))
+        for child in 0..<4 {
+            values.append(todo("done-parent-\(child)", "tool", "Manual chapter \(child + 1)",
+                               parent: "done-parent", effort: 1, order: child,
+                               completedMinutesAgo: 2 * 24 * 60 + 90))
+        }
+        return values
+    }()
+
+    private static func dayKey(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
 
     private static func deadline(in days: Int) -> String {
         let date = Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date()

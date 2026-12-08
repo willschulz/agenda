@@ -247,6 +247,20 @@
         "proposed_payload": "{\"flagged\":true,\"text\":\"Changed\"}"
       },
       "expected": "a485c5dfcf36c0d497e6414593edbe6dc564ec3462709712c5ba031eb4fec93a"
+    },
+    {
+      "name": "day override mutations carry their entity kind",
+      "mutation": {
+        "schema_version": 2,
+        "mutation_id": "m-day",
+        "device_id": "phone-a",
+        "entity_id": "2026-12-24",
+        "operation": "scalar_edit",
+        "base_revision": 0,
+        "proposed_payload": "{\"overridden\":true}",
+        "entity_kind": "day"
+      },
+      "expected": "06b1dcda8a7c5b29a70448401a451e0cdfcec419e185c92b53dad5460cc5835e"
     }
   ],
   "result_cases": [
