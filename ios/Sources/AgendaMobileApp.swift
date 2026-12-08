@@ -2,18 +2,23 @@ import SwiftUI
 
 @main
 struct AgendaMobileApp: App {
-    @StateObject private var sync = MobileSyncController()
+    @UIApplicationDelegateAdaptor(AgendaAppDelegate.self) private var appDelegate
     @StateObject private var meetings = MeetingLibrary()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .environmentObject(sync)
+                .environmentObject(appDelegate.sync)
                 .environmentObject(meetings)
                 .task {
-                    sync.start()
+                    appDelegate.sync.start()
                 }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                AgendaAppDelegate.scheduleRefresh()
+            }
         }
     }
 }
-

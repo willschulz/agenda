@@ -68,6 +68,7 @@ final class MobileSyncController: ObservableObject {
     private var engine: AgendaSyncEngine?
     private var storeObservation: AnyCancellable?
     private var pollTask: Task<Void, Never>?
+    private var startTask: Task<Void, Never>?
     private var typingInvalidationGate = AgendaTypingInvalidationGate()
     private lazy var database = CKContainer(
         identifier: agendaCloudContainerIdentifier
@@ -124,7 +125,7 @@ final class MobileSyncController: ObservableObject {
         let engine = AgendaSyncEngine(store: store)
         self.engine = engine
         startPolling()
-        Task {
+        startTask = Task {
             do {
                 await engine.start()
                 let account = try await engine.accountStatus()
@@ -139,6 +140,24 @@ final class MobileSyncController: ObservableObject {
                 status = "Offline — cached Agenda data remains available"
                 print("AgendaMobile: sync failed: \(error)")
             }
+        }
+    }
+
+    /// One sync pass for a background wake (iCloud push or background
+    /// refresh). Starts sync first if the app was launched in the background.
+    func syncInBackground() async -> Bool {
+        if engine == nil {
+            start()
+            await startTask?.value
+            return engine != nil
+        }
+        await startTask?.value
+        guard let engine else { return false }
+        do {
+            try await runSyncCycle(engine: engine)
+            return true
+        } catch {
+            return false
         }
     }
 
