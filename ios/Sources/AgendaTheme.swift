@@ -16,6 +16,15 @@ enum AgendaPalette {
     static let flagged = dynamic(light: 0xC25A00, dark: 0xE07830)
     static let running = dynamic(light: 0x0A9999, dark: 0x3BBFBF)
     static let review = dynamic(light: 0xA07800, dark: 0xD4A020)
+    // Row tints and bars, as on the Mac board.
+    static let hover = dynamic(light: 0xF1EEE5, dark: 0x292723)
+    static let accentSoft = dynamic(light: 0xF5E7E3, dark: 0x3A2622)
+    static let green = dynamic(light: 0x4A8A3A, dark: 0x7CB96A)
+    static let inProgressBackground = dynamic(light: 0xF4EEFA, dark: 0x2A1B38)
+    static let flaggedBackground = dynamic(light: 0xFFF4EC, dark: 0x2E1A0A)
+    static let reviewBackground = dynamic(light: 0xFDF6E0, dark: 0x2A2008)
+    static let reviewBar = dynamic(light: 0xC09400, dark: 0xC49020)
+    static let blockerBackground = dynamic(light: 0xFFF3EF, dark: 0x2E1C19)
 
     private static func dynamic(light: Int, dark: Int) -> Color {
         Color(

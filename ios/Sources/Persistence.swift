@@ -211,12 +211,6 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             try? JSONDecoder().decode(AgendaHeldDeletionBatch.self, from: $0)
         }
         reloadPublishedValues()
-#if DEBUG
-        if ProcessInfo.processInfo.environment["AGENDA_PREVIEW_DATA"] == "1" {
-            projects = AgendaPreviewData.projects
-            todos = AgendaPreviewData.todos
-        }
-#endif
     }
 
     func loadEngineState() async -> CKSyncEngine.State.Serialization? {
@@ -785,6 +779,21 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             operation: .scalarEdit,
             baseRevision: try todoRevision(todoID),
             proposedPayload: canonicalJSON(["completed": completed])
+        )
+    }
+
+    /// A scalar edit carrying only the given fields (any subset the Mac
+    /// accepts: text, completed, in_progress, flagged, awaiting_review,
+    /// is_blocker, effort, deadline).
+    func makeScalarPatchMutation(
+        todoID: String,
+        fields: [String: Any]
+    ) throws -> CKRecord {
+        try prepareMutation(
+            entityID: todoID,
+            operation: .scalarEdit,
+            baseRevision: try todoRevision(todoID),
+            proposedPayload: canonicalJSON(fields)
         )
     }
 
@@ -1737,7 +1746,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     displayOrder: value.displayOrder,
                     completed: value.completed,
                     effort: value.effort,
-                    deadline: value.deadline
+                    deadline: value.deadline,
+                    completedAt: value.completedAt,
+                    notes: value.notes
                 )
             }
             return TodoViewValue(
@@ -1839,7 +1850,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                         displayOrder: displayOrder,
                         completed: current.completed,
                         effort: current.effort,
-                        deadline: current.deadline
+                        deadline: current.deadline,
+                        completedAt: current.completedAt,
+                        notes: current.notes
                     )
                 }
             } else if mutation.operation == .create,
@@ -1897,7 +1910,10 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     effort: payload.keys.contains("effort")
                         ? payload["effort"] as? Int : current.effort,
                     deadline: payload.keys.contains("deadline")
-                        ? payload["deadline"] as? String : current.deadline
+                        ? payload["deadline"] as? String : current.deadline,
+                    completedAt: completed == current.completed
+                        ? current.completedAt : nil,
+                    notes: current.notes
                 )
             }
         }

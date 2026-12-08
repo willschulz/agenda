@@ -1,0 +1,669 @@
+import SwiftUI
+
+/// The round status check at the start of a todo row, drawn like the Mac's:
+/// an empty ring when open, filled purple with a play mark when in progress,
+/// gold with a star when it needs review, orange with "!" when flagged, and
+/// green with a tick when done.
+struct AgendaStatusCheck: View {
+    let todo: TodoViewValue
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            if let fill {
+                Circle().fill(fill)
+                mark
+            } else {
+                Circle()
+                    .strokeBorder(
+                        todo.isBlocker ? AgendaPalette.blocker : AgendaPalette.faint,
+                        lineWidth: max(1, size * 0.085)
+                    )
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    private var fill: Color? {
+        if todo.completed { return AgendaPalette.green }
+        if todo.inProgress { return AgendaPalette.inProgress }
+        if todo.awaitingReview { return AgendaPalette.review }
+        if todo.flagged { return AgendaPalette.flagged }
+        return nil
+    }
+
+    @ViewBuilder private var mark: some View {
+        let symbol: String? =
+            todo.completed ? "checkmark"
+            : todo.inProgress ? "play.fill"
+            : todo.awaitingReview ? "star.fill"
+            : todo.flagged ? "exclamationmark"
+            : nil
+        if let symbol {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.5, weight: .heavy))
+                .foregroundStyle(.white)
+                .offset(x: symbol == "play.fill" ? size * 0.04 : 0)
+        }
+    }
+}
+
+enum AgendaRowTint {
+    static func bar(for todo: TodoViewValue) -> Color? {
+        if todo.completed { return nil }
+        if todo.inProgress { return AgendaPalette.inProgress }
+        if todo.awaitingReview { return AgendaPalette.reviewBar }
+        if todo.flagged { return AgendaPalette.flagged }
+        return nil
+    }
+
+    static func background(for todo: TodoViewValue) -> Color {
+        if todo.completed { return AgendaPalette.elevated }
+        if todo.inProgress { return AgendaPalette.inProgressBackground }
+        if todo.awaitingReview { return AgendaPalette.reviewBackground }
+        if todo.flagged { return AgendaPalette.flaggedBackground }
+        return AgendaPalette.elevated
+    }
+}
+
+/// Everything a row needs to act on its todo, decided by the card.
+struct AgendaTodoRowContext {
+    let projectPending: Bool
+    let pending: Bool
+    let pendingCreate: Bool
+    /// Sibling neighbours, for Move Up / Move Down / Indent.
+    let previousSiblingID: String?
+    let nextSiblingID: String?
+    let nextNextSiblingID: String?
+    let parent: TodoViewValue?
+    /// The parent's next sibling (for Outdent), and the grandparent.
+    let parentNextSiblingID: String?
+    let grandparentID: String?
+    let rootForLater: Bool
+}
+
+struct AgendaTodoRowView: View {
+    @EnvironmentObject private var sync: MobileSyncController
+    @EnvironmentObject private var board: AgendaBoardController
+    @Environment(\.agendaBoardScale) private var scale
+    @Environment(\.agendaPointsEnabled) private var pointsEnabled
+    let node: AgendaTodoNode
+    let depth: Int
+    let context: AgendaTodoRowContext
+    @State private var dropTargeted = false
+
+    private var todo: TodoViewValue { node.todo }
+    private var canChangeStatus: Bool { !context.pending && !context.pendingCreate }
+    private var canMove: Bool {
+        !context.projectPending && !context.pending && !todo.completed
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            checkButton
+            VStack(alignment: .leading, spacing: scale.s(4)) {
+                AgendaTodoTextView(todo: todo, editable: canEditText)
+                    .accessibilityValue(statusDescription)
+                    .accessibilityAction(named: "Details") { openDetails() }
+                if hasAccessories {
+                    accessories
+                }
+            }
+            .padding(.top, scale.s(8))
+            .padding(.bottom, scale.s(10))
+            if pointsEnabled, node.children.isEmpty, let effort = todo.effort {
+                Text("\(effort)")
+                    .font(scale.font(11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(AgendaPalette.faint)
+                    .padding(.top, scale.s(10.5))
+                    .padding(.leading, scale.s(8))
+                    .accessibilityLabel("Effort \(effort)")
+            }
+            Spacer(minLength: 0).frame(width: scale.s(14))
+        }
+        .padding(.leading, scale.s(CGFloat(min(depth, 4)) * 18))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AgendaRowTint.background(for: todo))
+        .overlay(alignment: .leading) {
+            if let bar = AgendaRowTint.bar(for: todo) {
+                Rectangle().fill(bar).frame(width: max(2, scale.s(3)))
+            }
+        }
+        .overlay(alignment: .top) {
+            if dropTargeted {
+                Rectangle()
+                    .fill(AgendaPalette.accent)
+                    .frame(height: max(2, scale.s(2.5)))
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
+        }
+        .opacity(todo.completed ? 0.5 : 1)
+        .contentShape(Rectangle())
+        .contextMenu { menu }
+        .modifier(AgendaRowDrag(todo: todo, enabled: canMove))
+        .dropDestination(for: String.self) { values, _ in
+            guard let moved = values.first, moved != todo.id, canMove else {
+                return false
+            }
+            return move(moved, intent: .before(todo.id))
+        } isTargeted: { targeted in
+            dropTargeted = targeted && canMove
+        }
+    }
+
+    // MARK: Check
+
+    private var checkButton: some View {
+        Button {
+            cycleStatus()
+        } label: {
+            AgendaStatusCheck(todo: todo, size: scale.s(18))
+                .padding(.top, scale.s(9))
+                .frame(width: scale.s(42), alignment: .top)
+                .frame(minHeight: scale.s(38), alignment: .top)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(checkLabel)
+        .accessibilityIdentifier("check-\(todo.id)")
+    }
+
+    private var checkLabel: String {
+        if todo.completed { return "Reopen" }
+        if todo.inProgress { return "Complete" }
+        return "Start working"
+    }
+
+    /// The Mac's click cycle: open → in progress → complete → open.
+    private func cycleStatus() {
+        guard canChangeStatus else {
+            explainPending()
+            return
+        }
+        if todo.completed {
+            setCompleted(false)
+        } else if todo.inProgress {
+            setCompleted(true)
+        } else {
+            AgendaHaptics.tap()
+            sync.updateTodo(
+                todoID: todo.id,
+                fields: [
+                    "in_progress": true,
+                    "flagged": false,
+                    "awaiting_review": false,
+                ],
+                statusText: "Starting todo…"
+            )
+        }
+    }
+
+    /// A todo takes one change at a time: the next waits until the Mac has
+    /// confirmed the last (two in flight would conflict there).
+    private func explainPending() {
+        board.showToast(
+            context.pendingCreate
+                ? "New todo — waiting for your Mac to add it"
+                : "Waiting for your Mac to confirm the last change"
+        )
+    }
+
+    private func setCompleted(_ completed: Bool) {
+        guard canChangeStatus else {
+            explainPending()
+            return
+        }
+        if completed { AgendaHaptics.success() } else { AgendaHaptics.tap() }
+        sync.setCompleted(todoID: todo.id, completed: completed)
+    }
+
+    // MARK: Accessories (sub-items, effort, deadline, notes)
+
+    private var hasAccessories: Bool {
+        !node.children.isEmpty
+            || todo.deadline != nil
+            || !todo.notes.isEmpty
+            || context.pending
+    }
+
+    private var accessories: some View {
+        HStack(spacing: scale.s(8)) {
+            if !node.children.isEmpty {
+                AgendaSubItemToggle(
+                    node: node,
+                    expanded: board.expandedTodoIDs.contains(todo.id)
+                ) {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        board.toggleExpanded(todo.id)
+                    }
+                }
+            }
+            if let deadline = todo.deadline {
+                AgendaDeadlineChip(deadline: deadline)
+            }
+            if !todo.notes.isEmpty {
+                Button(action: openDetails) {
+                    Image(systemName: "note.text")
+                        .font(scale.font(11))
+                        .foregroundStyle(AgendaPalette.faint)
+                        .frame(minWidth: scale.s(24), minHeight: scale.s(20))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Notes")
+            }
+            if context.pending {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(scale.font(10, weight: .semibold))
+                    .foregroundStyle(AgendaPalette.accent)
+                    .accessibilityLabel("Waiting for the Mac")
+            }
+        }
+    }
+
+    // MARK: Text
+
+    private var canEditText: Bool {
+        !todo.completed && (!context.pending || context.pendingCreate)
+    }
+
+    // MARK: Menu
+
+    @ViewBuilder private var menu: some View {
+        if !canChangeStatus {
+            Text(context.pendingCreate
+                ? "Waiting for your Mac to add this todo"
+                : "Waiting for your Mac to confirm the last change")
+        }
+        if canChangeStatus {
+            Section {
+                if todo.completed {
+                    Button("Reopen", systemImage: "arrow.uturn.backward.circle") {
+                        setCompleted(false)
+                    }
+                } else {
+                    Button("Complete", systemImage: "checkmark.circle") {
+                        setCompleted(true)
+                    }
+                    // One row of icons, like the Mac's status picker.
+                    ControlGroup {
+                        Button(
+                            todo.inProgress ? "Stop" : "Working",
+                            systemImage: todo.inProgress ? "pause.fill" : "play.fill"
+                        ) {
+                            patch(todo.inProgress
+                                ? ["in_progress": false]
+                                : ["in_progress": true, "flagged": false, "awaiting_review": false])
+                        }
+                        Button(
+                            todo.flagged ? "Unflag" : "Flag",
+                            systemImage: todo.flagged ? "flag.slash.fill" : "flag.fill"
+                        ) {
+                            patch(["flagged": !todo.flagged])
+                        }
+                        Button(
+                            todo.awaitingReview ? "Reviewed" : "Review",
+                            systemImage: todo.awaitingReview ? "star.slash.fill" : "star.fill"
+                        ) {
+                            patch(todo.awaitingReview
+                                ? ["awaiting_review": false]
+                                : ["awaiting_review": true, "in_progress": false])
+                        }
+                        Button(
+                            todo.isBlocker ? "Unblock" : "Blocker",
+                            systemImage: "exclamationmark.octagon.fill"
+                        ) {
+                            patch(["is_blocker": !todo.isBlocker])
+                        }
+                    }
+                    .controlGroupStyle(.compactMenu)
+                    if pointsEnabled, node.children.isEmpty {
+                        Menu("Effort", systemImage: "gauge.with.dots.needle.33percent") {
+                            Picker("Effort", selection: effortBinding) {
+                                Text("None").tag(Int?.none)
+                                ForEach([1, 2, 3, 5, 8, 13], id: \.self) {
+                                    Text("\($0)").tag(Optional($0))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if canMove {
+            Section {
+                if context.previousSiblingID != nil {
+                    Button("Move Up", systemImage: "arrow.up") {
+                        _ = move(todo.id, intent: .before(context.previousSiblingID!))
+                    }
+                }
+                if context.nextSiblingID != nil {
+                    Button("Move Down", systemImage: "arrow.down") {
+                        if let target = context.nextNextSiblingID {
+                            _ = move(todo.id, intent: .before(target))
+                        } else if let parent = context.parent {
+                            _ = move(todo.id, intent: .childOf(parent.id))
+                        } else {
+                            _ = move(todo.id, intent: .root(forLater: context.rootForLater))
+                        }
+                    }
+                }
+                if let previous = context.previousSiblingID {
+                    Button("Indent", systemImage: "increase.indent") {
+                        _ = move(todo.id, intent: .childOf(previous))
+                        board.expandedTodoIDs.insert(previous)
+                    }
+                }
+                if context.parent != nil {
+                    Button("Outdent", systemImage: "decrease.indent") { outdent() }
+                }
+                if context.parent == nil {
+                    Button(
+                        todo.forLater ? "Move to Main List" : "Move to Later",
+                        systemImage: todo.forLater ? "tray.and.arrow.up" : "archivebox"
+                    ) {
+                        _ = move(todo.id, intent: .root(forLater: !todo.forLater))
+                    }
+                }
+            }
+        }
+        Section {
+            if canEditText {
+                Button("Edit Text", systemImage: "pencil") {
+                    board.editingTodoID = todo.id
+                }
+            }
+            Button("Details…", systemImage: "slider.horizontal.3") { openDetails() }
+            Button("Copy Text", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = todo.text
+            }
+        }
+        if !context.pending, !context.projectPending {
+            Section {
+                Button("Delete…", systemImage: "trash", role: .destructive) {
+                    requestDelete()
+                }
+            }
+        }
+    }
+
+    private var effortBinding: Binding<Int?> {
+        Binding(
+            get: { todo.effort },
+            set: { patch(["effort": $0 ?? NSNull()]) }
+        )
+    }
+
+    private func patch(_ fields: [String: Any]) {
+        AgendaHaptics.tap()
+        sync.updateTodo(todoID: todo.id, fields: fields)
+    }
+
+    private func outdent() {
+        guard let parent = context.parent else { return }
+        if let next = context.parentNextSiblingID {
+            _ = move(todo.id, intent: .before(next))
+        } else if let grandparent = context.grandparentID {
+            _ = move(todo.id, intent: .childOf(grandparent))
+        } else {
+            _ = move(todo.id, intent: .root(forLater: parent.forLater))
+        }
+    }
+
+    @discardableResult
+    private func move(_ movedID: String, intent: AgendaStructureDropIntent) -> Bool {
+        guard
+            !context.projectPending,
+            let moved = sync.store.todos.first(where: { $0.id == movedID }),
+            moved.projectID == todo.projectID,
+            !moved.completed,
+            !sync.store.pendingTodoIDs.contains(movedID)
+        else {
+            board.showToast("Todos move within their own project")
+            return false
+        }
+        do {
+            _ = try AgendaStructurePlanner.plan(
+                todos: sync.store.todos.filter { $0.projectID == todo.projectID },
+                movedID: movedID,
+                intent: intent
+            )
+        } catch AgendaStructurePlannerError.noChange {
+            return false
+        } catch {
+            board.showToast(error.localizedDescription)
+            return false
+        }
+        AgendaHaptics.tap()
+        sync.moveTodo(projectID: todo.projectID, todoID: movedID, intent: intent)
+        return true
+    }
+
+    private func openDetails() {
+        board.editDraft = AgendaTodoEditDraft(
+            todoID: todo.id,
+            values: AgendaTodoEditValues(todo: todo),
+            statusEditingDisabled: context.pendingCreate || context.pending,
+            notes: todo.notes
+        )
+    }
+
+    private func requestDelete() {
+        var selected = Set([todo.id])
+        var changed = true
+        while changed {
+            changed = false
+            for candidate in sync.store.todos
+            where candidate.projectID == todo.projectID
+                && candidate.parentID.map(selected.contains) == true {
+                if selected.insert(candidate.id).inserted { changed = true }
+            }
+        }
+        board.deleteRequest = AgendaTodoDeleteRequest(
+            todoID: todo.id,
+            text: todo.text,
+            descendantCount: max(0, selected.count - 1)
+        )
+    }
+
+    private var statusDescription: String {
+        var parts: [String] = []
+        if todo.completed { parts.append("completed") }
+        if todo.inProgress { parts.append("in progress") }
+        if todo.flagged { parts.append("flagged") }
+        if todo.awaitingReview { parts.append("needs review") }
+        if todo.isBlocker { parts.append("blocker") }
+        if !node.children.isEmpty { parts.append("\(node.children.count) sub-items") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+private struct AgendaRowDrag: ViewModifier {
+    let todo: TodoViewValue
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.draggable(todo.id) {
+                Text(todo.text)
+                    .font(.subheadline)
+                    .lineLimit(2)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .background(AgendaPalette.elevated, in: RoundedRectangle(cornerRadius: 8))
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// The todo's text. A tap edits it in place, like the Mac's editable text;
+/// Return or tapping elsewhere saves.
+struct AgendaTodoTextView: View {
+    @EnvironmentObject private var sync: MobileSyncController
+    @EnvironmentObject private var board: AgendaBoardController
+    @Environment(\.agendaBoardScale) private var scale
+    let todo: TodoViewValue
+    let editable: Bool
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    private var isEditing: Bool { board.editingTodoID == todo.id }
+
+    var body: some View {
+        Group {
+            if isEditing {
+                TextField("Todo", text: $draft, axis: .vertical)
+                    .font(scale.font(14))
+                    .foregroundStyle(AgendaPalette.text)
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit(commit)
+                    .onChange(of: draft) { _, value in
+                        // Return in a vertical field inserts a newline; treat it as done.
+                        if value.contains("\n") {
+                            draft = value.replacingOccurrences(of: "\n", with: "")
+                            focused = false
+                        }
+                    }
+                    .onAppear {
+                        draft = todo.text
+                        focused = true
+                        sync.beginTyping(sessionID: sessionID)
+                    }
+                    .onChange(of: focused) { _, isFocused in
+                        if !isFocused { commit() }
+                    }
+                    .onDisappear {
+                        sync.endTyping(sessionID: sessionID)
+                    }
+                    .padding(.horizontal, scale.s(4))
+                    .padding(.vertical, scale.s(1))
+                    .background(
+                        RoundedRectangle(cornerRadius: scale.s(4))
+                            .fill(AgendaPalette.accentSoft)
+                    )
+                    .padding(.horizontal, -scale.s(4))
+                    .accessibilityIdentifier("todo-text-field")
+            } else {
+                Text(todo.text)
+                    .font(scale.font(14))
+                    .foregroundStyle(AgendaPalette.text)
+                    .strikethrough(todo.completed, color: AgendaPalette.faint)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard editable else { return }
+                        board.editingTodoID = todo.id
+                    }
+            }
+        }
+        .lineSpacing(scale.s(2))
+    }
+
+    private var sessionID: String { "inline-todo-\(todo.id)" }
+
+    private func commit() {
+        guard isEditing else { return }
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        board.editingTodoID = nil
+        sync.endTyping(sessionID: sessionID)
+        if !trimmed.isEmpty, trimmed != todo.text {
+            sync.editTodo(todoID: todo.id, text: trimmed)
+        }
+    }
+}
+
+/// "› 3" under a todo with sub-items, with a ring showing how much of them is
+/// done, as on the Mac. Tapping it opens or closes the sub-items.
+struct AgendaSubItemToggle: View {
+    @Environment(\.agendaBoardScale) private var scale
+    let node: AgendaTodoNode
+    let expanded: Bool
+    let toggle: () -> Void
+
+    private var doneFraction: Double {
+        let all = node.flattened().dropFirst()
+        guard !all.isEmpty else { return 0 }
+        return Double(all.filter(\.todo.completed).count) / Double(all.count)
+    }
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: scale.s(4)) {
+                Image(systemName: "chevron.right")
+                    .font(scale.font(9, weight: .bold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                ZStack {
+                    Circle()
+                        .stroke(AgendaPalette.border, lineWidth: max(1, scale.s(1.6)))
+                    Circle()
+                        .trim(from: 0, to: doneFraction)
+                        .stroke(
+                            AgendaPalette.green,
+                            style: StrokeStyle(lineWidth: max(1, scale.s(1.6)), lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                    Text("\(node.children.count)")
+                        .font(scale.font(9, weight: .bold).monospacedDigit())
+                }
+                .frame(width: scale.s(17), height: scale.s(17))
+            }
+            .foregroundStyle(AgendaPalette.muted)
+            .padding(.vertical, scale.s(3))
+            .padding(.trailing, scale.s(6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            (expanded ? "Hide" : "Show") + " \(node.children.count) sub-items"
+        )
+        .accessibilityIdentifier("subitems-\(node.todo.id)")
+    }
+}
+
+struct AgendaDeadlineChip: View {
+    @Environment(\.agendaBoardScale) private var scale
+    let deadline: String
+
+    var body: some View {
+        let info = AgendaDeadline.describe(deadline)
+        HStack(spacing: scale.s(3)) {
+            Image(systemName: "clock")
+            Text(info.text)
+        }
+        .font(scale.font(11, weight: .medium))
+        .foregroundStyle(info.urgent ? AgendaPalette.blocker : AgendaPalette.muted)
+        .accessibilityLabel("Due \(info.text)")
+    }
+}
+
+enum AgendaDeadline {
+    static func describe(_ raw: String, now: Date = Date()) -> (text: String, urgent: Bool) {
+        let parts = raw.split(separator: "-").compactMap { Int($0) }
+        guard
+            parts.count == 3,
+            let date = Calendar.current.date(
+                from: DateComponents(year: parts[0], month: parts[1], day: parts[2])
+            )
+        else { return (raw, false) }
+        let today = Calendar.current.startOfDay(for: now)
+        let days = Calendar.current.dateComponents([.day], from: today, to: date).day ?? 0
+        let text: String
+        switch days {
+        case ..<(-1): text = "\(-days)d overdue"
+        case -1: text = "Yesterday"
+        case 0: text = "Today"
+        case 1: text = "Tomorrow"
+        case 2..<7: text = date.formatted(.dateTime.weekday(.abbreviated))
+        default: text = date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        return (text, days <= 2)
+    }
+}

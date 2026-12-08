@@ -73,6 +73,10 @@ struct TodoViewValue: Identifiable, Hashable {
     let completed: Bool
     let effort: Int?
     let deadline: String?
+    /// ISO-8601 time the Mac recorded the completion (nil while pending).
+    var completedAt: String? = nil
+    /// Lab notes, oldest first, as the Mac synced them.
+    var notes: [AgendaNote] = []
 }
 
 struct AgendaTodoEditValues: Hashable {
@@ -99,6 +103,29 @@ struct AgendaTodoEditValues: Hashable {
     }
 }
 
+extension AgendaTodoEditValues {
+    /// The scalar fields that differ from `original`, as the Mac's mutation
+    /// payload expects them. Later placement is a structure change and is
+    /// never sent from here.
+    func changes(from original: AgendaTodoEditValues) -> [String: Any] {
+        var fields: [String: Any] = [:]
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != original.text, !trimmed.isEmpty { fields["text"] = trimmed }
+        if completed != original.completed { fields["completed"] = completed }
+        if !completed {
+            if inProgress != original.inProgress { fields["in_progress"] = inProgress }
+            if flagged != original.flagged { fields["flagged"] = flagged }
+            if awaitingReview != original.awaitingReview {
+                fields["awaiting_review"] = awaitingReview
+            }
+        }
+        if isBlocker != original.isBlocker { fields["is_blocker"] = isBlocker }
+        if effort != original.effort { fields["effort"] = effort ?? NSNull() }
+        if deadline != original.deadline { fields["deadline"] = deadline ?? NSNull() }
+        return fields
+    }
+}
+
 struct AgendaTodoNode: Identifiable, Hashable {
     let todo: TodoViewValue
     let children: [AgendaTodoNode]
@@ -120,6 +147,8 @@ struct AgendaTodoPlacement: Identifiable, Hashable {
 
 struct AgendaProjectCardModel: Identifiable, Hashable {
     let project: ProjectViewValue
+    /// Open todos plus recently completed ones (shown struck through for a
+    /// day, as on the Mac), as a tree.
     let rootTodos: [AgendaTodoNode]
     let openTodos: [TodoViewValue]
 
@@ -149,6 +178,15 @@ struct AgendaProjectCardModel: Identifiable, Hashable {
 
     var laterPlacements: [AgendaTodoPlacement] {
         laterRootTodos.flatMap { $0.flattened() }
+    }
+
+    /// Open todos parked in Later (roots and their descendants).
+    var laterOpenCount: Int {
+        laterPlacements.count(where: { !$0.todo.completed })
+    }
+
+    var deadline: String? {
+        openTodos.compactMap(\.deadline).min()
     }
 }
 
@@ -200,7 +238,9 @@ struct AgendaBoardPresentation: Hashable {
         projects: [ProjectViewValue],
         todos: [TodoViewValue],
         boardOrderRows: [String: [String]] = [:],
-        rowDefinitions: [AgendaRowDefinition]? = nil
+        rowDefinitions: [AgendaRowDefinition]? = nil,
+        now: Date? = nil,
+        keepCompletedIDs: Set<String> = []
     ) {
 #if DEBUG
         let signpostID = OSSignpostID(log: agendaPresentationLog)
@@ -222,15 +262,19 @@ struct AgendaBoardPresentation: Hashable {
             )
         }
 #endif
-        let todosByProject = Dictionary(grouping: todos.filter { !$0.completed }) {
-            $0.projectID
+        let shown = todos.filter {
+            !$0.completed
+                || keepCompletedIDs.contains($0.id)
+                || Self.recentlyCompleted($0, now: now)
         }
+        let todosByProject = Dictionary(grouping: shown) { $0.projectID }
         let cards = projects.map { project in
-            let openTodos = (todosByProject[project.id] ?? []).sorted(by: Self.todoOrder)
+            let projectTodos = (todosByProject[project.id] ?? [])
+                .sorted(by: Self.todoOrder)
             return AgendaProjectCardModel(
                 project: project,
-                rootTodos: Self.makeTree(from: openTodos),
-                openTodos: openTodos
+                rootTodos: Self.makeTree(from: projectTodos),
+                openTodos: projectTodos.filter { !$0.completed }
             )
         }
 
@@ -268,6 +312,34 @@ struct AgendaBoardPresentation: Hashable {
                 projects: categoryProjects
             )
         }
+    }
+
+    /// How long a completed todo stays on the board, struck through (the
+    /// Mac's default retire time).
+    static let completedVisibleInterval: TimeInterval = 24 * 60 * 60
+
+    static func recentlyCompleted(_ todo: TodoViewValue, now: Date?) -> Bool {
+        guard
+            todo.completed,
+            let now,
+            let raw = todo.completedAt,
+            let date = parseTimestamp(raw)
+        else { return false }
+        return now.timeIntervalSince(date) < completedVisibleInterval
+    }
+
+    static func parseTimestamp(_ raw: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        if let date = formatter.date(from: raw) { return date }
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: raw) { return date }
+        // A naive timestamp: the Mac writes UTC.
+        formatter.formatOptions = [
+            .withFullDate, .withTime, .withColonSeparatorInTime,
+            .withDashSeparatorInDate,
+        ]
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        return formatter.date(from: raw.replacingOccurrences(of: " ", with: "T"))
     }
 
     private static func makeTree(from todos: [TodoViewValue]) -> [AgendaTodoNode] {
