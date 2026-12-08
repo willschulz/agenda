@@ -1,0 +1,180 @@
+import XCTest
+
+/// Drives the board in a simulator with the sample board (Debug builds only).
+/// Set AGENDA_UITEST_SHOTS to a folder to also save a screenshot per step.
+final class BoardUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
+        app.launchArguments += ["-AgendaResetBoardState", "YES"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
+    }
+
+    func testLaterItemsStayInTheirOwnList() {
+        XCTAssertFalse(app.staticTexts["Try a calendar view"].exists)
+        let later = app.buttons["later-agenda"]
+        XCTAssertTrue(later.exists)
+        XCTAssertEqual(later.label, "Later, 2 todos")
+        later.tap()
+        XCTAssertTrue(app.staticTexts["Try a calendar view"].waitForExistence(timeout: 2))
+        shot("later-open")
+        later.tap()
+        XCTAssertTrue(waitForAbsence(app.staticTexts["Try a calendar view"]))
+    }
+
+    func testCheckCyclesOpenInProgressComplete() {
+        let check = app.buttons["check-agenda-6"]
+        XCTAssertEqual(check.label, "Start working")
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Complete"))
+        shot("in-progress")
+        // The next change waits for the Mac (none in preview): the row explains.
+        check.tap()
+        XCTAssertTrue(app.staticTexts["Waiting for your Mac to confirm the last change"]
+            .waitForExistence(timeout: 2))
+    }
+
+    func testTapTextEditsInPlace() {
+        app.staticTexts["Write the release notes"].tap()
+        let field = app.textViews["todo-text-field"].exists
+            ? app.textViews["todo-text-field"] : app.textFields["todo-text-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        shot("editing")
+        field.typeText(" for 1.0\n")
+        XCTAssertTrue(app.staticTexts["Write the release notes for 1.0"].waitForExistence(timeout: 3))
+    }
+
+    func testAddTodoFromCardHeader() {
+        let field = app.textFields["add-todo-Agenda"]
+        field.tap()
+        field.typeText("Buy stamps\n")
+        XCTAssertTrue(app.staticTexts["Buy stamps"].waitForExistence(timeout: 3))
+        shot("added")
+    }
+
+    func testLongPressMenuMovesToLater() {
+        app.staticTexts["Write the release notes"].press(forDuration: 1.0)
+        let move = app.buttons["Move to Later"]
+        XCTAssertTrue(move.waitForExistence(timeout: 3))
+        shot("menu")
+        move.tap()
+        XCTAssertTrue(waitForAbsence(app.staticTexts["Write the release notes"]))
+        XCTAssertTrue(waitForLabel(app.buttons["later-agenda"], "Later, 3 todos"))
+    }
+
+    func testSubItemsExpand() {
+        XCTAssertFalse(app.staticTexts["Conflict and deletion safety"].exists)
+        app.buttons["subitems-agenda-2"].tap()
+        XCTAssertTrue(app.staticTexts["Conflict and deletion safety"].waitForExistence(timeout: 2))
+        // Completed sub-items stay for a day, struck through, as on the Mac.
+        XCTAssertTrue(app.staticTexts["Held-deletion review sheet"].exists)
+        shot("subitems")
+    }
+
+    func testPinchZoomsOutAndTapZoomsBackIn() {
+        let board = app.scrollViews.firstMatch
+        let agendaCard = app.otherElements["card-Agenda"]
+        let before = agendaCard.frame.width
+        // Pinch over a card: a pinch over the whole board starts at the
+        // screen's bottom edge, where the system's home gesture takes it.
+        _ = board
+        agendaCard.pinch(withScale: 0.45, velocity: -1.5)
+        shot("zoomed-out")
+        let after = agendaCard.frame.width
+        XCTAssertLessThan(after, before * 0.8, "cards should shrink")
+        // In the overview a tap zooms in to the card instead of acting on it.
+        app.otherElements["card-Agenda"].tap()
+        sleep(1)
+        shot("zoomed-back")
+        XCTAssertEqual(app.otherElements["card-Agenda"].frame.width, before, accuracy: 2)
+        XCTAssertEqual(app.buttons["check-agenda-6"].label, "Start working",
+                       "the overview tap must not change a todo")
+    }
+
+    func testPinchZoomIn() {
+        let board = app.scrollViews.firstMatch
+        let before = app.otherElements["card-Agenda"].frame.width
+        board.pinch(withScale: 1.6, velocity: 1.5)
+        sleep(1)
+        shot("zoomed-in")
+        let after = app.otherElements["card-Agenda"].frame.width
+        XCTAssertGreaterThan(after, before * 1.1)
+        XCTAssertLessThanOrEqual(after, before * 1.31)
+    }
+
+    func testDragOntoLaterParksTodo() {
+        let row = app.staticTexts["Write the release notes"]
+        let later = app.buttons["later-agenda"]
+        row.press(forDuration: 0.6, thenDragTo: later, withVelocity: .slow,
+                  thenHoldForDuration: 0.6)
+        shot("after-drag")
+        XCTAssertTrue(waitForLabel(later, "Later, 3 todos", timeout: 5))
+        shot("dragged-to-later")
+    }
+
+    func testDetailsSheetShowsNotes() {
+        app.staticTexts["Harden broad CloudKit editing"].press(forDuration: 1.0)
+        app.buttons["Details…"].tap()
+        XCTAssertTrue(app.navigationBars["Todo Details"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts[
+            "Conflicts resolve on the Mac; the phone shows them as Needs Review."
+        ].waitForExistence(timeout: 2))
+        shot("details")
+        app.buttons["Cancel"].tap()
+    }
+
+    func testProjectSheet() {
+        app.buttons["project-context-Agenda"].tap()
+        XCTAssertTrue(app.staticTexts["Make active work visible without adding friction."]
+            .waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["project-record-meeting"].exists)
+        shot("project-sheet")
+    }
+
+    func testDarkModeBoardAndOverview() {
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        app.buttons["subitems-agenda-2"].tap()
+        app.buttons["check-paper-3"].tap()
+        sleep(1)
+        shot("dark")
+        app.otherElements["card-Agenda"].pinch(withScale: 0.5, velocity: -1.5)
+        sleep(1)
+        shot("dark-overview")
+    }
+
+    // MARK: Helpers
+
+    private func waitForAbsence(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
+        let predicate = NSPredicate(format: "exists == false")
+        return XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+            timeout: timeout
+        ) == .completed
+    }
+
+    private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 3) -> Bool {
+        let predicate = NSPredicate(format: "label == %@", label)
+        return XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+            timeout: timeout
+        ) == .completed
+    }
+
+    private func shot(_ name: String) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let folder = ProcessInfo.processInfo.environment["AGENDA_UITEST_SHOTS"] {
+            let url = URL(fileURLWithPath: folder)
+                .appendingPathComponent("\(String(describing: type(of: self)))-\(name).png")
+            try? screenshot.pngRepresentation.write(to: url)
+        }
+    }
+}

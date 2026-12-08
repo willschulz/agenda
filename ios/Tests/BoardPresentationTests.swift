@@ -147,6 +147,62 @@ final class BoardPresentationTests: XCTestCase {
         XCTAssertEqual(presentation.sections.map(\.key), ["top_of_mind"])
     }
 
+    func testLaterTodosStayOutOfTheMainList() {
+        let parked = todo("parked", projectID: "p", order: 0, forLater: true)
+        let presentation = AgendaBoardPresentation(
+            projects: [project("p", category: "top_of_mind")],
+            todos: [parked, todo("active", projectID: "p", order: 10)]
+        )
+        let card = presentation.sections[0].projects[0]
+
+        XCTAssertEqual(card.activeRootTodos.map(\.id), ["active"])
+        XCTAssertEqual(card.laterRootTodos.map(\.id), ["parked"])
+        XCTAssertEqual(card.laterOpenCount, 1)
+    }
+
+    func testRecentlyCompletedTodosStayVisibleForADay() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func done(_ id: String, hoursAgo: Double) -> TodoViewValue {
+            var value = todo(id, projectID: "p", completed: true)
+            value.completedAt = ISO8601DateFormatter().string(
+                from: now.addingTimeInterval(-hoursAgo * 3600)
+            )
+            return value
+        }
+        let presentation = AgendaBoardPresentation(
+            projects: [project("p", category: "top_of_mind")],
+            todos: [
+                done("recent", hoursAgo: 2),
+                done("old", hoursAgo: 30),
+                done("pending", hoursAgo: 30),
+            ],
+            now: now,
+            keepCompletedIDs: ["pending"]
+        )
+        let card = presentation.sections[0].projects[0]
+
+        XCTAssertEqual(Set(card.rootTodos.map(\.id)), ["recent", "pending"])
+        XCTAssertTrue(card.openTodos.isEmpty)
+    }
+
+    func testEditChangesSendOnlyWhatChanged() {
+        let value = todo("t", projectID: "p", effort: 3, deadline: "2026-12-20")
+        let original = AgendaTodoEditValues(todo: value)
+        var edited = original
+        edited.flagged = true
+        edited.effort = nil
+        edited.deadline = nil
+        edited.forLater = true
+
+        let fields = edited.changes(from: original)
+
+        XCTAssertEqual(Set(fields.keys), ["flagged", "effort", "deadline"])
+        XCTAssertEqual(fields["flagged"] as? Bool, true)
+        XCTAssertTrue(fields["effort"] is NSNull)
+        XCTAssertTrue(fields["deadline"] is NSNull)
+        XCTAssertTrue(original.changes(from: original).isEmpty)
+    }
+
     private func project(
         _ id: String,
         category: String,
@@ -171,7 +227,9 @@ final class BoardPresentationTests: XCTestCase {
         flagged: Bool = false,
         awaitingReview: Bool = false,
         completed: Bool = false,
-        effort: Int? = nil
+        effort: Int? = nil,
+        forLater: Bool = false,
+        deadline: String? = nil
     ) -> TodoViewValue {
         TodoViewValue(
             id: id,
@@ -179,14 +237,14 @@ final class BoardPresentationTests: XCTestCase {
             parentID: parentID,
             text: id,
             isBlocker: isBlocker,
-            forLater: false,
+            forLater: forLater,
             inProgress: inProgress,
             flagged: flagged,
             awaitingReview: awaitingReview,
             displayOrder: order,
             completed: completed,
             effort: effort,
-            deadline: nil
+            deadline: deadline
         )
     }
 }

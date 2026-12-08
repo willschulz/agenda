@@ -88,7 +88,28 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: 5.0
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Agenda.app/Agenda"
+  AgendaMobileUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: AgendaMobile
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: 5.0
+        TEST_TARGET_NAME: AgendaMobile
 schemes:
+  AgendaMobileUITests:
+    build:
+      targets:
+        AgendaMobile: all
+        AgendaMobileUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - AgendaMobileUITests
   AgendaMobile:
     build:
       targets:

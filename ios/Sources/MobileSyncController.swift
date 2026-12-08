@@ -64,17 +64,27 @@ final class MobileSyncController: ObservableObject {
     }
     @Published var draftText: [String: String] = [:]
 
-    let store = MobileAgendaStore()
+    let store: MobileAgendaStore
     private var engine: AgendaSyncEngine?
     private var storeObservation: AnyCancellable?
     private var pollTask: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
     private var typingInvalidationGate = AgendaTypingInvalidationGate()
+#if DEBUG
+    private var previewSeeded = false
+#endif
     private lazy var database = CKContainer(
         identifier: agendaCloudContainerIdentifier
     ).privateCloudDatabase
 
     init() {
+#if DEBUG
+        store = AgendaPreviewData.isEnabled
+            ? MobileAgendaStore(inMemory: true)
+            : MobileAgendaStore()
+#else
+        store = MobileAgendaStore()
+#endif
         storeObservation = store.objectWillChange.sink { [weak self] _ in
             self?.requestUIInvalidation()
         }
@@ -109,8 +119,12 @@ final class MobileSyncController: ObservableObject {
     func start() {
         guard engine == nil else { return }
 #if DEBUG
-        if ProcessInfo.processInfo.environment["AGENDA_PREVIEW_DATA"] == "1" {
+        if AgendaPreviewData.isEnabled {
             status = "Offline preview — private iCloud is not connected"
+            if !previewSeeded {
+                previewSeeded = true
+                Task { await AgendaPreviewData.seed(store) }
+            }
             return
         }
 #endif
@@ -372,6 +386,32 @@ final class MobileSyncController: ObservableObject {
                 values: values
             )
         }
+    }
+
+    /// Send only the changed fields. Text-only edits to a todo whose create
+    /// is still pending replace that create instead.
+    func updateTodo(
+        todoID: String,
+        fields: [String: Any],
+        statusText: String = "Saving todo…"
+    ) {
+        guard !fields.isEmpty else { return }
+        if fields.count == 1, let text = fields["text"] as? String {
+            editTodo(todoID: todoID, text: text)
+            return
+        }
+        submit(statusText: statusText) {
+            try self.store.makeScalarPatchMutation(
+                todoID: todoID,
+                fields: fields
+            )
+        }
+    }
+
+    /// Push deferred store changes to the UI now, even mid-typing (used
+    /// after the person's own edit, so it shows while the keyboard stays up).
+    func refreshUI() {
+        objectWillChange.send()
     }
 
     func setCompleted(todoID: String, completed: Bool) {
