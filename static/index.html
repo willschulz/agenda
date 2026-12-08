@@ -1069,6 +1069,14 @@
   .meeting-hint { color: var(--text-faint); font-size: 12px; margin-top: 6px; }
   .meeting-review-hint { margin-top: 16px; font-size: 12px; color: var(--text-muted); background: var(--bg-row); border: 1px solid var(--border-soft); border-radius: 6px; padding: 8px 10px; line-height: 1.5; }
   .meeting-review-hint code { font-size: 11px; }
+  .meeting-video { margin-top: 8px; font-size: 12px; color: var(--text-muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+  .meeting-link { border: none; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .meeting-link:hover { color: var(--link-hover); }
+  .meeting-transcript .meeting-link { margin: 6px 0 0; display: block; }
+  .meeting-screens { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .meeting-screen { flex: none; display: grid; gap: 2px; text-decoration: none; color: var(--text-muted); font-size: 11px; }
+  .meeting-screen img { width: 160px; height: 90px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-row); }
+  .meeting-screen:hover img { border-color: var(--accent); }
   .meeting-transcript { margin-top: 12px; }
   .meeting-transcript summary { cursor: pointer; font-size: 13px; color: var(--text-muted); }
   .meeting-transcript pre { white-space: pre-wrap; font: inherit; font-size: 12px; line-height: 1.5; max-height: 320px; overflow-y: auto; background: var(--bg-row); padding: 8px 10px; border-radius: 6px; margin: 6px 0 0; }
@@ -4023,9 +4031,72 @@ function renderMeetingModal(m) {
     '. You answer its questions first; then it records decisions, lab notes and todos.',
   ]);
 
-  const transcript = m.transcript ? el('details', { class: 'meeting-transcript' }, [
-    el('summary', {}, ['Transcript']),
-    el('pre', {}, [m.transcript]),
+  const fixes = m.corrections_applied || [];
+  let transcript = null;
+  if (m.transcript) {
+    const pre = el('pre', {}, [m.transcript]);
+    const label = fixes.length
+      ? `Transcript (corrected: ${fixes.slice(0, 4).map(f => f.replace(/ \(\d+×\)$/, '')).join(', ')}${fixes.length > 4 ? ', …' : ''})`
+      : 'Transcript';
+    let showingOriginal = false;
+    const toggle = fixes.length ? el('button', {
+      type: 'button', class: 'meeting-link',
+      onclick: async ev => {
+        ev.preventDefault();
+        showingOriginal = !showingOriginal;
+        if (showingOriginal) {
+          try { pre.textContent = (await api('GET', `/api/meetings/${m.id}/original`)).transcript; }
+          catch (err) { toast(err.message); showingOriginal = false; return; }
+        } else {
+          pre.textContent = m.transcript;
+        }
+        toggle.textContent = showingOriginal ? 'Show corrected' : 'Show original';
+      },
+    }, ['Show original']) : null;
+    transcript = el('details', { class: 'meeting-transcript' }, [
+      el('summary', {}, [label]), toggle, pre,
+    ]);
+  }
+  const frames = m.frames || [];
+  const screensStrip = frames.length ? el('div', { class: 'meeting-block' }, [
+    el('h3', {}, [`Screens (${frames.length})`]),
+    el('div', { class: 'meeting-screens' }, frames.map(f => {
+      const src = `/api/meetings/${m.id}/files?path=${encodeURIComponent(f.file)}`;
+      const secs = Math.round(f.time_seconds || 0);
+      const clock = `${Math.floor(secs / 3600)}:${String(Math.floor(secs % 3600 / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+      return el('a', { class: 'meeting-screen', href: src, target: '_blank', title: (f.text || '').slice(0, 300) }, [
+        el('img', { src, alt: `Screen at ${clock}`, loading: 'lazy' }),
+        el('span', {}, [clock]),
+      ]);
+    })),
+  ]) : null;
+  const video = m.video || {};
+  let videoLine = null;
+  if (video.file) {
+    const parts = [];
+    if (video.status === 'kept' && video.keep_until) {
+      const until = new Date(video.keep_until).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      parts.push(`Video kept until ${until}`);
+    } else if (video.status === 'kept_by_user') {
+      parts.push('Video kept');
+    } else if (video.status === 'trashed') {
+      parts.push('Video moved to the Trash' + (video.trashed_at ? ` on ${new Date(video.trashed_at).toLocaleDateString()}` : ''));
+    } else if (video.status === 'missing') {
+      parts.push('Video file is gone');
+    }
+    if (video.frames_status === 'pending') parts.push('reading shared screens…');
+    else if (String(video.frames_status || '').startsWith('error')) parts.push(`couldn't read screens (${video.frames_status.slice(7)}), so the video stays until you remove it`);
+    const live = video.status === 'kept' || video.status === 'kept_by_user';
+    videoLine = el('div', { class: 'meeting-video' }, [
+      parts.join(' · '),
+      live && video.status === 'kept' ? el('button', { type: 'button', class: 'meeting-link', onclick: () => meetingVideo(m.id, 'keep') }, ['Keep video']) : null,
+      live ? el('button', { type: 'button', class: 'meeting-link', onclick: () => meetingVideo(m.id, 'remove') }, ['Remove video now']) : null,
+    ]);
+  }
+  const overlapLine = (m.overlaps || []).length ? el('div', { class: 'meeting-video' }, [
+    'Also recorded as ',
+    ...m.overlaps.flatMap((id, i) => [i ? ', ' : null,
+      el('button', { type: 'button', class: 'meeting-link', onclick: () => openMeetingModal(id) }, [`M${id}`])]).filter(Boolean),
   ]) : null;
   const notes = m.notes_text ? el('details', { class: 'meeting-transcript' }, [
     el('summary', {}, ['Notes']), el('pre', {}, [m.notes_text]),
@@ -4036,6 +4107,8 @@ function renderMeetingModal(m) {
 
   body.replaceChildren(...[
     el('div', { class: 'meeting-meta' }, [meta, reviewed ? el('span', { class: 'meeting-reviewed' }, ['Reviewed']) : null]),
+    overlapLine,
+    videoLine,
     el('div', { class: 'meeting-tag-row' }, [chips, adder]),
     suggestionRow,
     el('div', { class: 'meeting-block' }, [el('h3', {}, ['Summary']), summary]),
@@ -4043,6 +4116,7 @@ function renderMeetingModal(m) {
     _meetingList('Action items', m.action_items),
     _meetingList('Ideas', m.ideas),
     _meetingList('Open questions', m.open_questions),
+    screensStrip,
     reviewHint,
     transcript, notes, chat,
   ].filter(Boolean));
@@ -4064,9 +4138,14 @@ async function refreshMeetingModal() {
   if (_meetingModalId !== id) return;
   renderMeetingModal(m);
   clearTimeout(_meetingPoll);
-  if (!m.summary && !m.auto_summary && !m.auto_summary_status) {
+  if ((!m.summary && !m.auto_summary && !m.auto_summary_status) || (m.video || {}).frames_status === 'pending') {
     _meetingPoll = setTimeout(refreshMeetingModal, 3000);
   }
+}
+
+async function meetingVideo(meetingId, action) {
+  try { await api('POST', `/api/meetings/${meetingId}/video`, { action }); } catch (err) { toast(err.message); return; }
+  await refreshMeetingModal();
 }
 
 async function meetingTag(meetingId, projectId, tagged) {

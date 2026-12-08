@@ -52,7 +52,8 @@ ROW_LABEL_MAX = 60
 #   3: settings.board_sort (rows ordered by activity or manually)
 #   4: todos.owner (someone else responsible; the card's Others… section)
 #   5: meetings and meeting_projects (meeting_store.py)
-SCHEMA_VERSION = 5
+#   6: meetings: screen frames, video retention, transcript originals
+SCHEMA_VERSION = 6
 PRE_MIGRATION_RETENTION = 5
 
 SCHEMA_SQL = f"""

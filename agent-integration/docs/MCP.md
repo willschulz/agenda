@@ -41,6 +41,7 @@ reuse a todo. The MCP server makes the mechanical parts hard to get wrong:
 | `list_meetings` | no | Meetings newest first: tags, summary, decisions, action items; filter by project or words |
 | `get_meeting` | no | One meeting in full, transcript paged |
 | `tag_meeting` | yes | Tag a meeting with a project, or remove a tag |
+| `correct_meeting_transcript` | yes | Fix mis-transcribed names and terms (`"wrong => right"`); the original is kept |
 | `record_meeting_review` | yes | Save the approved summary, decisions, ideas, action items |
 | `start_meeting_review` | no | The post-meeting review steps for a meeting (see below) |
 
@@ -54,17 +55,22 @@ The server also offers one MCP prompt, `meeting_review` (in Claude Code:
 "review meeting M12", runs the post-meeting review that
 `start_meeting_review` returns:
 
-1. Read the whole transcript, the tagged and suggested projects, and earlier
-   meetings about them.
-2. Ask the user every question that would change what gets recorded
+1. Read the whole transcript, notes, chat and shared-screen text, other
+   recordings of the same meeting, the tagged and suggested projects, and
+   earlier meetings about them.
+2. Fix obvious mis-transcriptions (names, datasets, terms) against the
+   projects' context, keeping the original.
+3. Ask the user every question that would change what gets recorded
    (projects, mis-heard names or numbers, unclear references, owners,
    whether something tentative was decided), in one batch, before writing.
-3. Draft the summary, topics, decisions, ideas, action items (the user's,
+4. Draft the summary, topics, decisions, ideas, action items (the user's,
    other people's, finished or obsolete todos), a lab note per project and
-   any proposed northstars, for the user to approve.
-4. Write what was approved: the meeting's review, project notes, todos,
+   any proposed northstars, for the user to approve. Another tool's summary
+   (Zoom's, dropped as notes) serves as a checklist, verified against the
+   transcript.
+5. Write what was approved: the meeting's review, project notes, todos,
    notes on touched todos.
-5. Offer to start sub-agents on the user's action items: first those that
+6. Offer to start sub-agents on the user's action items: first those that
    need no questions, then the rest once the user answers.
 
 ## Setup

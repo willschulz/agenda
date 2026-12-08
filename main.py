@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import uuid
@@ -768,6 +769,17 @@ async def lifespan(app: FastAPI):
     backup_task = asyncio.create_task(_run_backup_loop())
     usage_task = asyncio.create_task(_run_usage_scan_loop())
     quota_task = asyncio.create_task(_run_quota_ingest_loop())
+    video_task = asyncio.create_task(_run_video_expiry_loop())
+
+    async def _startup_backfill():
+        try:
+            counts = await _backfill_and_summarize()
+            if counts["imported"]:
+                log.info("stored %d meetings filed before the database: %s", counts["imported"], counts)
+        except Exception:
+            log.exception("meeting backfill failed")
+
+    _spawn_meeting_task(_startup_backfill())
     try:
         if await asyncio.to_thread(claude_statusline_setup.repair_if_broken):
             log.info("Claude Code status line repointed at this Agenda install")
@@ -804,7 +816,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        for task in (backup_task, usage_task, quota_task):
+        for task in (backup_task, usage_task, quota_task, video_task):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -2825,13 +2837,280 @@ async def finish_meeting_drop(drop_id: str):
     if drop["project_id"] is not None:
         meeting_store.set_tag(conn, meeting_id, drop["project_id"], "tagged", source="drop")
     meeting_store.refresh_suggestions(conn, meeting_id, auto_tag=drop["project_id"] is None)
+    videos = [
+        f.path for f in analysis.files
+        if Path(f.path).suffix.lower() in meeting_store.VIDEO_EXTS
+    ]
+    if videos:
+        # The biggest video is the recording; screens are read from it.
+        video = max(videos, key=lambda rel: (folder / rel).stat().st_size)
+        keep_until = (datetime.now(timezone.utc) + timedelta(days=meeting_store.VIDEO_KEEP_DAYS)).replace(microsecond=0)
+        meeting_store.set_video(
+            conn, meeting_id, file=video, status="kept", keep_until=keep_until.isoformat(),
+            frames_status="pending",
+        )
     _spawn_meeting_task(
         _summarize_meeting(
             meeting_id, note=True, write_file=folder / meeting_drop.SUMMARY_FILE, analysis=analysis
         )
     )
+    if videos:
+        _spawn_meeting_task(_extract_meeting_frames(meeting_id))
     _notify_change()
     return {**meeting_store.get(conn, meeting_id, full=False), "files": len(files)}
+
+
+# --- Video: screen frames, then the video goes to the Trash ------------------
+
+MEETING_FRAMES_TIMEOUT_SECONDS = 20 * 60
+VIDEO_CHECK_INTERVAL_SECONDS = 24 * 3600
+
+
+def _trash_dir() -> Path:
+    override = os.environ.get("AGENDA_TRASH_DIR")
+    return Path(override).expanduser() if override else Path.home() / ".Trash"
+
+
+async def _extract_meeting_frames(meeting_id: int) -> None:
+    """Background: still frames of shared screens from the meeting's video."""
+    conn = db.get_conn()
+    meeting = meeting_store.get(conn, meeting_id, full=False)
+    if meeting is None:
+        return
+    video = meeting.get("video") or {}
+    folder = Path(meeting["folder"] or "")
+    path = folder / str(video.get("file") or "")
+    if not video.get("file") or not path.is_file():
+        meeting_store.set_video(conn, meeting_id, frames_status="error: video not found")
+        return
+    log.info("meeting M%s: reading screens from %s", meeting_id, path.name)
+    result = await _invoke_local_ai(
+        {"operation": "keyframes", "path": str(path), "out_dir": str(folder)},
+        timeout_seconds=MEETING_FRAMES_TIMEOUT_SECONDS,
+    )
+    if result.get("status") != "ok":
+        reason = str(result.get("reason") or "unknown")
+        log.warning("meeting M%s: keyframes failed: %s", meeting_id, reason)
+        # Without frames the video is all there is: keep it until the user decides.
+        meeting_store.set_video(
+            conn, meeting_id, frames_status=f"error: {reason}", status="kept_by_user",
+        )
+        _notify_change()
+        return
+    frames = [
+        {"time_seconds": float(f.get("time") or 0), "file": f.get("file"), "text": f.get("text") or ""}
+        for f in result.get("frames") or []
+        if isinstance(f, dict) and f.get("file")
+    ]
+    meeting_store.set_frames(conn, meeting_id, frames)
+    meeting_store.set_video(conn, meeting_id, frames_status="ok", frames=len(frames))
+    log.info("meeting M%s: kept %d screen frames", meeting_id, len(frames))
+    _notify_change()
+
+
+def _trash_video(meeting: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """Move the meeting's video to the Trash; returns the new video state."""
+    video = meeting.get("video") or {}
+    path = Path(meeting["folder"] or "") / str(video.get("file") or "")
+    stamp = now.replace(microsecond=0).isoformat()
+    if not video.get("file") or not path.is_file():
+        return {"status": "missing", "trashed_at": None}
+    trash = _trash_dir()
+    trash.mkdir(parents=True, exist_ok=True)
+    target = trash / path.name
+    n = 2
+    while target.exists():
+        target = trash / f"{path.stem} {n}{path.suffix}"
+        n += 1
+    shutil.move(str(path), str(target))
+    return {"status": "trashed", "trashed_at": stamp}
+
+
+def expire_meeting_videos(now: Optional[datetime] = None) -> int:
+    """Move videos past their keep-until date to the Trash. Returns how many."""
+    now = now or datetime.now(timezone.utc)
+    conn = db.get_conn()
+    moved = 0
+    for item in meeting_store.videos_due(conn, now):
+        meeting = meeting_store.get(conn, item["id"], full=False)
+        if meeting is None:
+            continue
+        try:
+            state = _trash_video(meeting, now)
+        except OSError as exc:
+            log.warning("meeting M%s: could not trash video: %s", item["id"], exc)
+            continue
+        meeting_store.set_video(conn, item["id"], **state)
+        moved += state["status"] == "trashed"
+    if moved:
+        _notify_change()
+    return moved
+
+
+async def _run_video_expiry_loop() -> None:
+    while True:
+        try:
+            await asyncio.to_thread(expire_meeting_videos)
+        except Exception:
+            log.exception("meeting video check failed")
+        await asyncio.sleep(VIDEO_CHECK_INTERVAL_SECONDS)
+
+
+class MeetingVideoAction(BaseModel):
+    action: Literal["keep", "remove"]
+
+
+@app.post("/api/meetings/{meeting_id}/video")
+async def meeting_video(meeting_id: int, payload: MeetingVideoAction):
+    """Keep a meeting's video for good, or move it to the Trash now."""
+    conn = db.get_conn()
+    meeting = _meeting_or_404(conn, meeting_id, full=False)
+    if not meeting.get("video"):
+        raise HTTPException(status_code=404, detail="this meeting has no video")
+    if payload.action == "keep":
+        meeting_store.set_video(conn, meeting_id, status="kept_by_user", keep_until=None)
+    else:
+        try:
+            state = await asyncio.to_thread(_trash_video, meeting, datetime.now(timezone.utc))
+        except OSError as exc:
+            raise HTTPException(status_code=507, detail=f"could not move the video to the Trash: {exc}")
+        meeting_store.set_video(conn, meeting_id, **state)
+    _notify_change()
+    return meeting_store.get(conn, meeting_id, full=False)
+
+
+_MEETING_IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}
+
+
+@app.get("/api/meetings/{meeting_id}/files")
+async def meeting_file(meeting_id: int, path: str = Query(...)):
+    """An image from the meeting's folder (screen frames). Nothing else is served."""
+    meeting = _meeting_or_404(db.get_conn(), meeting_id, full=False)
+    folder = Path(meeting["folder"] or "")
+    if not meeting["folder"] or not folder.is_dir():
+        raise HTTPException(status_code=404, detail="the meeting's folder is gone")
+    try:
+        rel = meeting_drop.safe_relative(path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    target = folder.joinpath(*rel.parts).resolve()
+    if folder.resolve() not in target.parents:
+        raise HTTPException(status_code=422, detail="path outside the meeting folder")
+    kind = _MEETING_IMAGE_TYPES.get(target.suffix.lower())
+    if kind is None:
+        raise HTTPException(status_code=415, detail="only images are served")
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="no such file")
+    return FileResponse(target, media_type=kind)
+
+
+# --- Transcript corrections -------------------------------------------------
+
+class MeetingReplacement(BaseModel):
+    from_: str = Field(..., alias="from", min_length=1, max_length=200)
+    to: str = Field(..., max_length=200)
+    whole_word: bool = True
+    case_sensitive: bool = False
+
+
+class MeetingCorrections(BaseModel):
+    replacements: list[MeetingReplacement] = Field(..., min_length=1, max_length=200)
+
+
+@app.post("/api/meetings/{meeting_id}/corrections")
+async def correct_meeting(meeting_id: int, payload: MeetingCorrections):
+    """Fix mis-transcribed words in the transcript, notes and chat.
+
+    The text as first stored is kept (GET …/original), and each applied fix
+    is listed on the meeting as "from → to (n×)".
+    """
+    conn = db.get_conn()
+    _meeting_or_404(conn, meeting_id, full=False)
+    results = meeting_store.apply_corrections(
+        conn,
+        meeting_id,
+        [
+            {"from": r.from_, "to": r.to, "whole_word": r.whole_word, "case_sensitive": r.case_sensitive}
+            for r in payload.replacements
+        ],
+    )
+    meeting = meeting_store.get(conn, meeting_id, full=False)
+    if any(r["count"] for r in results) and meeting and meeting["auto_summary"] and not meeting["summary"]:
+        # The on-device summary was made from the uncorrected text: redo it.
+        _spawn_meeting_task(_summarize_meeting(meeting_id, note=False))
+    _notify_change()
+    return {"results": results, "meeting": meeting}
+
+
+@app.get("/api/meetings/{meeting_id}/original")
+async def meeting_original(meeting_id: int):
+    """The transcript, notes and chat as first stored, before corrections."""
+    texts = meeting_store.originals(db.get_conn(), meeting_id)
+    if texts is None:
+        raise HTTPException(status_code=404, detail="meeting not found")
+    return texts
+
+
+# --- Meetings filed before they were stored in Agenda -----------------------
+
+def backfill_meetings(base: Optional[Path] = None) -> dict[str, int]:
+    """Store iPhone meetings that have a folder but no row (idempotent).
+
+    Looks for meeting.json up to three levels under the meetings folder,
+    imports missing ones where their files already are, and tags the
+    project chosen on the phone. No project notes: those were added when
+    the meetings were filed.
+    """
+    base = base or meetings.default_base()
+    conn = db.get_conn()
+    counts = {"found": 0, "imported": 0, "skipped": 0, "failed": 0}
+    new_ids: list[int] = []
+    for folder in meetings.filed_folders(base):
+        counts["found"] += 1
+        try:
+            data = json.loads((folder / meetings.MEETING_FILE).read_text(encoding="utf-8"))
+            external = str(data.get("meetingID") or "")
+            if not external or meeting_store.find_external(conn, external) is not None:
+                counts["skipped"] += 1
+                continue
+            files = sorted(
+                p.relative_to(folder).as_posix() for p in folder.rglob("*")
+                if p.is_file() and not p.name.startswith(".")
+            )
+            fields = meetings.store_fields(data, str(folder), files)
+            meeting_id = meeting_store.create(conn, source="iphone", external_id=external, **fields)
+            stable = data.get("projectStableID")
+            if stable:
+                project = conn.execute(
+                    "SELECT id FROM projects WHERE stable_uuid = ? AND sync_deleted_at IS NULL", (stable,)
+                ).fetchone()
+                if project is not None:
+                    meeting_store.set_tag(conn, meeting_id, int(project["id"]), "tagged", source="phone")
+            meeting_store.refresh_suggestions(conn, meeting_id, auto_tag=False)
+            new_ids.append(meeting_id)
+            counts["imported"] += 1
+        except Exception as exc:  # one bad folder mustn't stop the rest
+            log.warning("meeting backfill skipped %s: %s", folder, exc)
+            counts["failed"] += 1
+    counts["new_ids"] = new_ids  # type: ignore[assignment]
+    return counts
+
+
+async def _backfill_and_summarize() -> dict[str, Any]:
+    counts = await asyncio.to_thread(backfill_meetings)
+    for meeting_id in counts.get("new_ids", []):
+        _spawn_meeting_task(_summarize_meeting(meeting_id, note=False))
+    if counts["imported"]:
+        _notify_change()
+    return counts
+
+
+@app.post("/api/meetings/backfill")
+async def backfill_meetings_endpoint():
+    """Store meetings filed on disk before Agenda kept them in its database."""
+    counts = await _backfill_and_summarize()
+    counts.pop("new_ids", None)
+    return counts
 
 
 # --- Reading and tagging ----------------------------------------------------

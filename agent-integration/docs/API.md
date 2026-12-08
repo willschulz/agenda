@@ -21,6 +21,11 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `DELETE` | `/api/meetings/<id>/projects/<project_id>` | Remove a tag (not suggested again) |
 | `POST` | `/api/meetings/<id>/suggestions` | Recompute the ranked project guesses |
 | `POST` | `/api/meetings/<id>/reveal` | Show the meeting's folder in Finder |
+| `POST` | `/api/meetings/<id>/corrections` | Fix mis-transcribed words: `{"replacements": [{"from": "Jordyn", "to": "Jordan", "whole_word": true, "case_sensitive": false}]}`; returns counts; the original text is kept |
+| `GET` | `/api/meetings/<id>/original` | Transcript, notes and chat as first stored, before corrections |
+| `GET` | `/api/meetings/<id>/files?path=<relative path>` | An image from the meeting's folder (screen frames); nothing else is served |
+| `POST` | `/api/meetings/<id>/video` | `{"action": "keep"}` keeps the video for good; `"remove"` moves it to the Trash now |
+| `POST` | `/api/meetings/backfill` | Store meetings filed on disk before Agenda kept them in its database (also runs at startup) |
 | `POST` | `/api/meeting-drop` | Start filing dropped files (`{"names": [...], "last_modified": ms, "project_id": optional}`); returns `drop_id` |
 | `PUT` | `/api/meeting-drop/<drop_id>/files?path=<relative path>` | Upload one dropped file as the raw request body |
 | `POST` | `/api/meeting-drop/<drop_id>/finish` | Store the meeting, tag it, return it with suggestions; the on-device summary follows |

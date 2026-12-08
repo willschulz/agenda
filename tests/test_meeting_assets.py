@@ -1,0 +1,225 @@
+"""Meeting assets: backfill, corrections, screen frames, video retention, overlaps."""
+
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+import db
+import main
+import meeting_store
+import meetings
+
+
+def _phone_transcript(title="Garden sync", started="2026-03-04T15:30:00Z", project=None):
+    return {
+        "title": title,
+        "startedAt": started,
+        "durationSeconds": 1200,
+        "projectStableID": project,
+        "speakers": [{"key": "S1", "label": "Alex", "speakingSeconds": 600}],
+        "turns": [{"speakerKey": "S1", "start": 3, "end": 9, "text": "The compost order is late."}],
+    }
+
+
+class FakeRequest:
+    def __init__(self, data: bytes):
+        self.data = data
+
+    async def stream(self):
+        yield self.data
+        yield b""
+
+
+class MeetingAssetTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.old_path, self.old_conn = db.DB_PATH, db._conn
+        db.DB_PATH = self.root / "agenda.db"
+        db._conn = db._connect(db.DB_PATH)
+        db.init_schema()
+        self.conn = db.get_conn()
+        self.env = mock.patch.dict(os.environ, {
+            "AGENDA_MEETINGS_DIR": str(self.root / "meetings"),
+            "AGENDA_TRASH_DIR": str(self.root / "Trash"),
+        })
+        self.env.start()
+
+    async def asyncTearDown(self):
+        self.env.stop()
+        while main._meeting_tasks:
+            await asyncio.gather(*list(main._meeting_tasks), return_exceptions=True)
+        self.conn.close()
+        db._conn, db.DB_PATH = self.old_conn, self.old_path
+        self.temp.cleanup()
+
+    def _meeting(self, started="2026-03-04T10:00:00-05:00", duration=1800, **fields):
+        return meeting_store.create(
+            self.conn, title="Sync", started_at=started, duration_seconds=duration,
+            folder=str(self.root / "m"), **fields,
+        )
+
+    # -- backfill -------------------------------------------------------------
+
+    async def test_backfill_imports_old_phone_meetings_once(self):
+        project = await main.create_project(main.ProjectCreate(name="Garden", category="early_stage"))
+        stable = self.conn.execute(
+            "SELECT stable_uuid FROM projects WHERE id = ?", (project["id"],)
+        ).fetchone()["stable_uuid"]
+        old_root = self.root / "meetings" / "garden"  # the per-project layout of before
+        meetings.file_meeting(old_root, meeting_id="m-1", revision=1, markdown="# x",
+                              transcript=_phone_transcript(project=stable))
+        meetings.file_meeting(self.root / "meetings", meeting_id="m-2", revision=1, markdown="# y",
+                              transcript=_phone_transcript(title="Unfiled"))
+        counts = main.backfill_meetings()
+        self.assertEqual((counts["found"], counts["imported"], counts["skipped"]), (2, 2, 0))
+        rows = meeting_store.list_meetings(self.conn)
+        by_title = {m["title"]: m for m in rows}
+        garden = by_title["Garden sync"]
+        self.assertEqual(garden["source"], "iphone")
+        self.assertTrue(garden["folder"].startswith(str(old_root)))
+        self.assertEqual([t["project_id"] for t in garden["projects"]], [project["id"]])
+        full = meeting_store.get(self.conn, garden["id"])
+        self.assertIn("Alex: The compost order is late.", full["transcript"])
+        self.assertIn("transcript.md", [f["path"] for f in full["files"]])
+        notes = json.loads(self.conn.execute(
+            "SELECT notes FROM projects WHERE id = ?", (project["id"],)).fetchone()["notes"])
+        self.assertEqual(notes, [])  # no second "filed" note
+        again = main.backfill_meetings()
+        self.assertEqual((again["imported"], again["skipped"]), (0, 2))
+
+    # -- corrections -------------------------------------------------------------
+
+    def test_corrections_keep_the_original(self):
+        mid = self._meeting(
+            transcript="[0:00:01] Alex: Jordyn said the compost tee data is late. jordyn agreed.",
+            notes_text="Notes: ask Jordyn.",
+        )
+        results = meeting_store.apply_corrections(self.conn, mid, [
+            {"from": "Jordyn", "to": "Jordan"},
+            {"from": "compost tee", "to": "compost tea"},
+            {"from": "Farn", "to": "X"},  # whole words only: no match
+        ])
+        self.assertEqual([r["count"] for r in results], [3, 1, 0])
+        m = meeting_store.get(self.conn, mid)
+        self.assertIn("Jordan said the compost tea data", m["transcript"])
+        self.assertEqual(m["notes_text"], "Notes: ask Jordan.")
+        self.assertEqual(m["corrections_applied"], ["Jordyn → Jordan (3×)", "compost tee → compost tea (1×)"])
+        self.assertTrue(m["has_original"])
+        meeting_store.apply_corrections(self.conn, mid, [{"from": "Jordan", "to": "Fara"}])
+        original = meeting_store.originals(self.conn, mid)
+        self.assertIn("Jordyn said the compost tee", original["transcript"])
+        self.assertEqual(original["notes_text"], "Notes: ask Jordyn.")
+
+    async def test_corrections_endpoint(self):
+        mid = self._meeting(transcript="[0:00:01] Sam: Green House data.")
+        out = await main.correct_meeting(mid, main.MeetingCorrections(replacements=[
+            main.MeetingReplacement(**{"from": "Green House", "to": "Greenhouse"})]))
+        self.assertEqual(out["results"][0]["count"], 1)
+        self.assertEqual((await main.meeting_original(mid))["transcript"], "[0:00:01] Sam: Green House data.")
+
+    # -- screens and video -----------------------------------------------------
+
+    def test_frames_become_screen_lines_in_material(self):
+        mid = self._meeting(transcript="[0:00:01] Alex: Look at this.")
+        meeting_store.set_frames(self.conn, mid, [
+            {"time_seconds": 754, "file": "frames/0-12-34.jpg", "text": "Survey results\nResponse rate 57%"},
+        ])
+        m = meeting_store.get(self.conn, mid)
+        self.assertEqual(m["screens"], ["[0:12:34] screen: Survey results Response rate 57%"])
+        self.assertIn("Shared screens:\n[0:12:34] screen:", meeting_store.material(m))
+
+    async def test_drop_with_video_reads_screens_and_keeps_video_30_days(self):
+        start = await main.start_meeting_drop(main.MeetingDropStart(names=["call"]))
+        await main.upload_meeting_drop_file(start["drop_id"], FakeRequest(b"\x00" * 2048), path="call/rec.mp4")
+        await main.upload_meeting_drop_file(start["drop_id"], FakeRequest(b"x"), path="call/rec.m4a")
+        calls = []
+
+        async def fake_ai(payload, timeout_seconds=None):
+            calls.append(payload["operation"])
+            if payload["operation"] == "keyframes":
+                frames = Path(payload["out_dir"]) / "frames"
+                frames.mkdir()
+                (frames / "0-00-09.jpg").write_bytes(b"\xff\xd8jpeg")
+                return {"status": "ok", "frames": [{"time": 9, "file": "frames/0-00-09.jpg", "text": "Slide text"}]}
+            return {"status": "ok", "summary": "Short."}
+
+        with mock.patch.object(main, "_local_ai_availability", {"status": "available"}), \
+                mock.patch.object(main, "_invoke_local_ai", fake_ai):
+            meeting = await main.finish_meeting_drop(start["drop_id"])
+            while main._meeting_tasks:
+                await asyncio.gather(*list(main._meeting_tasks))
+        self.assertIn("keyframes", calls)
+        m = meeting_store.get(self.conn, meeting["id"])
+        self.assertEqual(m["video"]["file"], "call/rec.mp4")
+        self.assertEqual(m["video"]["status"], "kept")
+        self.assertEqual(m["video"]["frames_status"], "ok")
+        until = datetime.fromisoformat(m["video"]["keep_until"])
+        self.assertAlmostEqual((until - datetime.now(timezone.utc)).days, 29, delta=1)
+        self.assertEqual(m["frames"][0]["file"], "frames/0-00-09.jpg")
+        img = await main.meeting_file(meeting["id"], path="frames/0-00-09.jpg")
+        self.assertEqual(img.media_type, "image/jpeg")
+
+        # Not due yet; then due.
+        self.assertEqual(main.expire_meeting_videos(datetime.now(timezone.utc)), 0)
+        self.assertEqual(main.expire_meeting_videos(datetime.now(timezone.utc) + timedelta(days=31)), 1)
+        m = meeting_store.get(self.conn, meeting["id"])
+        self.assertEqual(m["video"]["status"], "trashed")
+        self.assertFalse((Path(m["folder"]) / "call" / "rec.mp4").exists())
+        self.assertTrue((self.root / "Trash" / "rec.mp4").exists())
+        self.assertTrue((Path(m["folder"]) / "call" / "rec.m4a").exists())  # audio stays
+
+    async def test_failed_frames_keep_video_and_keep_or_remove_by_hand(self):
+        folder = self.root / "v"
+        folder.mkdir()
+        (folder / "a.mov").write_bytes(b"v")
+        mid = meeting_store.create(self.conn, title="V", started_at="2026-03-04T10:00:00Z", folder=str(folder))
+        meeting_store.set_video(self.conn, mid, file="a.mov", status="kept",
+                                keep_until="2026-01-01T00:00:00+00:00", frames_status="pending")
+
+        async def failing(payload, timeout_seconds=None):
+            return {"status": "error", "reason": "unreadable-video"}
+
+        with mock.patch.object(main, "_invoke_local_ai", failing):
+            await main._extract_meeting_frames(mid)
+        m = meeting_store.get(self.conn, mid)
+        self.assertEqual(m["video"]["status"], "kept_by_user")
+        self.assertTrue(m["video"]["frames_status"].startswith("error"))
+        self.assertEqual(main.expire_meeting_videos(), 0)
+        out = await main.meeting_video(mid, main.MeetingVideoAction(action="remove"))
+        self.assertEqual(out["video"]["status"], "trashed")
+        self.assertTrue((self.root / "Trash" / "a.mov").exists())
+
+    async def test_files_endpoint_is_confined_to_images_in_the_folder(self):
+        folder = self.root / "f"
+        (folder / "frames").mkdir(parents=True)
+        (folder / "frames" / "a.png").write_bytes(b"png")
+        (folder / "notes.txt").write_text("secret")
+        (self.root / "outside.png").write_bytes(b"png")
+        mid = meeting_store.create(self.conn, title="F", started_at="2026-03-04T10:00:00Z", folder=str(folder))
+        self.assertEqual((await main.meeting_file(mid, path="frames/a.png")).media_type, "image/png")
+        for bad, code in (("../outside.png", 422), ("/etc/passwd", 422), ("notes.txt", 415), ("frames/none.png", 404)):
+            with self.assertRaises(main.HTTPException) as ctx:
+                await main.meeting_file(mid, path=bad)
+            self.assertEqual(ctx.exception.status_code, code, bad)
+
+    # -- overlaps --------------------------------------------------------------
+
+    def test_overlapping_recordings_are_linked(self):
+        zoom = self._meeting(started="2026-12-08T15:12:24-05:00", duration=2970)
+        phone = self._meeting(started="2026-12-08T20:13:10+00:00", duration=2900)
+        later = self._meeting(started="2026-12-08T17:00:00-05:00", duration=600)
+        self.assertEqual(meeting_store.get(self.conn, zoom)["overlaps"], [phone])
+        self.assertEqual(meeting_store.get(self.conn, phone)["overlaps"], [zoom])
+        self.assertEqual(meeting_store.get(self.conn, later)["overlaps"], [])
+        listed = {m["id"]: m["overlaps"] for m in meeting_store.list_meetings(self.conn)}
+        self.assertEqual(listed[zoom], [phone])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -188,7 +188,8 @@ class AgendaMcpTests(unittest.TestCase):
         start = self.ok("start_meeting_review")
         self.assertEqual(start["meeting"]["id"], mid)
         self.assertIn(f"M{mid}", start["workflow"])
-        self.assertIn("Check your premises with the user first", start["workflow"])
+        self.assertIn("Fix the transcript before anything else uses it", start["workflow"])
+        self.assertIn("Check your premises with the user", start["workflow"])
 
         other = asyncio.run(main.create_project(main.ProjectCreate(name="Other P", category="side_project")))["id"]
         self.assertIn("Other P", self.ok("tag_meeting", meeting_id=mid, project_id=other))
@@ -199,6 +200,20 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertIn("Other P", self.ok("tag_meeting", meeting_id=mid, project_id=self.pid, tagged=False))
         self.assertEqual(self.ok("list_meetings", unreviewed_only=True), "No meetings match.")
         self.assertIn("no unreviewed meetings", self.ok("start_meeting_review"))
+
+    def test_correct_meeting_transcript_parses_and_reports(self):
+        mid = self._meeting("[0:00:01] Alex: Jordyn has the compost tee data.")
+        text = self.ok("correct_meeting_transcript", meeting_id=mid,
+                       corrections=["Jordyn => Jordan", " compost tee =>compost tea", "nothere => x"])
+        self.assertIn("Jordyn => Jordan: 1x", text)
+        self.assertIn("Not found (check spelling or case): nothere", text)
+        got = self.ok("get_meeting", meeting_id=mid)
+        self.assertIn("Jordan has the compost tea data", got["transcript"])
+        self.assertEqual(len(got["corrections_applied"]), 2)
+        is_error, msg = self.call("correct_meeting_transcript", meeting_id=mid, corrections=["no arrow"])
+        self.assertTrue(is_error)
+        self.assertIn("wrong => right", msg)
+        self.ok("record_meeting_review", meeting_id=mid, summary="Data handoff.")  # leave none unreviewed
 
     def test_update_project_context_needs_approval_and_appends(self):
         is_error, text = self.call("update_project_context", project_id=self.pid, user_approval=" ",

@@ -75,8 +75,25 @@ CREATE INDEX IF NOT EXISTS idx_meeting_projects_project
 """
 
 
+# Columns added after the first version of the table (additive only).
+LATER_COLUMNS = {
+    "frames_json": "TEXT NOT NULL DEFAULT '[]'",
+    "video_json": "TEXT NOT NULL DEFAULT '{}'",
+    "transcript_original": "TEXT",
+    "notes_original": "TEXT",
+    "chat_original": "TEXT",
+}
+VIDEO_EXTS = {".mp4", ".mov", ".m4v"}
+VIDEO_KEEP_DAYS = 30
+SCREEN_TEXT_CHARS = 400
+
+
 def migrate(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(meetings)").fetchall()}
+    for name, decl in LATER_COLUMNS.items():
+        if name not in have:
+            conn.execute(f"ALTER TABLE meetings ADD COLUMN {name} {decl}")
 
 
 def _now() -> str:
@@ -306,12 +323,18 @@ def _row_to_dict(row: sqlite3.Row, tag_rows: list[dict[str, Any]], full: bool) -
     }
     for key in LIST_FIELDS:
         d[key] = review.get(key, [])
+    d["corrections_applied"] = review.get("corrections", [])
+    d["frames"] = _loads(row["frames_json"], [])
+    d["video"] = _loads(row["video_json"], {})
     if full:
         d["dismissed"] = [t for t in tag_rows if t["status"] == "dismissed"]
         d["transcript"] = row["transcript"]
         d["notes_text"] = row["notes_text"]
         d["chat_text"] = row["chat_text"]
         d["files"] = _loads(row["files_json"], [])
+        d["screens"] = screens(d["frames"])
+        d["has_original"] = row["transcript_original"] is not None or row["notes_original"] is not None \
+            or row["chat_original"] is not None
     return d
 
 
@@ -319,7 +342,9 @@ def get(conn: sqlite3.Connection, meeting_id: int, *, full: bool = True) -> Opti
     row = conn.execute("SELECT * FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
     if row is None:
         return None
-    return _row_to_dict(row, tags(conn, [meeting_id])[meeting_id], full)
+    d = _row_to_dict(row, tags(conn, [meeting_id])[meeting_id], full)
+    d["overlaps"] = overlaps(conn).get(d["id"], [])
+    return d
 
 
 def list_meetings(
@@ -358,7 +383,13 @@ def list_meetings(
     params.append(max(1, min(int(limit), 500)))
     rows = conn.execute(sql, params).fetchall()
     tag_map = tags(conn, [int(r["id"]) for r in rows])
-    return [_row_to_dict(r, tag_map[int(r["id"])], False) for r in rows]
+    overlap_map = overlaps(conn)
+    out = []
+    for r in rows:
+        d = _row_to_dict(r, tag_map[int(r["id"])], False)
+        d["overlaps"] = overlap_map.get(d["id"], [])
+        out.append(d)
+    return out
 
 
 def material(meeting: dict[str, Any]) -> str:
@@ -370,7 +401,180 @@ def material(meeting: dict[str, Any]) -> str:
         parts.append(meeting["notes_text"])
     if meeting.get("chat_text"):
         parts.append("Chat:\n" + meeting["chat_text"])
+    shown = meeting.get("screens") or screens(meeting.get("frames") or [])
+    if shown:
+        parts.append("Shared screens:\n" + "\n".join(shown))
     return "\n\n".join(parts)
+
+
+def _clock(seconds: float) -> str:
+    seconds = max(0, int(seconds or 0))
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
+def screens(frames: list[dict[str, Any]]) -> list[str]:
+    """Screen text as "[h:mm:ss] screen: …" lines, for reading next to the transcript."""
+    out = []
+    for f in frames or []:
+        text = " ".join(str(f.get("text") or "").split())
+        if len(text) > SCREEN_TEXT_CHARS:
+            text = text[:SCREEN_TEXT_CHARS].rsplit(" ", 1)[0] + " …"
+        out.append(f"[{_clock(f.get('time_seconds', 0))}] screen: {text}")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Several recordings of one meeting
+# ---------------------------------------------------------------------------
+
+def _interval(started_at: str, duration: float) -> Optional[tuple[float, float]]:
+    try:
+        start = datetime.fromisoformat(str(started_at).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if start.tzinfo is None:
+        start = start.astimezone()
+    begin = start.timestamp()
+    return begin, begin + max(60.0, float(duration or 0))
+
+
+def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
+    """meeting id -> other meetings covering >50% of the shorter one's time."""
+    spans = []
+    for r in conn.execute("SELECT id, started_at, duration_seconds FROM meetings").fetchall():
+        span = _interval(r["started_at"], r["duration_seconds"])
+        if span:
+            spans.append((int(r["id"]), *span))
+    spans.sort(key=lambda s: s[1])
+    out: dict[int, list[int]] = {}
+    for i, (a, a0, a1) in enumerate(spans):
+        for b, b0, b1 in spans[i + 1:]:
+            if b0 >= a1:
+                break
+            shared = min(a1, b1) - max(a0, b0)
+            if shared > 0.5 * min(a1 - a0, b1 - b0):
+                out.setdefault(a, []).append(b)
+                out.setdefault(b, []).append(a)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Transcript corrections (the original is kept)
+# ---------------------------------------------------------------------------
+
+def apply_corrections(
+    conn: sqlite3.Connection, meeting_id: int, replacements: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Replace mis-transcribed words in transcript, notes and chat.
+
+    The text as first stored is saved once (``*_original``) so corrections
+    can always be compared or undone. Returns each replacement with its
+    count; applied ones are listed in the review as "from → to (n×)".
+    """
+    row = conn.execute(
+        "SELECT transcript, notes_text, chat_text, transcript_original, notes_original, "
+        "chat_original, review_json FROM meetings WHERE id = ?",
+        (meeting_id,),
+    ).fetchone()
+    if row is None:
+        raise KeyError(meeting_id)
+    texts = {k: row[k] or "" for k in ("transcript", "notes_text", "chat_text")}
+    results = []
+    for rep in replacements:
+        src = str(rep.get("from") or "")
+        dst = str(rep.get("to") or "")
+        if not src.strip() or src == dst:
+            results.append({"from": src, "to": dst, "count": 0})
+            continue
+        pattern = re.escape(src)
+        if rep.get("whole_word", True):
+            pattern = r"(?<!\w)" + pattern + r"(?!\w)"
+        flags = 0 if rep.get("case_sensitive", False) else re.IGNORECASE
+        regex = re.compile(pattern, flags)
+        count = 0
+        for key, value in texts.items():
+            texts[key], n = regex.subn(lambda _m: dst, value)
+            count += n
+        results.append({"from": src, "to": dst, "count": count})
+    applied = [r for r in results if r["count"]]
+    if not applied:
+        return results
+    review = _loads(row["review_json"], {})
+    review.setdefault("corrections", []).extend(
+        f"{r['from']} → {r['to']} ({r['count']}×)" for r in applied
+    )
+    conn.execute(
+        """
+        UPDATE meetings SET
+            transcript_original = COALESCE(transcript_original, transcript),
+            notes_original = COALESCE(notes_original, notes_text),
+            chat_original = COALESCE(chat_original, chat_text),
+            transcript = ?, notes_text = ?, chat_text = ?, review_json = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (texts["transcript"], texts["notes_text"], texts["chat_text"],
+         json.dumps(review, ensure_ascii=False), _now(), meeting_id),
+    )
+    return results
+
+
+def originals(conn: sqlite3.Connection, meeting_id: int) -> Optional[dict[str, str]]:
+    row = conn.execute(
+        "SELECT transcript, notes_text, chat_text, transcript_original, notes_original, "
+        "chat_original FROM meetings WHERE id = ?",
+        (meeting_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "transcript": row["transcript_original"] if row["transcript_original"] is not None else row["transcript"],
+        "notes_text": row["notes_original"] if row["notes_original"] is not None else row["notes_text"],
+        "chat_text": row["chat_original"] if row["chat_original"] is not None else row["chat_text"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Video: still frames of shared screens, and a limited stay on disk
+# ---------------------------------------------------------------------------
+
+def set_frames(conn: sqlite3.Connection, meeting_id: int, frames: list[dict[str, Any]]) -> None:
+    conn.execute(
+        "UPDATE meetings SET frames_json = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(frames, ensure_ascii=False), _now(), meeting_id),
+    )
+
+
+def set_video(conn: sqlite3.Connection, meeting_id: int, **changes: Any) -> dict[str, Any]:
+    row = conn.execute("SELECT video_json FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
+    if row is None:
+        raise KeyError(meeting_id)
+    video = _loads(row["video_json"], {})
+    video.update({k: v for k, v in changes.items()})
+    conn.execute(
+        "UPDATE meetings SET video_json = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(video), _now(), meeting_id),
+    )
+    return video
+
+
+def videos_due(conn: sqlite3.Connection, now: datetime) -> list[dict[str, Any]]:
+    """Meetings whose kept video has passed its keep-until date."""
+    due = []
+    for r in conn.execute(
+        "SELECT id, folder, video_json FROM meetings WHERE video_json LIKE '%\"kept\"%'"
+    ).fetchall():
+        video = _loads(r["video_json"], {})
+        if video.get("status") != "kept" or not video.get("keep_until"):
+            continue
+        try:
+            until = datetime.fromisoformat(video["keep_until"])
+        except ValueError:
+            continue
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=timezone.utc)
+        if until <= now:
+            due.append({"id": int(r["id"]), "folder": r["folder"], "video": video})
+    return due
 
 
 # ---------------------------------------------------------------------------

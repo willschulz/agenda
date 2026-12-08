@@ -76,90 +76,99 @@ tracked work that agents can start on. Work in these steps, in order.
 
 1. Read everything before saying anything.
    - get_meeting(M{meeting_id}); keep calling with transcript_offset until
-     there is no transcript_next_offset. Read notes and chat too.
-   - get_project (notes_limit 15, include_later true) for every tagged
-     project and every suggested project. Read northstars, recent notes and
-     open todos: they tell you who people are (initials, first names), what
-     was already decided, and where new work belongs.
-   - list_meetings for each tagged project to see earlier decisions this
-     meeting may confirm, change or reverse.
+     there is no transcript_next_offset. Read notes, chat and screens (text
+     read from shared screens, "[h:mm:ss] screen: ...") too.
+   - If it lists overlaps, the same meeting was also recorded elsewhere
+     (e.g. on the phone and in Zoom): get_meeting those too. Use the better
+     transcript as primary (Zoom's speaker labels are reliable; a phone's
+     can be wrong), the other to fill gaps, and tell the user, offering to
+     remove the duplicate.
+   - get_project (notes_limit 15, include_later true) for every tagged and
+     suggested project. Northstars, notes and todos tell you who people are,
+     what was already decided, and where new work belongs.
+   - list_meetings for each tagged project: earlier decisions this meeting
+     may confirm, change or reverse.
 
-2. Check your premises with the user first. Write nothing yet.
-   Transcripts have errors and assume context you may lack. Before drafting,
-   ask every question whose answer would change what you record, in ONE
-   numbered batch, most consequential first, at most 10. Give your best
-   guess with each so the user can answer "yes" or a word. Cover:
-   - Projects: "I think this meeting concerns A and B (tagged), maybe C."
-     Ask which to tag; it can be several.
-   - Mis-heard words that matter: names, numbers, dates, technical terms,
-     negations ("can" vs "can't"). Quote the line with its timestamp.
-   - Who said it: speaker labels from a phone recording can be wrong (Zoom's
-     are reliable). Ask only where it changes who owns or decided something.
-   - References you can't resolve from Agenda ("the Friday deadline", "Dave's
-     model", "what we did last time").
-   - Commitments with an unclear owner or due date.
-   - Whether something tentative ("maybe we should...") was actually
-     decided, and any disagreement left unresolved.
+2. Fix the transcript before anything else uses it.
+   Build a glossary from the projects (people's names, datasets, tools,
+   terms in northstars, notes and todos) and the participant list. Find
+   likely mis-transcriptions: names, jargon, acronyms, numbers. Apply the
+   obvious ones now with correct_meeting_transcript ("wrong => right"; the
+   original is kept, so this is reversible). Put the uncertain ones in the
+   step 3 questions. Work from the corrected text from here on.
+
+3. Check your premises with the user. Write nothing else yet.
+   Ask every question whose answer would change what you record, in ONE
+   numbered batch, most consequential first, at most 10, each with your
+   best guess so the user can answer "yes" or a word. Cover:
+   - Projects: which to tag (it can be several), with your guess.
+   - Uncertain transcriptions that matter; quote the line and timestamp.
+   - Who said it, where a wrong speaker label would change who owns or
+     decided something.
+   - References you can't resolve from Agenda ("the Friday deadline").
+   - Commitments with an unclear owner or due date; work that may already
+     be done.
+   - Whether something tentative was decided; unresolved disagreements.
    Use a multiple-choice question tool if you have one. If nothing is
-   uncertain, say so in one line and go on. Never fill a gap silently with
-   a guess presented as fact. Wait for the answers (the user may say "go
-   with your guesses").
+   uncertain, say so and go on. Never present a guess as fact. Wait for the
+   answers (the user may say "go with your guesses").
 
-3. Draft the review and show it. Still write nothing.
+4. Draft the review and show it. Still write nothing.
+   Another tool's summary in the notes (e.g. Zoom's AI summary and next
+   steps) shows good shape and coverage: use it as a checklist so nothing
+   it caught is missed, but verify every item against the transcript and
+   the projects. Such summaries lack context: they misspell names and
+   datasets, can't tell which project a task belongs to or whether it is
+   already done, and assign everything to the host.
    - Summary: 3-5 sentences: why the meeting happened, what came of it.
    - Discussed: one self-contained sentence per topic.
-   - Decisions: one line each: what was decided, who agreed, the project(s)
-     it affects; mark "(tentative)" where it isn't settled. When a decision
-     changes or reverses an earlier one, a northstar or a lab note, say so
-     and quote the earlier text. Never omit a decision because it is
-     awkward, and never present an idea or a preference as a decision.
-   - Ideas raised but not decided, attributed ("Sam suggested..."). Keep
-     every one with potential: losing ideas is what this step prevents.
-   - Action items, each with: owner (the user, a named person, or
-     unassigned), what, project, due date if said, and where it goes:
+   - Decisions: what was decided, who agreed, the project(s) affected;
+     mark "(tentative)" where it isn't settled. When a decision changes an
+     earlier one, a northstar or a lab note, say so and quote it. Never omit
+     a decision because it is awkward; never present an idea as a decision.
+   - Ideas raised but not decided, attributed. Keep every one with
+     potential: losing ideas is what this step prevents.
+   - Action items, each with owner (the user, a named person, unassigned),
+     what, project, due date if said, and where it goes. search_todos first:
+     an item an open todo already covers becomes a note or child on it, not
+     a duplicate.
        * the user's items: a new todo (say which parent or which todo it
-         follows, and why there) or a note on an existing todo that already
-         covers it;
-       * other people's items: a todo with owner=<their name>, which puts it
-         in the project's Others section, so the user remembers what to
-         expect from whom;
-       * existing todos the meeting finished or made obsolete: propose
-         completing them (completion needs the user's explicit yes).
-   - Lab notes: one per tagged project, 2-4 sentences specific to that
-     project, ending "(meeting M{meeting_id}, <date>)". Decisions that change
-     a project's direction go in its note, so collaborators see them.
-   - Project context: northstar or path additions the meeting justifies,
-     as proposals only.
+         follows, and why) or a note on the existing todo;
+       * other people's items: a todo with owner=<their name> (the
+         project's Others section: what to expect from whom);
+       * todos the meeting finished or made obsolete: propose completing
+         them (needs the user's explicit yes).
+   - Lab notes: one per tagged project, 2-4 sentences specific to it,
+     ending "(meeting M{meeting_id}, <date>)". Decisions that change a
+     project's direction go in its note, so collaborators see them.
+   - Cite screens where they matter ("[screen 0:12:34]").
+   - Project context: northstar or path additions, as proposals only.
    - Open questions the meeting left.
-   Ask the user to approve or edit. Point out the 1-3 items you are least
+   Ask the user to approve or edit; point out the 1-3 items you are least
    sure of.
 
-4. Apply what was approved, then report it.
-   - tag_meeting for each project confirmed (and tagged=false for wrong
+5. Apply what was approved, then report it.
+   - tag_meeting for each confirmed project (tagged=false for wrong
      suggestions); record_meeting_review with the approved text.
    - add_note on each project; create_todo for each item (title at most 8
-     words; notes: the context, who asked for it, due date, the transcript
-     line it came from with its timestamp, and "From meeting
-     M{meeting_id}"); add_note on existing todos that the meeting touched;
-     update_project_context only for additions the user approved; close_out
-     with complete only where the user said yes.
+     words; notes: the context, who asked, due date, the transcript line
+     with its timestamp, "From meeting M{meeting_id}"); add_note on existing
+     todos the meeting touched; update_project_context only for approved
+     additions; close_out with complete only where the user said yes.
    - Report every write with its id (#todo, project, meeting).
 
-5. Offer to start agents on the user's action items.
-   Sort the user's new action items into:
-     a. an agent can do it now, without questions (research, drafting,
-        analysis, code, data pulls, scheduling text for the user to send);
-     b. an agent could do it after the user answers a question or two;
-     c. only the user can do it (relationships, judgment calls, physical or
-        signed-in actions).
-   Offer to launch every (a) item now as parallel sub-agents. Each agent
-   gets: the todo id, the goal, the meeting context it needs (decisions,
-   quotes, who expects what), constraints from the project's northstars, and
-   the Agenda pickup rules (start_work before changing anything, close_out
-   with a note when done). Then ask the questions for the (b) items in one
-   batch and launch those agents once answered. Launch nothing without the
-   user's go-ahead; say what (c) leaves with the user. Never send messages
-   to other people on the user's behalf.
+6. Offer to start agents on the user's action items.
+   Sort the user's new items: (a) an agent can do it now, without
+   questions (research, drafting, analysis, code, data pulls, text for the
+   user to send); (b) an agent could, after a question or two; (c) only the
+   user can (relationships, judgment calls, signed-in or physical actions).
+   Offer to launch every (a) item now as parallel sub-agents, each given the
+   todo id, the goal, the meeting context it needs (decisions, quotes, who
+   expects what), the project's northstars as constraints, and the Agenda
+   pickup rules (start_work before changing anything, close_out with a
+   note). Then ask the (b) questions in one batch and launch those once
+   answered. Launch nothing without the user's go-ahead; say what (c)
+   leaves with the user. Never send messages to other people for the user.
 """
 
 
@@ -747,6 +756,15 @@ class Agenda:
             out["transcript_next_offset"] = end
             out["transcript_total_chars"] = len(transcript)
         if start == 0:
+            if m.get("overlaps"):
+                out["overlaps"] = [f"M{i}" for i in m["overlaps"]]
+            if m.get("corrections_applied"):
+                out["corrections_applied"] = m["corrections_applied"]
+            if m.get("screens"):
+                out["screens"] = m["screens"]
+            video = m.get("video") or {}
+            if video.get("file"):
+                out["video"] = {k: video.get(k) for k in ("file", "status", "keep_until", "frames_status") if video.get(k)}
             if m.get("notes_text"):
                 out["notes"] = m["notes_text"]
             if m.get("chat_text"):
@@ -761,6 +779,27 @@ class Agenda:
             m = self.client.request("DELETE", f"/api/meetings/{meeting_id}/projects/{project_id}")
         names = ", ".join(t["name"] for t in m.get("projects", [])) or "none"
         return f"Meeting {meeting_id} is now tagged with: {names}."
+
+    def correct_meeting_transcript(self, meeting_id: int, corrections: List[str]) -> Any:
+        replacements = []
+        for item in corrections:
+            if "=>" not in item:
+                raise AgendaError(f"Write each correction as 'wrong => right' (got {item!r}).")
+            wrong, right = (part.strip() for part in item.split("=>", 1))
+            if not wrong:
+                raise AgendaError(f"Nothing to replace in {item!r}.")
+            replacements.append({"from": wrong, "to": right})
+        if not replacements:
+            raise AgendaError("Give at least one correction.")
+        data = self.client.request(
+            "POST", f"/api/meetings/{meeting_id}/corrections", {"replacements": replacements}
+        )
+        lines = [f"{r['from']} => {r['to']}: {r['count']}x" for r in data.get("results", [])]
+        missed = [r["from"] for r in data.get("results", []) if not r["count"]]
+        msg = "Corrections on meeting %d (original kept):\n" % meeting_id + "\n".join(lines)
+        if missed:
+            msg += "\nNot found (check spelling or case): " + ", ".join(missed)
+        return msg
 
     def record_meeting_review(
         self,
@@ -1083,6 +1122,23 @@ TOOLS: List[Dict[str, Any]] = [
                 "tagged": _bool("true to tag (default), false to remove."),
             },
             "required": ["meeting_id", "project_id"],
+        },
+        "annotations": {**WRITE, "idempotentHint": True},
+    },
+    {
+        "name": "correct_meeting_transcript",
+        "description": (
+            "Fix mis-transcribed names and terms in a meeting's transcript, notes and chat, "
+            "whole words, any case. The original text is kept, so this is safe for obvious "
+            "fixes; ask the user about uncertain ones first."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "meeting_id": _int("Meeting id."),
+                "corrections": _strs("Each 'wrong => right', e.g. 'Jordyn => Jordan'."),
+            },
+            "required": ["meeting_id", "corrections"],
         },
         "annotations": {**WRITE, "idempotentHint": True},
     },

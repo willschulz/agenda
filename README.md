@@ -386,7 +386,9 @@ Zoom recording folder, a transcript, notes) can be dragged onto the board.
 Either way the meeting is stored in Agenda, tagged with the projects it
 concerns (Agenda suggests them, ranked), and its files go to one folder per
 meeting under `~/Documents/Agenda Meetings/`. The Meetings button lists them;
-agents read and review them through the MCP server. Nothing is sent to a transcription
+agents read and review them through the MCP server. Dropped videos are
+read for shared screens (stills and their text are kept) and moved to the
+Trash after 30 days. Nothing is sent to a transcription
 service. See [`ios/MEETINGS.md`](ios/MEETINGS.md) for how it works, where
 files go, and how to test it.
 
