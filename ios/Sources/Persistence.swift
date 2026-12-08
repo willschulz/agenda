@@ -1391,8 +1391,11 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     }
 
     private func reconcileStoredResults(entityID: String) {
-        let all = (try? context.fetch(FetchDescriptor<SyncMetadata>())) ?? []
-        for metadata in all where metadata.key.hasPrefix("mutation-result-") {
+        let prefix = "mutation-result-"
+        let all = (try? context.fetch(FetchDescriptor<SyncMetadata>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        ))) ?? []
+        for metadata in all where metadata.key.hasPrefix(prefix) {
             if let result = try? JSONDecoder().decode(
                 AgendaMutationResultRecord.self, from: metadata.value
             ), result.entityID == entityID {
@@ -1502,13 +1505,14 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 as? [String: Any],
             let updates = object["structure"] as? [[String: Any]]
         else { return }
+        let project = projectID
         let cachedTodos = (
-            try? context.fetch(FetchDescriptor<CachedTodo>())
+            try? context.fetch(FetchDescriptor<CachedTodo>(
+                predicate: #Predicate { $0.projectStableID == project }
+            ))
         ) ?? []
         let byID = Dictionary(
-            uniqueKeysWithValues: cachedTodos
-                .filter { $0.projectStableID == projectID }
-                .map { ($0.stableID, $0) }
+            uniqueKeysWithValues: cachedTodos.map { ($0.stableID, $0) }
         )
         for update in updates {
             guard
@@ -1558,24 +1562,18 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     ) {
         let key = "\(kind.rawValue):\(stableID)"
         tombstoneRevisions[key] = nil
-        let all = (try? context.fetch(FetchDescriptor<CachedTombstone>())) ?? []
-        for tombstone in all where
-            tombstone.entityKind == kind.rawValue
-                && tombstone.stableID == stableID {
+        let kindValue = kind.rawValue
+        let id = stableID
+        let matching = (try? context.fetch(FetchDescriptor<CachedTombstone>(
+            predicate: #Predicate { $0.entityKind == kindValue && $0.stableID == id }
+        ))) ?? []
+        for tombstone in matching {
             context.delete(tombstone)
         }
         if kind == .project {
-            let allProjects = (
-                try? context.fetch(FetchDescriptor<CachedProject>())
-            ) ?? []
-            for cached in allProjects where cached.stableID == stableID {
-                cached.deletedAt = nil
-            }
+            cachedProject(stableID)?.deletedAt = nil
         } else {
-            let allTodos = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
-            for cached in allTodos where cached.stableID == stableID {
-                cached.deletedAt = nil
-            }
+            cachedTodo(stableID)?.deletedAt = nil
         }
     }
 
@@ -1585,17 +1583,14 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         revision: Int
     ) {
         if kind == .project {
-            let all = (try? context.fetch(FetchDescriptor<CachedProject>())) ?? []
-            all.first(where: { $0.stableID == stableID })?.syncRevision = revision
+            cachedProject(stableID)?.syncRevision = revision
         } else {
-            let all = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
-            all.first(where: { $0.stableID == stableID })?.syncRevision = revision
+            cachedTodo(stableID)?.syncRevision = revision
         }
     }
 
     private func setStructureRevision(stableID: String, revision: Int) {
-        let all = (try? context.fetch(FetchDescriptor<CachedProject>())) ?? []
-        all.first(where: { $0.stableID == stableID })?.structureRevision = revision
+        cachedProject(stableID)?.structureRevision = revision
     }
 
     private func projectRevisions(_ stableID: String) throws -> (
@@ -1618,11 +1613,31 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         stableID: String
     ) -> Int? {
         if kind == .project {
-            let all = (try? context.fetch(FetchDescriptor<CachedProject>())) ?? []
-            return all.first(where: { $0.stableID == stableID })?.syncRevision
+            return cachedProject(stableID)?.syncRevision
         }
-        let all = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
-        return all.first(where: { $0.stableID == stableID })?.syncRevision
+        return cachedTodo(stableID)?.syncRevision
+    }
+
+    // Lookups by stableID (a unique, indexed column). Applying a fetch runs
+    // these once or more per record, so they must not load whole tables: a
+    // full board refetch did, and blocked the main thread past the 10 s
+    // watchdog.
+    private func cachedProject(_ stableID: String) -> CachedProject? {
+        let id = stableID
+        var descriptor = FetchDescriptor<CachedProject>(
+            predicate: #Predicate { $0.stableID == id }
+        )
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
+    }
+
+    private func cachedTodo(_ stableID: String) -> CachedTodo? {
+        let id = stableID
+        var descriptor = FetchDescriptor<CachedTodo>(
+            predicate: #Predicate { $0.stableID == id }
+        )
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
     }
 
     private func reloadTombstoneIndex() {
