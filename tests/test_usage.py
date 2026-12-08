@@ -117,6 +117,34 @@ class ClaudeCodeCollectorTests(unittest.TestCase):
         self.assertEqual([e["event_key"] for e in second["events"]], ["m2:r2"])
         self.assertEqual(usage_collect.collect_claude_code(state, self.root)["events"], [])
 
+    def test_agenda_mcp_replies_are_running_markers(self):
+        def result(ts, text, **extra):
+            return _user(ts, [{"type": "tool_result", "tool_use_id": "t", **extra,
+                               "content": [{"type": "text", "text": text}]}])
+        _write(self.file, [
+            result("2026-10-01T10:00:00Z", "Todo 42 is marked running."),
+            result("2026-10-01T10:01:00Z", "Todo 43 is marked running. The user also has it "
+                   "in progress; that flag is theirs and was left alone."),
+            result("2026-10-01T10:02:00Z", 'Created todo #44 "Fix it" (child of #9, top of '
+                   "its list). It is marked running."),
+            # Created without start_work, a passing mention, and a failed call.
+            result("2026-10-01T10:03:00Z", 'Created todo #45 "Later" (Proj, top of the main list).'),
+            result("2026-10-01T10:04:00Z", "log line: Todo 46 is marked running."),
+            result("2026-10-01T10:05:00Z", "Todo 47 is marked running.", is_error=True),
+        ])
+        found = usage_collect.collect_claude_code({}, self.root)
+        got = sorted((m["todo_id"], m["kind"]) for m in found["markers"])
+        self.assertEqual(got, [(42, "running"), (43, "running"), (44, "running")])
+
+    def test_new_marker_rules_rescan_old_logs_once(self):
+        _write(self.file, [_assistant("m1", "r1", "2026-10-01T10:00:00Z", [])])
+        state = {}
+        usage_collect.collect_claude_code(state, self.root)
+        state.pop("marker_rules")  # as saved by a collector with the old rules
+        again = usage_collect.collect_claude_code(state, self.root)
+        self.assertEqual([e["event_key"] for e in again["events"]], ["m1:r1"])
+        self.assertEqual(usage_collect.collect_claude_code(state, self.root)["events"], [])
+
     def test_cost_state_becomes_session_report(self):
         _write(self.file, [{
             "type": "cost-state", "sessionId": "s1", "totalCostUSD": 1.5,
