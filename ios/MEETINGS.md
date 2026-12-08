@@ -1,8 +1,8 @@
 # Meeting transcripts (Agenda for iPhone)
 
 Agenda for iPhone can record an in-person meeting, transcribe it on the
-phone, separate the speakers, and file the transcript in a project's folder
-on your Mac.
+phone, separate the speakers, and send the transcript to Agenda on your
+Mac, which stores it tagged with its project.
 
 ## Using it
 
@@ -34,15 +34,13 @@ existing file (a Voice Memo, for example) the same way.
 
 Agenda for Mac writes `<YYYY-MM-DD>_<title>/` containing `transcript.md`,
 `meeting.json` (speakers, turns with timestamps, the transcription engines)
-and `audio.m4a` (if **Include audio** is on), inside the first of:
-
-1. a project path whose last folder is named `meetings` (add one to choose
-   the folder yourself);
-2. the first project path that's an existing folder outside any git
-   repository, plus `meetings/` (recordings are notes, not code);
-3. `~/Documents/Agenda Meetings/<project>/`.
-
-It also adds one project note: "Meeting transcript filed: …" with the path.
+and `audio.m4a` (if **Include audio** is on) in
+`~/Documents/Agenda Meetings/` (every meeting gets its own folder there,
+whatever its projects). The transcript is also stored in Agenda's database,
+tagged with the project chosen on the phone; Agenda suggests other projects
+it seems to concern, ranked, in the meeting's dialog (Meetings button on the
+board). It adds one project note: "Meeting filed: … Agenda meeting M12, not
+yet reviewed", with the opening of the on-device summary.
 
 The first time Agenda for Mac writes to `~/Documents` or a network share,
 macOS asks for permission.
@@ -115,13 +113,27 @@ Keep fixtures outside `~/Documents`.
 ## Meeting files dropped on the Mac board
 
 Drag files or a folder (a Zoom recording folder, a `.vtt` transcript, chat,
-notes) onto a project card's header in Agenda for Mac. The header outlines
-while files are over it. The files are copied into the same `meetings/`
-folder as above, under `<date>_<title>/`, and Agenda writes `summary.md`
-(overview, decisions, action items, who spoke, file list) and adds a project
-note. Zoom folder and file names give the title and time. The summary comes
-from Apple's on-device model when Apple Intelligence is on; without it the
-note still lists participants, talk time and the files. Readable formats:
-WebVTT/SRT transcripts (Zoom's "Name: text" speaker prefix or `<v Name>`
-tags), Zoom's `closed_caption.txt`, Zoom chat files, and `.txt`/`.md`
-notes. Audio and video are stored but not transcribed.
+notes) onto the board in Agenda for Mac. Onto a project card's header, the
+meeting is tagged with that project; anywhere else, Agenda tags the project
+the meeting is clearly about, if one stands out. The drop area outlines while
+files are over it. The files are copied to `~/Documents/Agenda Meetings/
+<date>_<title>/`; the meeting dialog opens with its tags, ranked
+suggestions ("Also about?"), and the summary once it's ready. Agenda writes
+`summary.md` (overview, decisions, action items, who spoke, file list) and a
+note on each tagged project. Zoom folder and file names give the title and
+time. The summary comes from Apple's on-device model when Apple Intelligence
+is on; without it the note still lists participants and files. Readable
+formats: WebVTT/SRT transcripts (Zoom's "Name: text" speaker prefix or
+`<v Name>` tags), Zoom's `closed_caption.txt`, Zoom chat files, and
+`.txt`/`.md` notes. Audio and video are stored but not transcribed.
+
+## Reviewing a meeting with an agent
+
+The on-device summary is a first pass. For the real review, ask an agent
+connected to Agenda's MCP server to "review meeting M12" (or run
+`/mcp__agenda__meeting_review` in Claude Code). It reads the transcript and
+the projects, asks you its clarifying questions first (mis-heard names,
+unclear references, who owns what, whether something was decided), then
+drafts the summary, decisions, ideas, action items and lab notes for your
+approval, writes them to Agenda (your todos in place; other people's in the
+project's Others section), and offers to start agents on your action items.

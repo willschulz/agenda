@@ -1010,6 +1010,69 @@
     outline-offset: -4px;
     background: var(--accent-soft);
   }
+  #app.file-drop-target { outline: 2px dashed var(--accent); outline-offset: -6px; }
+  #meetings-modal, #meeting-modal {
+    border: none; border-radius: var(--radius); box-shadow: 0 8px 40px rgba(0,0,0,0.18);
+    padding: 0; width: 560px; max-width: calc(100vw - 32px); max-height: 84vh;
+    margin: auto; background: var(--bg-elevated); color: var(--text); overflow: hidden;
+  }
+  #meeting-modal { width: 640px; }
+  #meetings-modal[open], #meeting-modal[open] { display: flex; flex-direction: column; }
+  #meetings-modal::backdrop, #meeting-modal::backdrop { background: rgba(0,0,0,0.35); }
+  .meetings-filter { display: flex; gap: 8px; padding: 12px 20px 4px; }
+  .meetings-filter input { flex: 1; min-width: 0; }
+  .meetings-filter input, .meetings-filter select, .meeting-add {
+    font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--border);
+    border-radius: 6px; background: var(--bg); color: var(--text);
+  }
+  .meetings-list { list-style: none; margin: 0; padding: 6px 12px 12px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+  #f-meetings-list { padding: 0; }
+  .meeting-row button {
+    display: grid; width: 100%; text-align: left; gap: 2px; padding: 8px 10px;
+    border: none; background: none; color: var(--text); border-radius: 6px; cursor: pointer; font: inherit;
+  }
+  .meeting-row button:hover { background: var(--bg-hover); }
+  .meeting-row-title { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .meeting-row-meta, .meeting-row-tags { font-size: 12px; color: var(--text-muted); }
+  .meeting-row-tags { color: var(--text-faint); }
+  .meeting-new-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+  .meeting-empty { color: var(--text-muted); font-size: 13px; padding: 16px 10px; }
+  .meeting-title {
+    flex: 1; min-width: 0; font: inherit; font-size: 15px; font-weight: 600; color: var(--text);
+    border: 1px solid transparent; border-radius: 6px; background: none; padding: 3px 6px; margin-right: 8px;
+  }
+  .meeting-title:hover, .meeting-title:focus { border-color: var(--border); background: var(--bg); outline: none; }
+  .meeting-body { overflow-y: auto; flex: 1 1 auto; min-height: 0; padding: 14px 20px 18px; font-size: 14px; }
+  .meeting-meta { color: var(--text-muted); font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .meeting-reviewed { font-size: 11px; font-weight: 600; color: var(--green); border: 1px solid currentColor; border-radius: 10px; padding: 0 7px; }
+  .meeting-tag-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 12px; flex-wrap: wrap; }
+  .meeting-tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .meeting-tag {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 13px; padding: 2px 4px 2px 10px;
+    border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 600;
+  }
+  .meeting-tag-x { border: none; background: none; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; opacity: 0.7; }
+  .meeting-tag-x:hover { opacity: 1; }
+  .meeting-untagged { font-size: 13px; color: var(--text-faint); }
+  .meeting-suggest { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .meeting-suggest-label { font-size: 12px; color: var(--text-faint); }
+  .meeting-suggestion {
+    font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 12px; cursor: pointer;
+    border: 1px dashed var(--border); background: none; color: var(--text-muted);
+  }
+  .meeting-suggestion:hover { border-color: var(--accent); color: var(--accent); }
+  .meeting-block { margin-top: 16px; }
+  .meeting-block h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-faint); margin: 0 0 6px; font-weight: 600; }
+  .meeting-block ul { margin: 0; padding-left: 18px; }
+  .meeting-block li { margin: 3px 0; }
+  .meeting-summary { white-space: pre-wrap; line-height: 1.45; }
+  .meeting-hint { color: var(--text-faint); font-size: 12px; margin-top: 6px; }
+  .meeting-review-hint { margin-top: 16px; font-size: 12px; color: var(--text-muted); background: var(--bg-row); border: 1px solid var(--border-soft); border-radius: 6px; padding: 8px 10px; line-height: 1.5; }
+  .meeting-review-hint code { font-size: 11px; }
+  .meeting-transcript { margin-top: 12px; }
+  .meeting-transcript summary { cursor: pointer; font-size: 13px; color: var(--text-muted); }
+  .meeting-transcript pre { white-space: pre-wrap; font: inherit; font-size: 12px; line-height: 1.5; max-height: 320px; overflow-y: auto; background: var(--bg-row); padding: 8px 10px; border-radius: 6px; margin: 6px 0 0; }
+
   .card-header {
     position: relative;
     padding: 16px 16px 10px;
@@ -2988,6 +3051,14 @@
         <path d="M6.5 10.2l2.3 2.3 4.7-4.7"/>
       </svg>
     </button>
+    <button id="meetings-btn" class="btn-icon" type="button"
+            aria-label="Meetings" title="Meetings">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor"
+           stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 5.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-3.5 3v-3a2 2 0 0 1-2-2z"/>
+        <path d="M7 7.5h6M7 10h4"/>
+      </svg>
+    </button>
     <button id="search-btn" class="btn-icon" type="button"
             aria-label="Search" title="Search">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor"
@@ -3258,6 +3329,10 @@
           <button type="button" id="f-note-add" class="note-add-btn">Add</button>
         </div>
       </div>
+      <div class="notes-section project-only" id="f-meetings-section" hidden>
+        <label>Meetings <span style="font-weight: 400; text-transform: none; color: var(--text-faint);">(tagged with this project; newest first)</span></label>
+        <ul id="f-meetings-list" class="meetings-list"></ul>
+      </div>
     </div>
     <div class="modal-footer">
       <button type="button" class="btn btn-archive project-only" id="f-delete">Archive</button>
@@ -3268,6 +3343,33 @@
       </div>
     </div>
   </form>
+</dialog>
+
+<dialog id="meetings-modal" aria-labelledby="meetings-title">
+  <div class="cv-modal-header">
+    <h2 id="meetings-title">Meetings</h2>
+    <button id="meetings-close" class="btn-icon" type="button" aria-label="Close">&#x2715;</button>
+  </div>
+  <div class="meetings-filter">
+    <input id="meetings-search" type="search" placeholder="Search meetings…" autocomplete="off" />
+    <select id="meetings-project" aria-label="Project"></select>
+  </div>
+  <ul id="meetings-list" class="meetings-list"></ul>
+</dialog>
+
+<dialog id="meeting-modal" aria-labelledby="meeting-title">
+  <div class="cv-modal-header">
+    <input id="meeting-title" class="meeting-title" maxlength="200" aria-label="Meeting title" />
+    <span id="meeting-id" class="modal-id-badge"></span>
+    <button id="meeting-close" class="btn-icon" type="button" aria-label="Close">&#x2715;</button>
+  </div>
+  <div class="meeting-body" id="meeting-modal-body"></div>
+  <div class="modal-footer">
+    <button type="button" class="btn btn-archive" id="meeting-delete">Remove</button>
+    <span style="flex: 1;"></span>
+    <button type="button" class="btn" id="meeting-reveal">Show files</button>
+    <button type="button" class="btn btn-primary" id="meeting-done" autofocus>Done</button>
+  </div>
 </dialog>
 
 <div id="pace-dock" class="hidden"></div>
@@ -3696,14 +3798,19 @@ async function api(method, path, body) {
 }
 
 // ---------------------------------------------------------------------------
-// Meeting files dropped on a project header
+// Meetings: files dropped on the board, the meeting dialog, the meetings list
 // ---------------------------------------------------------------------------
 // Drag files or a folder (a Zoom recording folder, a transcript, notes) onto
-// a project card's header. They're copied into the project's meetings
-// folder, and the server adds a lab note summarizing them.
+// the board. Dropped on a project card's header, the meeting is tagged with
+// that project; dropped anywhere else, Agenda tags the project it's clearly
+// about, if one is. Either way the meeting dialog opens with the other
+// likely projects to add as tags. The files go to one folder per meeting;
+// the transcript is stored in Agenda for agents to read and review.
 
 let _meetingDropTarget = null;
 let _meetingDropBusy = false;
+let _meetingModalId = null;
+let _meetingPoll = null;
 
 function _dragHasFiles(e) {
   const types = e.dataTransfer ? Array.from(e.dataTransfer.types || []) : [];
@@ -3717,11 +3824,21 @@ function _meetingDropHeader(target) {
   return header;
 }
 
-function _setMeetingDropTarget(header) {
-  if (_meetingDropTarget === header) return;
+function _meetingDropZone(target) {
+  // A card header, or the board itself (outside dialogs and panes).
+  const header = _meetingDropHeader(target);
+  if (header) return header;
+  const app = document.getElementById('app');
+  if (!target || !target.closest) return null;
+  if (target.closest('dialog, aside')) return null;
+  return app.contains(target) || target === document.body || target === document.documentElement ? app : null;
+}
+
+function _setMeetingDropTarget(zone) {
+  if (_meetingDropTarget === zone) return;
   if (_meetingDropTarget) _meetingDropTarget.classList.remove('file-drop-target');
-  _meetingDropTarget = header;
-  if (header) header.classList.add('file-drop-target');
+  _meetingDropTarget = zone;
+  if (zone) zone.classList.add('file-drop-target');
 }
 
 function _readDirectoryEntries(reader) {
@@ -3753,13 +3870,14 @@ async function uploadMeetingDrop(projectId, topNames, items) {
   _meetingDropBusy = true;
   const lastModified = Math.max(...items.map(i => i.file.lastModified || 0)) || null;
   try {
-    const start = await api('POST', `/api/projects/${projectId}/meeting-drop`, {
+    const start = await api('POST', '/api/meeting-drop', {
       names: topNames, last_modified: lastModified,
+      project_id: projectId == null ? null : Number(projectId),
     });
     let done = 0;
     for (const item of items) {
       setStatus(`Filing meeting files ${done + 1} of ${items.length}…`);
-      const url = `/api/projects/${projectId}/meeting-drop/${start.drop_id}/files?path=${encodeURIComponent(item.path)}`;
+      const url = `/api/meeting-drop/${start.drop_id}/files?path=${encodeURIComponent(item.path)}`;
       const r = await fetch(url, { method: 'PUT', body: item.file });
       if (!r.ok) {
         let detail = r.statusText;
@@ -3768,9 +3886,9 @@ async function uploadMeetingDrop(projectId, topNames, items) {
       }
       done += 1;
     }
-    await api('POST', `/api/projects/${projectId}/meeting-drop/${start.drop_id}/finish`);
+    const meeting = await api('POST', `/api/meeting-drop/${start.drop_id}/finish`);
     setStatus('');
-    toast(`Filed ${items.length} file${items.length === 1 ? '' : 's'}; summary note coming`);
+    openMeetingModal(meeting.id, meeting);
   } catch (err) {
     setStatus('');
     toast(`Couldn't file meeting files: ${err.message}`);
@@ -3781,12 +3899,12 @@ async function uploadMeetingDrop(projectId, topNames, items) {
 
 document.addEventListener('dragover', e => {
   if (!_dragHasFiles(e)) return;
-  // Always claim file drags, so a drop that misses a header doesn't make the
-  // page navigate to the file.
+  // Always claim file drags, so a drop that misses doesn't make the page
+  // navigate to the file.
   e.preventDefault();
-  const header = _meetingDropBusy ? null : _meetingDropHeader(e.target);
-  e.dataTransfer.dropEffect = header ? 'copy' : 'none';
-  _setMeetingDropTarget(header);
+  const zone = _meetingDropBusy ? null : _meetingDropZone(e.target);
+  e.dataTransfer.dropEffect = zone ? 'copy' : 'none';
+  _setMeetingDropTarget(zone);
 });
 
 document.addEventListener('dragleave', e => {
@@ -3799,10 +3917,11 @@ document.addEventListener('dragleave', e => {
 document.addEventListener('drop', e => {
   if (!_dragHasFiles(e)) return;
   e.preventDefault();
-  const header = _meetingDropBusy ? null : _meetingDropHeader(e.target);
+  const zone = _meetingDropBusy ? null : _meetingDropZone(e.target);
   _setMeetingDropTarget(null);
-  if (!header) return;
-  const projectId = header.parentElement.dataset.projectId;
+  if (!zone) return;
+  const header = _meetingDropHeader(e.target);
+  const projectId = header ? header.parentElement.dataset.projectId : null;
   // Entries must be taken synchronously: the drop's data is gone after an await.
   const items = Array.from(e.dataTransfer.items || []).filter(i => i.kind === 'file');
   const entries = items.map(i => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
@@ -3820,6 +3939,251 @@ document.addEventListener('drop', e => {
     await uploadMeetingDrop(projectId, names, collected);
   })();
 });
+
+function _meetingWhen(m) {
+  const d = new Date(m.started_at);
+  if (isNaN(d)) return '';
+  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
+    + ' · ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+function _meetingLength(m) {
+  const s = Math.round(m.duration_seconds || 0);
+  if (!s) return '';
+  if (s < 60) return `${s} s`;
+  const min = Math.round(s / 60);
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+}
+
+function _allProjects() {
+  return Object.values(state.projects || {}).flat().filter(p => !p.archived);
+}
+
+function _meetingList(title, items) {
+  if (!items || !items.length) return null;
+  return el('div', { class: 'meeting-block' }, [
+    el('h3', {}, [title]),
+    el('ul', {}, items.map(t => el('li', {}, [t]))),
+  ]);
+}
+
+function renderMeetingModal(m) {
+  const body = document.getElementById('meeting-modal-body');
+  const titleInput = document.getElementById('meeting-title');
+  if (document.activeElement !== titleInput || !titleInput.value) titleInput.value = m.title;
+  document.getElementById('meeting-id').textContent = `M${m.id}`;
+  const people = (m.participants || []).map(p => p.name).filter(Boolean);
+  const meta = [_meetingWhen(m), _meetingLength(m), people.join(', ')].filter(Boolean).join(' · ');
+
+  const tagged = new Set((m.projects || []).map(t => t.project_id));
+  const suggested = (m.suggestions || []).filter(t => !tagged.has(t.project_id));
+  const chips = el('div', { class: 'meeting-tags' }, [
+    ...(m.projects || []).map(t => el('span', { class: 'meeting-tag' }, [
+      t.name,
+      el('button', {
+        type: 'button', class: 'meeting-tag-x', 'aria-label': `Remove ${t.name}`, title: 'Not about this project',
+        onclick: () => meetingTag(m.id, t.project_id, false),
+      }, ['×']),
+    ])),
+    !tagged.size ? el('span', { class: 'meeting-untagged' }, ['No project yet']) : null,
+  ]);
+  const suggestionRow = suggested.length ? el('div', { class: 'meeting-suggest' }, [
+    el('span', { class: 'meeting-suggest-label' }, ['Also about?']),
+    ...suggested.map(t => el('button', {
+      type: 'button', class: 'meeting-suggestion', title: 'Tag this meeting with ' + t.name,
+      onclick: () => meetingTag(m.id, t.project_id, true),
+    }, ['+ ' + t.name])),
+  ]) : null;
+  const others = _allProjects().filter(p => !tagged.has(p.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const adder = el('select', {
+    class: 'meeting-add', 'aria-label': 'Tag another project',
+    onchange: ev => { if (ev.target.value) meetingTag(m.id, Number(ev.target.value), true); },
+  }, [el('option', { value: '' }, ['Add a project…']), ...others.map(p => el('option', { value: p.id }, [p.name]))]);
+
+  const reviewed = m.review_status === 'reviewed';
+  let summary;
+  if (m.summary) {
+    summary = el('div', { class: 'meeting-summary' }, [m.summary]);
+  } else if (m.auto_summary) {
+    summary = el('div', { class: 'meeting-summary' }, [
+      m.auto_summary,
+      el('div', { class: 'meeting-hint' }, ['Summarized on this Mac by the on-device model; not reviewed.']),
+    ]);
+  } else if (!m.auto_summary_status) {
+    summary = el('div', { class: 'meeting-hint' }, ['Summarizing…']);
+  } else {
+    summary = el('div', { class: 'meeting-hint' }, [`No summary: ${m.auto_summary_status}.`]);
+  }
+  const reviewHint = reviewed ? null : el('div', { class: 'meeting-review-hint' }, [
+    'To review it with Claude: ask to "review meeting ',
+    el('code', {}, [`M${m.id}`]),
+    '", or run ',
+    el('code', {}, ['/mcp__agenda__meeting_review']),
+    '. You answer its questions first; then it records decisions, lab notes and todos.',
+  ]);
+
+  const transcript = m.transcript ? el('details', { class: 'meeting-transcript' }, [
+    el('summary', {}, ['Transcript']),
+    el('pre', {}, [m.transcript]),
+  ]) : null;
+  const notes = m.notes_text ? el('details', { class: 'meeting-transcript' }, [
+    el('summary', {}, ['Notes']), el('pre', {}, [m.notes_text]),
+  ]) : null;
+  const chat = m.chat_text ? el('details', { class: 'meeting-transcript' }, [
+    el('summary', {}, ['Chat']), el('pre', {}, [m.chat_text]),
+  ]) : null;
+
+  body.replaceChildren(...[
+    el('div', { class: 'meeting-meta' }, [meta, reviewed ? el('span', { class: 'meeting-reviewed' }, ['Reviewed']) : null]),
+    el('div', { class: 'meeting-tag-row' }, [chips, adder]),
+    suggestionRow,
+    el('div', { class: 'meeting-block' }, [el('h3', {}, ['Summary']), summary]),
+    _meetingList('Decisions', m.decisions),
+    _meetingList('Action items', m.action_items),
+    _meetingList('Ideas', m.ideas),
+    _meetingList('Open questions', m.open_questions),
+    reviewHint,
+    transcript, notes, chat,
+  ].filter(Boolean));
+}
+
+async function openMeetingModal(id, preview) {
+  _meetingModalId = id;
+  const dlg = document.getElementById('meeting-modal');
+  if (preview) renderMeetingModal(preview);
+  if (!dlg.open) dlg.showModal();
+  await refreshMeetingModal();
+}
+
+async function refreshMeetingModal() {
+  if (_meetingModalId == null) return;
+  const id = _meetingModalId;
+  let m;
+  try { m = await api('GET', `/api/meetings/${id}`); } catch (err) { toast(err.message); return; }
+  if (_meetingModalId !== id) return;
+  renderMeetingModal(m);
+  clearTimeout(_meetingPoll);
+  if (!m.summary && !m.auto_summary && !m.auto_summary_status) {
+    _meetingPoll = setTimeout(refreshMeetingModal, 3000);
+  }
+}
+
+async function meetingTag(meetingId, projectId, tagged) {
+  try {
+    if (tagged) await api('PUT', `/api/meetings/${meetingId}/projects/${projectId}`, { status: 'tagged' });
+    else await api('DELETE', `/api/meetings/${meetingId}/projects/${projectId}`);
+  } catch (err) { toast(err.message); return; }
+  await refreshMeetingModal();
+}
+
+(function initMeetingModal() {
+  const dlg = document.getElementById('meeting-modal');
+  const titleInput = document.getElementById('meeting-title');
+  dlg.addEventListener('close', () => {
+    clearTimeout(_meetingPoll);
+    _meetingModalId = null;
+    if (document.getElementById('meetings-modal').open) renderMeetingsList();
+    if (typeof renderProjectMeetings === 'function') renderProjectMeetings();
+  });
+  document.getElementById('meeting-close').addEventListener('click', () => dlg.close());
+  document.getElementById('meeting-done').addEventListener('click', () => dlg.close());
+  titleInput.addEventListener('change', async () => {
+    const title = titleInput.value.trim();
+    if (!title || _meetingModalId == null) return;
+    try { await api('PATCH', `/api/meetings/${_meetingModalId}`, { title }); } catch (err) { toast(err.message); }
+  });
+  titleInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); titleInput.blur(); } });
+  document.getElementById('meeting-reveal').addEventListener('click', async () => {
+    try { await api('POST', `/api/meetings/${_meetingModalId}/reveal`); } catch (err) { toast(err.message); }
+  });
+  document.getElementById('meeting-delete').addEventListener('click', async () => {
+    const id = _meetingModalId;
+    const btn = document.getElementById('meeting-delete');
+    if (btn.dataset.armed !== '1') {
+      btn.dataset.armed = '1';
+      btn.textContent = 'Remove from Agenda?';
+      setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Remove'; }, 3000);
+      return;
+    }
+    btn.dataset.armed = ''; btn.textContent = 'Remove';
+    try { await api('DELETE', `/api/meetings/${id}`); } catch (err) { toast(err.message); return; }
+    dlg.close();
+    toast('Meeting removed from Agenda; its files are still in the folder');
+  });
+})();
+
+// The meetings list (topbar button) and a project's meetings (project dialog)
+
+function _meetingRow(m) {
+  const people = (m.participants || []).map(p => p.name).filter(Boolean).slice(0, 4).join(', ');
+  return el('li', { class: 'meeting-row' }, [
+    el('button', { type: 'button', onclick: () => openMeetingModal(m.id, m) }, [
+      el('span', { class: 'meeting-row-title' }, [
+        m.review_status === 'reviewed' ? null : el('span', { class: 'meeting-new-dot', title: 'Not reviewed yet' }),
+        m.title,
+      ]),
+      el('span', { class: 'meeting-row-meta' }, [
+        [_meetingWhen(m), people].filter(Boolean).join(' · '),
+      ]),
+      el('span', { class: 'meeting-row-tags' }, [
+        (m.projects || []).map(t => t.name).join(', ') || 'No project yet',
+      ]),
+    ]),
+  ]);
+}
+
+let _meetingsSearchTimer = null;
+async function renderMeetingsList() {
+  const q = document.getElementById('meetings-search').value.trim();
+  const pid = document.getElementById('meetings-project').value;
+  const params = new URLSearchParams({ limit: '200' });
+  if (q) params.set('q', q);
+  if (pid) params.set('project_id', pid);
+  const list = document.getElementById('meetings-list');
+  let data;
+  try { data = await api('GET', `/api/meetings?${params}`); } catch (err) { toast(err.message); return; }
+  list.replaceChildren(...(data.meetings.length
+    ? data.meetings.map(_meetingRow)
+    : [el('li', { class: 'meeting-empty' }, [q || pid
+        ? 'No meetings match.'
+        : 'No meetings yet. Drag a Zoom recording folder, a transcript or notes onto the board (onto a project\'s header to tag it).'])]));
+}
+
+(function initMeetingsList() {
+  const dlg = document.getElementById('meetings-modal');
+  document.getElementById('meetings-btn').addEventListener('click', () => {
+    const select = document.getElementById('meetings-project');
+    const current = select.value;
+    select.replaceChildren(el('option', { value: '' }, ['All projects']),
+      ..._allProjects().sort((a, b) => a.name.localeCompare(b.name))
+        .map(p => el('option', { value: p.id }, [p.name])));
+    select.value = current;
+    dlg.showModal();
+    renderMeetingsList();
+  });
+  document.getElementById('meetings-close').addEventListener('click', () => dlg.close());
+  document.getElementById('meetings-project').addEventListener('change', renderMeetingsList);
+  document.getElementById('meetings-search').addEventListener('input', () => {
+    clearTimeout(_meetingsSearchTimer);
+    _meetingsSearchTimer = setTimeout(renderMeetingsList, 200);
+  });
+})();
+
+async function renderProjectMeetings() {
+  const section = document.getElementById('f-meetings-section');
+  const list = document.getElementById('f-meetings-list');
+  const pid = state.modalProjectId;
+  if (!section || pid == null || !document.getElementById('project-modal').open) {
+    if (section) section.hidden = true;
+    return;
+  }
+  let data;
+  try { data = await api('GET', `/api/meetings?project_id=${pid}&limit=20`); } catch { section.hidden = true; return; }
+  if (state.modalProjectId !== pid) return;
+  section.hidden = !data.meetings.length;
+  list.replaceChildren(...data.meetings.map(_meetingRow));
+}
 
 // ---------------------------------------------------------------------------
 // Toast
@@ -6949,6 +7313,7 @@ function openProjectModal(projectId, defaultCategory) {
     fDelete.style.display = '';
     modal.showModal();
     setTimeout(() => fPaths.focus(), 30);
+    renderProjectMeetings();
   }
 }
 

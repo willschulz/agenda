@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import tempfile
@@ -141,11 +142,11 @@ class AnalysisTests(unittest.TestCase):
         plain = meeting_drop.render_summary(a, self.folder, None, "Apple Intelligence isn't available")
         self.assertIn("No automatic summary", plain)
 
-        note = meeting_drop.note_text(a, self.folder, "They decided to split the paper. Jordan moves tables.\n\nDecisions:\n- split")
-        self.assertTrue(note.startswith("Meeting files filed: Paper planning (2026-12-08; "))
-        self.assertIn("Alex Rivera", note)
-        self.assertIn("They decided to split the paper.", note)
-        self.assertNotIn("Decisions", note)
+        fields = meeting_drop.store_fields(a, self.folder)
+        self.assertTrue(fields["transcript"].startswith("[0:00:01] Alex Rivera: Thanks for joining"))
+        self.assertIn("## my notes.md", fields["notes_text"])
+        self.assertIn("Jordan Lee: Here is the draft link", fields["chat_text"])
+        self.assertEqual(fields["participants"][0]["name"], "Alex Rivera")
 
 
 class FakeRequest:
@@ -181,60 +182,59 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             os.environ["AGENDA_MEETINGS_DIR"] = self.old_env
         self.temp.cleanup()
 
-    async def test_drop_upload_finish_adds_note(self):
+    async def test_drop_upload_finish_stores_tagged_meeting(self):
         project = await main.create_project(main.ProjectCreate(name="Survey", category="side_project"))
         pid = project["id"]
         start = await main.start_meeting_drop(
-            pid, main.MeetingDropStart(names=["2026-12-08 14.00.12 Paper planning"])
+            main.MeetingDropStart(names=["2026-12-08 14.00.12 Paper planning"], project_id=pid)
         )
         folder = Path(start["folder"])
         self.assertEqual(folder.name, "2026-12-08_paper-planning")
-        self.assertEqual(folder.parent, Path(self.temp.name) / "default" / "survey")
+        self.assertEqual(folder.parent, Path(self.temp.name) / "default")
 
         await main.upload_meeting_drop_file(
-            pid, start["drop_id"], FakeRequest(ZOOM_VTT.encode()),
+            start["drop_id"], FakeRequest(ZOOM_VTT.encode()),
             path="2026-12-08 14.00.12 Paper planning/t.vtt",
         )
         with self.assertRaises(main.HTTPException):
             await main.upload_meeting_drop_file(
-                pid, start["drop_id"], FakeRequest(b"x"), path="../escape.txt"
+                start["drop_id"], FakeRequest(b"x"), path="../escape.txt"
             )
         with self.assertRaises(main.HTTPException):
-            await main.upload_meeting_drop_file(
-                pid + 99, start["drop_id"], FakeRequest(b"x"), path="a.txt"
-            )
+            await main.upload_meeting_drop_file("nope", FakeRequest(b"x"), path="a.txt")
 
         async def fake_ai(payload, timeout_seconds=None):
             return {"status": "ok", "summary": "They agreed to split the paper."}
 
         with mock.patch.object(main, "_local_ai_availability", {"status": "available"}), \
                 mock.patch.object(main, "_invoke_local_ai", fake_ai):
-            result = await main.finish_meeting_drop(pid, start["drop_id"])
+            result = await main.finish_meeting_drop(start["drop_id"])
             self.assertEqual(result["files"], 1)
-            for task in list(main._meeting_drop_tasks):
-                await task
+            self.assertEqual([p["project_id"] for p in result["projects"]], [pid])
+            while main._meeting_tasks:
+                await asyncio.gather(*list(main._meeting_tasks))
 
         self.assertEqual(
             (folder / "2026-12-08 14.00.12 Paper planning" / "t.vtt").read_text(), ZOOM_VTT
         )
         summary = (folder / "summary.md").read_text()
         self.assertIn("They agreed to split the paper.", summary)
+        meeting = await main.get_meeting(result["id"])
+        self.assertEqual(meeting["auto_summary"], "They agreed to split the paper.")
+        self.assertIn("Alex Rivera:", meeting["transcript"])
         notes = json.loads(
             self.conn.execute("SELECT notes FROM projects WHERE id = ?", (pid,)).fetchone()["notes"]
         )
-        self.assertTrue(notes[0]["text"].startswith("Meeting files filed: Paper planning"))
+        self.assertTrue(notes[0]["text"].startswith("Meeting filed: Paper planning"))
         self.assertIn("They agreed to split the paper.", notes[0]["text"])
         # A finished drop can't take more files.
         with self.assertRaises(main.HTTPException):
-            await main.upload_meeting_drop_file(
-                pid, start["drop_id"], FakeRequest(b"x"), path="late.txt"
-            )
+            await main.upload_meeting_drop_file(start["drop_id"], FakeRequest(b"x"), path="late.txt")
 
     async def test_finish_without_files_removes_empty_folder(self):
-        project = await main.create_project(main.ProjectCreate(name="Empty", category="side_project"))
-        start = await main.start_meeting_drop(project["id"], main.MeetingDropStart(names=["x.txt"]))
+        start = await main.start_meeting_drop(main.MeetingDropStart(names=["x.txt"]))
         with self.assertRaises(main.HTTPException):
-            await main.finish_meeting_drop(project["id"], start["drop_id"])
+            await main.finish_meeting_drop(start["drop_id"])
         self.assertFalse(Path(start["folder"]).exists())
 
 

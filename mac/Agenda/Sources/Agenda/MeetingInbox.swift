@@ -9,8 +9,8 @@ import Foundation
 /// audio) as a record in the private iCloud zone `AgendaMeetings`, apart
 /// from the board's sync zone. This inbox fetches that zone's changes about
 /// once a minute, hands each new or edited meeting to the local server
-/// (`POST /api/meetings/import`, which writes the files into the project's
-/// folder), then marks the record filed so the iPhone can show where it
+/// (`POST /api/meetings/import`, which stores the meeting in Agenda and
+/// writes its folder), then marks the record filed so the iPhone can show where it
 /// went. After the audio is copied, it clears the audio asset to give the
 /// iCloud space back. It never deletes records or the zone (see
 /// `MeetingCloudRecord`).

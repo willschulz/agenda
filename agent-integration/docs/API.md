@@ -12,10 +12,18 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `PATCH` | `/api/todos/<id>` | Update `running` or ordinary todo fields |
 | `POST` | `/api/todos/<id>/notes` | Append a todo lab note |
 | `POST` | `/api/projects/<id>/notes` | Append a project lab-note rollup |
-| `POST` | `/api/meetings/import` | File a meeting transcript from Agenda for iPhone into its project's `meetings/` folder (used by the Mac app) |
-| `POST` | `/api/projects/<id>/meeting-drop` | Start filing files dropped on a project card (`{"names": [...], "last_modified": ms}`); returns `drop_id` and the folder |
-| `PUT` | `/api/projects/<id>/meeting-drop/<drop_id>/files?path=<relative path>` | Upload one dropped file as the raw request body |
-| `POST` | `/api/projects/<id>/meeting-drop/<drop_id>/finish` | Summarize the dropped files (on-device model when available) into `summary.md` and a project lab note |
+| `POST` | `/api/meetings/import` | Store a meeting from Agenda for iPhone (used by the Mac app) |
+| `GET` | `/api/meetings?project_id=&q=&review_status=new&include_suggested=true&limit=` | Meetings newest first, without transcripts; `project_id` filters by tag |
+| `GET` | `/api/meetings/<id>` | One meeting: transcript, notes, chat, files, tags, suggestions, review |
+| `PATCH` | `/api/meetings/<id>` | Title, or the review: `summary`, `discussed`, `decisions`, `ideas`, `action_items`, `open_questions`, `review_status` (`new`/`reviewed`) |
+| `DELETE` | `/api/meetings/<id>` | Remove a meeting from Agenda (its files stay on disk) |
+| `PUT` | `/api/meetings/<id>/projects/<project_id>` | Tag with a project (`{"status": "tagged"}`) or dismiss a suggestion (`"dismissed"`) |
+| `DELETE` | `/api/meetings/<id>/projects/<project_id>` | Remove a tag (not suggested again) |
+| `POST` | `/api/meetings/<id>/suggestions` | Recompute the ranked project guesses |
+| `POST` | `/api/meetings/<id>/reveal` | Show the meeting's folder in Finder |
+| `POST` | `/api/meeting-drop` | Start filing dropped files (`{"names": [...], "last_modified": ms, "project_id": optional}`); returns `drop_id` |
+| `PUT` | `/api/meeting-drop/<drop_id>/files?path=<relative path>` | Upload one dropped file as the raw request body |
+| `POST` | `/api/meeting-drop/<drop_id>/finish` | Store the meeting, tag it, return it with suggestions; the on-device summary follows |
 | `POST` | `/api/todos` | Create a todo or review handoff |
 | `POST` | `/api/todos/reorder` | Reorder or reparent todos |
 | `PATCH` | `/api/projects/<id>` | Update project northstars or paths |

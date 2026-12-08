@@ -184,7 +184,9 @@ mac/Agenda/             Native macOS app (SwiftUI + SwiftPM), packaging scripts
 apple/AgendaSyncCore/   Swift package shared by the Mac and iOS sync code
 apple/AgendaMeetingCore/      Meeting transcript model, speaker alignment, Markdown, iCloud record
 apple/AgendaMeetingPipeline/  On-device transcription + speaker separation (iOS; harness for Mac)
-meetings.py             Files iPhone meeting transcripts into project folders
+meetings.py             Files iPhone meeting transcripts (folders on disk)
+meeting_drop.py         Reads meeting files dropped on the board (Zoom VTT, chat, notes)
+meeting_store.py        Meetings in the database, project tags, project guessing
 ios/                    iOS companion app (XcodeGen project)
 agent-integration/      Claude Code / Cursor setup guides, API reference, rules
 public-release/         Files published to the agenda-releases repository
@@ -379,8 +381,12 @@ in [`ios/TESTFLIGHT.md`](ios/TESTFLIGHT.md).
 
 The iOS app records in-person meetings, transcribes them on the device, works
 out who spoke when (and which voice is yours, from a short voice sample), and
-sends the transcript to Agenda for Mac, which files it in the project's
-`meetings/` folder and adds a project note. Nothing is sent to a transcription
+sends the transcript to Agenda for Mac. Meeting files from elsewhere (a
+Zoom recording folder, a transcript, notes) can be dragged onto the board.
+Either way the meeting is stored in Agenda, tagged with the projects it
+concerns (Agenda suggests them, ranked), and its files go to one folder per
+meeting under `~/Documents/Agenda Meetings/`. The Meetings button lists them;
+agents read and review them through the MCP server. Nothing is sent to a transcription
 service. See [`ios/MEETINGS.md`](ios/MEETINGS.md) for how it works, where
 files go, and how to test it.
 

@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
+import meeting_store
+
 DB_PATH = Path(os.environ.get(
     "AGENDA_DB_PATH",
     str(Path(__file__).resolve().parent / "data" / "agenda.db"),
@@ -49,7 +51,8 @@ ROW_LABEL_MAX = 60
 #   2: settings.points_enabled (effort points can be switched off)
 #   3: settings.board_sort (rows ordered by activity or manually)
 #   4: todos.owner (someone else responsible; the card's Others… section)
-SCHEMA_VERSION = 4
+#   5: meetings and meeting_projects (meeting_store.py)
+SCHEMA_VERSION = 5
 PRE_MIGRATION_RETENTION = 5
 
 SCHEMA_SQL = f"""
@@ -973,6 +976,7 @@ def init_schema() -> None:
     _migrate_add_onboarding_flag(conn)
     _migrate_add_points_enabled(conn)
     _migrate_add_board_sort(conn)
+    meeting_store.migrate(conn)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 

@@ -40,6 +40,7 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-1
 DEFAULT_URL = "http://127.0.0.1:8552"
 TIMEOUT_SECONDS = 8
 MAX_TITLE_WORDS = 8
+MEETING_PAGE_CHARS = 60000
 
 INSTRUCTIONS = """\
 Agenda is the user's local project tracker. Workflow:
@@ -61,6 +62,104 @@ Agenda is the user's local project tracker. Workflow:
   the user can make, never for checks you can run yourself.
 - in_progress is the user's flag; there is no tool to change it. Later... is
   the user's parking area; park_in_later needs their explicit approval.
+- Meetings: transcripts live in Agenda, tagged with projects. To answer what
+  was said or decided about a project, use list_meetings / get_meeting. When
+  the user wants to go through a meeting (review, process, debrief), call
+  start_meeting_review and follow the steps it returns.
+"""
+
+MEETING_REVIEW_WORKFLOW = """\
+Post-meeting review of meeting M{meeting_id}. The point: enrich each
+project's context, lose no idea or commitment, record decisions where the
+user and their collaborators will see them, and turn action items into
+tracked work that agents can start on. Work in these steps, in order.
+
+1. Read everything before saying anything.
+   - get_meeting(M{meeting_id}); keep calling with transcript_offset until
+     there is no transcript_next_offset. Read notes and chat too.
+   - get_project (notes_limit 15, include_later true) for every tagged
+     project and every suggested project. Read northstars, recent notes and
+     open todos: they tell you who people are (initials, first names), what
+     was already decided, and where new work belongs.
+   - list_meetings for each tagged project to see earlier decisions this
+     meeting may confirm, change or reverse.
+
+2. Check your premises with the user first. Write nothing yet.
+   Transcripts have errors and assume context you may lack. Before drafting,
+   ask every question whose answer would change what you record, in ONE
+   numbered batch, most consequential first, at most 10. Give your best
+   guess with each so the user can answer "yes" or a word. Cover:
+   - Projects: "I think this meeting concerns A and B (tagged), maybe C."
+     Ask which to tag; it can be several.
+   - Mis-heard words that matter: names, numbers, dates, technical terms,
+     negations ("can" vs "can't"). Quote the line with its timestamp.
+   - Who said it: speaker labels from a phone recording can be wrong (Zoom's
+     are reliable). Ask only where it changes who owns or decided something.
+   - References you can't resolve from Agenda ("the Friday deadline", "Dave's
+     model", "what we did last time").
+   - Commitments with an unclear owner or due date.
+   - Whether something tentative ("maybe we should...") was actually
+     decided, and any disagreement left unresolved.
+   Use a multiple-choice question tool if you have one. If nothing is
+   uncertain, say so in one line and go on. Never fill a gap silently with
+   a guess presented as fact. Wait for the answers (the user may say "go
+   with your guesses").
+
+3. Draft the review and show it. Still write nothing.
+   - Summary: 3-5 sentences: why the meeting happened, what came of it.
+   - Discussed: one self-contained sentence per topic.
+   - Decisions: one line each: what was decided, who agreed, the project(s)
+     it affects; mark "(tentative)" where it isn't settled. When a decision
+     changes or reverses an earlier one, a northstar or a lab note, say so
+     and quote the earlier text. Never omit a decision because it is
+     awkward, and never present an idea or a preference as a decision.
+   - Ideas raised but not decided, attributed ("Sam suggested..."). Keep
+     every one with potential: losing ideas is what this step prevents.
+   - Action items, each with: owner (the user, a named person, or
+     unassigned), what, project, due date if said, and where it goes:
+       * the user's items: a new todo (say which parent or which todo it
+         follows, and why there) or a note on an existing todo that already
+         covers it;
+       * other people's items: a todo with owner=<their name>, which puts it
+         in the project's Others section, so the user remembers what to
+         expect from whom;
+       * existing todos the meeting finished or made obsolete: propose
+         completing them (completion needs the user's explicit yes).
+   - Lab notes: one per tagged project, 2-4 sentences specific to that
+     project, ending "(meeting M{meeting_id}, <date>)". Decisions that change
+     a project's direction go in its note, so collaborators see them.
+   - Project context: northstar or path additions the meeting justifies,
+     as proposals only.
+   - Open questions the meeting left.
+   Ask the user to approve or edit. Point out the 1-3 items you are least
+   sure of.
+
+4. Apply what was approved, then report it.
+   - tag_meeting for each project confirmed (and tagged=false for wrong
+     suggestions); record_meeting_review with the approved text.
+   - add_note on each project; create_todo for each item (title at most 8
+     words; notes: the context, who asked for it, due date, the transcript
+     line it came from with its timestamp, and "From meeting
+     M{meeting_id}"); add_note on existing todos that the meeting touched;
+     update_project_context only for additions the user approved; close_out
+     with complete only where the user said yes.
+   - Report every write with its id (#todo, project, meeting).
+
+5. Offer to start agents on the user's action items.
+   Sort the user's new action items into:
+     a. an agent can do it now, without questions (research, drafting,
+        analysis, code, data pulls, scheduling text for the user to send);
+     b. an agent could do it after the user answers a question or two;
+     c. only the user can do it (relationships, judgment calls, physical or
+        signed-in actions).
+   Offer to launch every (a) item now as parallel sub-agents. Each agent
+   gets: the todo id, the goal, the meeting context it needs (decisions,
+   quotes, who expects what), constraints from the project's northstars, and
+   the Agenda pickup rules (start_work before changing anything, close_out
+   with a note when done). Then ask the questions for the (b) items in one
+   batch and launch those agents once answered. Launch nothing without the
+   user's go-ahead; say what (c) leaves with the user. Never send messages
+   to other people on the user's behalf.
 """
 
 
@@ -266,7 +365,28 @@ class Agenda:
             result["others_todos"] = others
         if later_count:
             result["later_todos_hidden"] = later_count
+        meetings = self._recent_meetings(project_id)
+        if meetings:
+            result["recent_meetings"] = meetings
         return result
+
+    def _recent_meetings(self, project_id: int, limit: int = 5) -> List[Dict[str, Any]]:
+        try:
+            data = self.client.get("/api/meetings", project_id=project_id, limit=limit)
+        except AgendaError:
+            return []  # an older Agenda without meetings
+        out = []
+        for m in (data or {}).get("meetings", []):
+            item = {
+                "id": m["id"],
+                "title": m["title"],
+                "date": (m.get("started_at") or "")[:10],
+                "review_status": m.get("review_status"),
+            }
+            if m.get("decisions"):
+                item["decisions"] = m["decisions"]
+            out.append(item)
+        return out
 
     def get_todo(self, todo_id: int, notes_limit: int = 10) -> Any:
         board = self._board()
@@ -517,6 +637,177 @@ class Agenda:
         )
         return f"Todo {todo_id} is parked in Later."
 
+    def update_project_context(
+        self,
+        project_id: int,
+        user_approval: str,
+        add_northstars: Optional[List[str]] = None,
+        add_paths: Optional[List[str]] = None,
+    ) -> Any:
+        if not user_approval.strip():
+            raise AgendaError("Northstars and paths are the user's: quote their approval for this change.")
+        new_stars = [x.strip() for x in (add_northstars or []) if x.strip()]
+        new_paths = [x.strip() for x in (add_paths or []) if x.strip()]
+        if not new_stars and not new_paths:
+            raise AgendaError("Give add_northstars or add_paths.")
+        project = self._project(self._board(), project_id)
+        body: Dict[str, Any] = {}
+        if new_stars:
+            body["northstars"] = list(project.get("northstars", [])) + [
+                x for x in new_stars if x not in project.get("northstars", [])
+            ]
+        if new_paths:
+            body["paths"] = list(project.get("paths", [])) + [
+                x for x in new_paths if x not in project.get("paths", [])
+            ]
+        self.client.request("PATCH", f"/api/projects/{project_id}", body)
+        added = []
+        if new_stars:
+            added.append(f"{len(new_stars)} northstar(s)")
+        if new_paths:
+            added.append(f"{len(new_paths)} path(s)")
+        self.client.request(
+            "POST", f"/api/projects/{project_id}/notes",
+            {"text": f"Added {' and '.join(added)} with the user's approval: \"{user_approval.strip()}\"",
+             "author": "agent"},
+        )
+        return f"Project {project_id}: added {' and '.join(added)}."
+
+    # -- meetings -----------------------------------------------------------
+
+    @staticmethod
+    def _meeting_brief(m: Dict[str, Any]) -> Dict[str, Any]:
+        out: Dict[str, Any] = {
+            "id": m["id"],
+            "title": m["title"],
+            "started_at": m["started_at"],
+            "minutes": round((m.get("duration_seconds") or 0) / 60),
+            "source": m.get("source"),
+            "participants": [p.get("name") for p in m.get("participants", []) if isinstance(p, dict)],
+            "projects": [{"id": t["project_id"], "name": t["name"]} for t in m.get("projects", [])],
+            "review_status": m.get("review_status"),
+        }
+        if m.get("suggestions"):
+            out["suggested_projects"] = [
+                {"id": t["project_id"], "name": t["name"], "score": t.get("score")}
+                for t in m["suggestions"]
+            ]
+        summary = m.get("summary") or m.get("auto_summary")
+        if summary:
+            out["summary"] = summary
+            if not m.get("summary"):
+                out["summary_source"] = "on-device model, unreviewed"
+        for key in ("decisions", "action_items", "ideas", "open_questions"):
+            if m.get(key):
+                out[key] = m[key]
+        return out
+
+    def list_meetings(
+        self,
+        project_id: Optional[int] = None,
+        query: Optional[str] = None,
+        unreviewed_only: bool = False,
+        include_suggested: bool = False,
+        limit: int = 20,
+    ) -> Any:
+        params: Dict[str, Any] = {"limit": max(1, min(limit, 200))}
+        if project_id is not None:
+            params["project_id"] = project_id
+            params["include_suggested"] = include_suggested
+        if query:
+            params["q"] = query
+        if unreviewed_only:
+            params["review_status"] = "new"
+        data = self.client.get("/api/meetings", **params)
+        meetings = [self._meeting_brief(m) for m in (data or {}).get("meetings", [])]
+        return {"meetings": meetings} if meetings else "No meetings match."
+
+    def get_meeting(
+        self, meeting_id: int, transcript_offset: int = 0, transcript_chars: int = MEETING_PAGE_CHARS
+    ) -> Any:
+        m = self.client.get(f"/api/meetings/{meeting_id}")
+        out = self._meeting_brief(m)
+        out["folder"] = m.get("folder")
+        out["participants"] = m.get("participants", [])
+        if m.get("discussed"):
+            out["discussed"] = m["discussed"]
+        if m.get("dismissed"):
+            out["not_about"] = [t["name"] for t in m["dismissed"]]
+        transcript = m.get("transcript") or ""
+        size = max(1000, min(transcript_chars, MEETING_PAGE_CHARS))
+        start = max(0, transcript_offset)
+        page = transcript[start:start + size]
+        if start + size < len(transcript):
+            cut = page.rfind("\n")
+            if cut > size // 2:
+                page = page[:cut + 1]
+        out["transcript"] = page
+        end = start + len(page)
+        if end < len(transcript):
+            out["transcript_next_offset"] = end
+            out["transcript_total_chars"] = len(transcript)
+        if start == 0:
+            if m.get("notes_text"):
+                out["notes"] = m["notes_text"]
+            if m.get("chat_text"):
+                out["chat"] = m["chat_text"]
+            out["files"] = [f.get("path") for f in m.get("files", [])]
+        return out
+
+    def tag_meeting(self, meeting_id: int, project_id: int, tagged: bool = True) -> Any:
+        if tagged:
+            m = self.client.request("PUT", f"/api/meetings/{meeting_id}/projects/{project_id}", {"status": "tagged"})
+        else:
+            m = self.client.request("DELETE", f"/api/meetings/{meeting_id}/projects/{project_id}")
+        names = ", ".join(t["name"] for t in m.get("projects", [])) or "none"
+        return f"Meeting {meeting_id} is now tagged with: {names}."
+
+    def record_meeting_review(
+        self,
+        meeting_id: int,
+        summary: str,
+        decisions: Optional[List[str]] = None,
+        discussed: Optional[List[str]] = None,
+        ideas: Optional[List[str]] = None,
+        action_items: Optional[List[str]] = None,
+        open_questions: Optional[List[str]] = None,
+        title: Optional[str] = None,
+        reviewed: bool = True,
+    ) -> Any:
+        body: Dict[str, Any] = {
+            "summary": summary,
+            "review_status": "reviewed" if reviewed else "new",
+        }
+        for key, value in (
+            ("decisions", decisions), ("discussed", discussed), ("ideas", ideas),
+            ("action_items", action_items), ("open_questions", open_questions),
+        ):
+            if value is not None:
+                body[key] = value
+        if title:
+            body["title"] = title
+        self.client.request("PATCH", f"/api/meetings/{meeting_id}", body)
+        return f"Review recorded on meeting {meeting_id}" + (" (marked reviewed)." if reviewed else ".")
+
+    def start_meeting_review(self, meeting_id: Optional[int] = None) -> Any:
+        if meeting_id is None:
+            data = self.client.get("/api/meetings", review_status="new", limit=10)
+            pending = (data or {}).get("meetings", [])
+            if not pending:
+                return "There are no unreviewed meetings. Ask the user which meeting they mean (list_meetings)."
+            if len(pending) > 1:
+                return {
+                    "choose": "Several meetings are unreviewed. Ask the user which one, then call "
+                              "start_meeting_review with its id.",
+                    "unreviewed": [self._meeting_brief(m) for m in pending],
+                }
+            meeting_id = pending[0]["id"]
+        m = self.client.get(f"/api/meetings/{meeting_id}")
+        return {
+            "meeting": self._meeting_brief(m),
+            "workflow": MEETING_REVIEW_WORKFLOW.replace("{meeting_id}", str(meeting_id)),
+        }
+
 
 # ---------------------------------------------------------------------------
 # Tool definitions
@@ -723,9 +1014,134 @@ TOOLS: List[Dict[str, Any]] = [
         },
         "annotations": WRITE,
     },
+    {
+        "name": "update_project_context",
+        "description": (
+            "Add northstars or paths to a project, appended to the existing ones. Northstars are "
+            "the user's durable goals: only additions they approved, with their words quoted."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": _int("Project id."),
+                "user_approval": _str("The user's words approving this change, quoted."),
+                "add_northstars": _strs("Northstars to append."),
+                "add_paths": _strs("File, folder or URL paths to append."),
+            },
+            "required": ["project_id", "user_approval"],
+        },
+        "annotations": WRITE,
+    },
+    {
+        "name": "list_meetings",
+        "description": (
+            "Meetings newest first: title, date, people, project tags, summary and any recorded "
+            "decisions and action items. Filter by project tag (a meeting about several projects "
+            "is listed under each) or by words found anywhere in it, transcript included."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": _int("Only meetings tagged with this project."),
+                "query": _str("Words to find in titles, summaries, decisions or transcripts."),
+                "unreviewed_only": _bool("Only meetings nobody has reviewed yet (default false)."),
+                "include_suggested": _bool("With project_id, also meetings only guessed to be about it."),
+                "limit": _int("Maximum meetings (default 20)."),
+            },
+        },
+        "annotations": READ_ONLY,
+    },
+    {
+        "name": "get_meeting",
+        "description": (
+            "One meeting in full: participants, project tags and suggestions, review, notes, chat "
+            "and the transcript ('[h:mm:ss] Speaker: text' lines). Long transcripts come in pages: "
+            "call again with transcript_offset = transcript_next_offset until it's absent."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "meeting_id": _int("Meeting id (M12 is 12)."),
+                "transcript_offset": _int("Character offset to continue the transcript from."),
+                "transcript_chars": _int(f"Page size in characters (max {MEETING_PAGE_CHARS})."),
+            },
+            "required": ["meeting_id"],
+        },
+        "annotations": READ_ONLY,
+    },
+    {
+        "name": "tag_meeting",
+        "description": (
+            "Tag a meeting with a project it concerns, or remove a tag (tagged=false), which also "
+            "stops Agenda suggesting that project for it. A meeting can have many tags."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "meeting_id": _int("Meeting id."),
+                "project_id": _int("Project id."),
+                "tagged": _bool("true to tag (default), false to remove."),
+            },
+            "required": ["meeting_id", "project_id"],
+        },
+        "annotations": {**WRITE, "idempotentHint": True},
+    },
+    {
+        "name": "record_meeting_review",
+        "description": (
+            "Save the reviewed account of a meeting once the user has approved it. Each list "
+            "item is one self-contained sentence a reader will understand months later; given "
+            "lists replace stored ones. Marks the meeting reviewed unless reviewed=false."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "meeting_id": _int("Meeting id."),
+                "summary": _str("3-5 sentences: why the meeting happened and what came of it."),
+                "decisions": _strs("What was agreed, with who agreed and the projects affected; mark tentative ones."),
+                "discussed": _strs("Topics discussed, one sentence each."),
+                "ideas": _strs("Ideas raised but not decided, attributed."),
+                "action_items": _strs("'Owner: task (project, due)' for each commitment."),
+                "open_questions": _strs("Questions the meeting left open."),
+                "title": _str("A better title, if the current one is a file name."),
+                "reviewed": _bool("Mark the meeting reviewed (default true)."),
+            },
+            "required": ["meeting_id", "summary"],
+        },
+        "annotations": WRITE,
+    },
+    {
+        "name": "start_meeting_review",
+        "description": (
+            "Begin the post-meeting review with the user: returns the meeting and the steps to "
+            "follow (clarifying questions first, then summary, decisions, lab notes, todos, and an "
+            "offer to start agents on action items). Without meeting_id, picks the unreviewed one."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"meeting_id": _int("Meeting id; omit for the latest unreviewed meeting.")},
+        },
+        "annotations": READ_ONLY,
+    },
 ]
 
 _TOOLS_BY_NAME = {t["name"]: t for t in TOOLS}
+
+PROMPTS: List[Dict[str, Any]] = [
+    {
+        "name": "meeting_review",
+        "title": "Review a meeting",
+        "description": (
+            "Go through a meeting with Agenda: clarifying questions, summary and decisions, "
+            "lab notes, todos for you and for others, then agents for the action items."
+        ),
+        "arguments": [{
+            "name": "meeting_id",
+            "description": "Meeting id (e.g. 12); leave empty for the latest unreviewed meeting.",
+            "required": False,
+        }],
+    },
+]
 
 
 def _validate(tool: Dict[str, Any], args: Any) -> Dict[str, Any]:
@@ -773,6 +1189,8 @@ class Server:
             "ping": lambda params: {},
             "tools/list": lambda params: {"tools": TOOLS},
             "tools/call": self._call_tool,
+            "prompts/list": lambda params: {"prompts": PROMPTS},
+            "prompts/get": self._get_prompt,
         }
 
     @staticmethod
@@ -781,9 +1199,34 @@ class Server:
         version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
         return {
             "protocolVersion": version,
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {"tools": {"listChanged": False}, "prompts": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": INSTRUCTIONS,
+        }
+
+    @staticmethod
+    def _get_prompt(params: Dict[str, Any]) -> Dict[str, Any]:
+        if params.get("name") != "meeting_review":
+            raise _RpcError(-32602, f"Unknown prompt: {params.get('name')}")
+        raw = str((params.get("arguments") or {}).get("meeting_id") or "").strip().lstrip("Mm#")
+        if raw and not raw.isdigit():
+            raise _RpcError(-32602, "meeting_id must be a number, like 12 or M12")
+        target = f"meeting M{raw}" if raw else "the latest unreviewed meeting"
+        call = f"start_meeting_review with meeting_id {raw}" if raw else "start_meeting_review"
+        return {
+            "description": "Post-meeting review",
+            "messages": [{
+                "role": "user",
+                "content": {
+                    "type": "text",
+                    "text": (
+                        f"Let's review {target} in Agenda. Call the Agenda tool {call} "
+                        "and follow the workflow it returns step by step: ask me your "
+                        "clarifying questions before drafting anything, and write to Agenda "
+                        "only what I approve."
+                    ),
+                },
+            }],
         }
 
     def _call_tool(self, params: Dict[str, Any]) -> Dict[str, Any]:

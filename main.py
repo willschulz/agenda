@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import shlex
+import subprocess
 import sys
 import uuid
 import zlib
@@ -38,6 +39,7 @@ import db
 import insights as native_insights
 import meetings
 import meeting_drop
+import meeting_store
 import sync_recovery
 import sync_tombstones
 import todo_structure
@@ -2532,8 +2534,140 @@ async def append_todo_note(todo_id: int, payload: NoteAppend):
 
 
 # ---------------------------------------------------------------------------
-# API: meeting transcripts from Agenda for iPhone
+# API: meetings (stored in the database, tagged with projects)
 # ---------------------------------------------------------------------------
+#
+# Every meeting, whether recorded on the iPhone or dropped as files on the
+# board, becomes a row in `meetings` (see meeting_store.py). Its files go to
+# one folder per meeting under the meetings folder (meetings.default_base(),
+# ~/Documents/Agenda Meetings by default), whatever projects it concerns.
+# Projects attach as tags; Agenda suggests the likeliest ones.
+
+MEETING_SUMMARY_TIMEOUT_SECONDS = 150
+_meeting_tasks: set[asyncio.Task] = set()
+
+
+def _spawn_meeting_task(coro) -> None:
+    task = asyncio.create_task(coro)
+    _meeting_tasks.add(task)
+    task.add_done_callback(_meeting_tasks.discard)
+
+
+def _project_row(conn, project_id: int):
+    row = conn.execute(
+        "SELECT * FROM projects WHERE id = ? AND sync_deleted_at IS NULL", (project_id,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="project not found")
+    return row
+
+
+def _meeting_or_404(conn, meeting_id: int, *, full: bool = True) -> dict[str, Any]:
+    meeting = meeting_store.get(conn, meeting_id, full=full)
+    if meeting is None:
+        raise HTTPException(status_code=404, detail="meeting not found")
+    return meeting
+
+
+def _prepend_project_note(conn, project_id: int, text: str) -> None:
+    row = conn.execute("SELECT notes FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if row is None:
+        return
+    now = _now()
+    try:
+        existing = json.loads(row["notes"] or "[]")
+        if not isinstance(existing, list):
+            existing = []
+    except Exception:
+        existing = []
+    conn.execute(
+        "UPDATE projects SET notes = ?, updated_at = ? WHERE id = ?",
+        (json.dumps([note_entry(text, "human", now)] + existing), now, project_id),
+    )
+
+
+async def _summarize_text(material: str, context: str) -> tuple[Optional[str], Optional[str]]:
+    """(summary, reason it's missing). Apple's on-device model only."""
+    if _local_ai_availability.get("status") != "available":
+        return None, "Apple Intelligence isn't available on this Mac"
+    if not material.strip():
+        return None, "nothing readable to summarize (no transcript or notes)"
+    pieces = meeting_drop.chunks(material)
+    if len(pieces) == 1:
+        # Short meeting: summarize the material itself, not bullets of it.
+        result = await _invoke_local_ai(
+            {"operation": "summarize", "mode": "combine", "text": pieces[0], "context": context},
+            timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
+        )
+        if result.get("status") == "ok" and result.get("summary"):
+            return str(result["summary"]).strip(), None
+    partials: list[str] = []
+    for piece in pieces:
+        result = await _invoke_local_ai(
+            {"operation": "summarize", "mode": "chunk", "text": piece, "context": context},
+            timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
+        )
+        if result.get("status") == "ok" and result.get("summary"):
+            partials.append(str(result["summary"]).strip())
+    if not partials:
+        return None, "the on-device model couldn't summarize this material"
+    if len(partials) == 1:
+        combined_input = partials[0]
+    else:
+        combined_input = "\n\n".join(
+            f"Part {i + 1} of {len(partials)}:\n{p}" for i, p in enumerate(partials)
+        )
+    result = await _invoke_local_ai(
+        {"operation": "summarize", "mode": "combine", "text": combined_input[:9000], "context": context},
+        timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
+    )
+    if result.get("status") == "ok" and result.get("summary"):
+        return str(result["summary"]).strip(), None
+    return "\n\n".join(partials), None
+
+
+def _filed_note(meeting: dict[str, Any], summary: Optional[str]) -> str:
+    when = (meeting.get("started_at") or "")[:10]
+    people = ", ".join(
+        p.get("name", "") for p in meeting.get("participants", [])[:6] if isinstance(p, dict)
+    )
+    bits = [b for b in (when, meeting_drop.meetings_duration(meeting.get("duration_seconds") or 0), people) if b]
+    text = f"Meeting filed: {meeting['title']} ({'; '.join(bits)}). Agenda meeting M{meeting['id']}, not yet reviewed."
+    if summary:
+        text += " " + meeting_drop.first_sentences(summary)
+    return text
+
+
+async def _summarize_meeting(meeting_id: int, *, note: bool, write_file: Optional[Path] = None,
+                             analysis: Optional["meeting_drop.Analysis"] = None) -> None:
+    """Background: on-device summary into the row (and summary.md); note tagged projects."""
+    conn = db.get_conn()
+    meeting = meeting_store.get(conn, meeting_id)
+    if meeting is None:
+        return
+    people = [p.get("name") for p in meeting["participants"] if isinstance(p, dict) and p.get("name")]
+    context = meeting["title"] + (" — participants: " + ", ".join(people) if people else "")
+    try:
+        summary, reason = await _summarize_text(meeting_store.material(meeting), context)
+    except Exception as exc:  # the meeting is stored; only the summary is missing
+        log.warning("meeting summary failed: %s", exc)
+        summary, reason = None, f"summary failed: {exc}"
+    meeting_store.set_auto_summary(conn, meeting_id, summary or "", "ok" if summary else (reason or "missing"))
+    if write_file is not None and analysis is not None:
+        try:
+            markdown = meeting_drop.render_summary(analysis, write_file.parent, summary, reason)
+            await asyncio.to_thread(write_file.write_text, markdown, "utf-8")
+        except OSError as exc:
+            log.warning("could not write %s: %s", write_file, exc)
+    if note:
+        meeting = meeting_store.get(conn, meeting_id)
+        if meeting is not None:
+            for tag in meeting["projects"]:
+                _prepend_project_note(conn, tag["project_id"], _filed_note(meeting, summary))
+    _notify_change()
+
+
+# --- Agenda for iPhone ------------------------------------------------------
 
 class MeetingImport(BaseModel):
     meeting_id: str = Field(..., min_length=1, max_length=100)
@@ -2547,27 +2681,20 @@ class MeetingImport(BaseModel):
 
 @app.post("/api/meetings/import")
 async def import_meeting(payload: MeetingImport):
-    """File a meeting transcript into its project's folder.
+    """Store a meeting the iPhone sent (through iCloud, via the Mac app).
 
-    The Mac app calls this for each meeting the iPhone sends through iCloud.
-    The first filing of a meeting also appends a project lab note pointing at
-    the transcript; re-sending an edited version rewrites the files only.
+    Files go to the meeting's folder; the transcript goes into the database,
+    tagged with the project chosen on the phone (and Agenda's guesses as
+    suggestions). Re-sending an edited meeting updates the same row.
     """
     conn = db.get_conn()
-    row = None
+    project = None
     if payload.project_stable_id:
-        row = conn.execute(
-            "SELECT * FROM projects WHERE stable_uuid = ?",
+        project = conn.execute(
+            "SELECT * FROM projects WHERE stable_uuid = ? AND sync_deleted_at IS NULL",
             (payload.project_stable_id,),
         ).fetchone()
-    try:
-        paths = json.loads(row["paths_json"] or "[]") if row is not None else []
-    except Exception:
-        paths = []
-    root, chosen_by = meetings.resolve_root(
-        paths if isinstance(paths, list) else [],
-        row["name"] if row is not None else None,
-    )
+    root = meetings.default_base()
     try:
         result = meetings.file_meeting(
             root,
@@ -2581,110 +2708,77 @@ async def import_meeting(payload: MeetingImport):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except OSError as exc:
-        raise HTTPException(
-            status_code=507,
-            detail=f"could not write meeting files to {root}: {exc}",
-        )
-    if result["created"] and row is not None:
-        now = _now()
-        entry = note_entry(
-            meetings.note_text(payload.transcript, result["folder"]),
-            "human",
-            now,
-        )
-        current = conn.execute(
-            "SELECT notes FROM projects WHERE id = ?", (row["id"],)
-        ).fetchone()
-        try:
-            existing = json.loads(current["notes"] or "[]")
-            if not isinstance(existing, list):
-                existing = []
-        except Exception:
-            existing = []
-        conn.execute(
-            "UPDATE projects SET notes = ?, updated_at = ? WHERE id = ?",
-            (json.dumps([entry] + existing), now, row["id"]),
-        )
-        _notify_change()
+        raise HTTPException(status_code=507, detail=f"could not write meeting files to {root}: {exc}")
+    if result.get("skipped"):
+        existing = meeting_store.find_external(conn, payload.meeting_id)
+        return {**result, "meeting_id": existing, "project_id": project["id"] if project else None}
+
+    fields = meetings.store_fields(payload.transcript, result["folder"], result["files"])
+    meeting_id = meeting_store.find_external(conn, payload.meeting_id)
+    created = meeting_id is None
+    if created:
+        meeting_id = meeting_store.create(conn, source="iphone", external_id=payload.meeting_id, **fields)
+    else:
+        meeting_store.update_content(conn, meeting_id, **fields)
+    if project is not None and created:
+        meeting_store.set_tag(conn, meeting_id, int(project["id"]), "tagged", source="phone")
+    meeting_store.refresh_suggestions(conn, meeting_id, auto_tag=created and project is None)
+    if created:
+        _spawn_meeting_task(_summarize_meeting(meeting_id, note=True))
+    _notify_change()
     return {
         **result,
-        "chosen_by": chosen_by,
-        "project_id": row["id"] if row is not None else None,
+        "chosen_by": "meetings folder",
+        "meeting_id": meeting_id,
+        "project_id": project["id"] if project is not None else None,
     }
 
 
-# ---------------------------------------------------------------------------
-# API: meeting files dropped on a project card
-# ---------------------------------------------------------------------------
+# --- Files dropped on the board ---------------------------------------------
 
-# Drops in progress: id -> (project id, folder, title, date). A drop lives
-# only while its files upload; the folder on disk is what persists.
+# Drops in progress: id -> folder, title, date, project hint. A drop lives
+# only while its files upload; the meeting row is made when it finishes.
 _meeting_drops: dict[str, dict[str, Any]] = {}
-_meeting_drop_tasks: set[asyncio.Task] = set()
-MEETING_SUMMARY_TIMEOUT_SECONDS = 150
 
 
 class MeetingDropStart(BaseModel):
     names: list[str] = Field(default_factory=list, max_length=500)
     last_modified: Optional[float] = None
+    project_id: Optional[int] = None
 
 
-def _project_meetings_root(project_id: int) -> tuple[Any, Path, str]:
-    conn = db.get_conn()
-    row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="project not found")
-    try:
-        paths = json.loads(row["paths_json"] or "[]")
-    except Exception:
-        paths = []
-    root, chosen_by = meetings.resolve_root(
-        paths if isinstance(paths, list) else [], row["name"]
-    )
-    return row, root, chosen_by
-
-
-def _meeting_drop(project_id: int, drop_id: str) -> dict[str, Any]:
+def _meeting_drop(drop_id: str) -> dict[str, Any]:
     drop = _meeting_drops.get(drop_id)
-    if drop is None or drop["project_id"] != project_id:
+    if drop is None:
         raise HTTPException(status_code=404, detail="unknown drop")
     return drop
 
 
-@app.post("/api/projects/{project_id}/meeting-drop", status_code=201)
-async def start_meeting_drop(project_id: int, payload: MeetingDropStart):
-    """Start filing files dropped on a project card; returns the folder."""
-    _, root, chosen_by = _project_meetings_root(project_id)
-    title, when = meeting_drop.guess_title_and_date(
-        payload.names, payload.last_modified
-    )
+@app.post("/api/meeting-drop", status_code=201)
+async def start_meeting_drop(payload: MeetingDropStart):
+    """Start filing dropped files; ``project_id`` is the card they landed on."""
+    if payload.project_id is not None:
+        _project_row(db.get_conn(), payload.project_id)
+    root = meetings.default_base()
+    title, when = meeting_drop.guess_title_and_date(payload.names, payload.last_modified)
     try:
         folder = meeting_drop.create_folder(root, title, when)
     except OSError as exc:
-        raise HTTPException(
-            status_code=507, detail=f"could not create a folder in {root}: {exc}"
-        )
+        raise HTTPException(status_code=507, detail=f"could not create a folder in {root}: {exc}")
     drop_id = uuid.uuid4().hex
     _meeting_drops[drop_id] = {
-        "project_id": project_id,
+        "project_id": payload.project_id,
         "folder": folder,
         "title": title,
         "date": when,
     }
-    return {
-        "drop_id": drop_id,
-        "folder": str(folder),
-        "title": title,
-        "chosen_by": chosen_by,
-    }
+    return {"drop_id": drop_id, "folder": str(folder), "title": title}
 
 
-@app.put("/api/projects/{project_id}/meeting-drop/{drop_id}/files")
-async def upload_meeting_drop_file(
-    project_id: int, drop_id: str, request: Request, path: str = Query(...)
-):
+@app.put("/api/meeting-drop/{drop_id}/files")
+async def upload_meeting_drop_file(drop_id: str, request: Request, path: str = Query(...)):
     """Write one dropped file (the raw request body) into the drop folder."""
-    drop = _meeting_drop(project_id, drop_id)
+    drop = _meeting_drop(drop_id)
     try:
         rel = meeting_drop.safe_relative(path)
     except ValueError as exc:
@@ -2708,126 +2802,151 @@ async def upload_meeting_drop_file(
     return {"path": rel.as_posix(), "size": size}
 
 
-async def _summarize_meeting_material(
-    analysis: "meeting_drop.Analysis",
-) -> tuple[Optional[str], Optional[str]]:
-    """(summary, reason it's missing). Apple's on-device model only."""
-    if _local_ai_availability.get("status") != "available":
-        return None, "Apple Intelligence isn't available on this Mac"
-    material = analysis.material()
-    if not material.strip():
-        return None, "nothing readable to summarize (no transcript or notes)"
-    context = analysis.title
-    people = [s["name"] for s in analysis.speakers()]
-    if people:
-        context += " — participants: " + ", ".join(people)
-    pieces = meeting_drop.chunks(material)
-    if len(pieces) == 1:
-        # Short meeting: summarize the material itself, not bullets of it.
-        result = await _invoke_local_ai(
-            {
-                "operation": "summarize",
-                "mode": "combine",
-                "text": pieces[0],
-                "context": context,
-            },
-            timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
-        )
-        if result.get("status") == "ok" and result.get("summary"):
-            return str(result["summary"]).strip(), None
-    partials: list[str] = []
-    for piece in pieces:
-        result = await _invoke_local_ai(
-            {
-                "operation": "summarize",
-                "mode": "chunk",
-                "text": piece,
-                "context": context,
-            },
-            timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
-        )
-        if result.get("status") == "ok" and result.get("summary"):
-            partials.append(str(result["summary"]).strip())
-    if not partials:
-        return None, "the on-device model couldn't summarize this material"
-    if len(partials) == 1:
-        combined_input = partials[0]
-    else:
-        combined_input = "\n\n".join(
-            f"Part {i + 1} of {len(partials)}:\n{p}" for i, p in enumerate(partials)
-        )
-    result = await _invoke_local_ai(
-        {
-            "operation": "summarize",
-            "mode": "combine",
-            "text": combined_input[:9000],
-            "context": context,
-        },
-        timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
-    )
-    if result.get("status") == "ok" and result.get("summary"):
-        return str(result["summary"]).strip(), None
-    return "\n\n".join(partials), None
+@app.post("/api/meeting-drop/{drop_id}/finish", status_code=201)
+async def finish_meeting_drop(drop_id: str):
+    """All files are in: store the meeting, tag it, start the summary.
 
-
-async def _finish_meeting_drop(drop: dict[str, Any]) -> None:
-    folder: Path = drop["folder"]
-    try:
-        analysis = await asyncio.to_thread(
-            meeting_drop.analyze, folder, drop["title"], drop["date"]
-        )
-        summary, reason = await _summarize_meeting_material(analysis)
-        markdown = meeting_drop.render_summary(analysis, folder, summary, reason)
-        await asyncio.to_thread(
-            (folder / meeting_drop.SUMMARY_FILE).write_text, markdown, "utf-8"
-        )
-        text = meeting_drop.note_text(analysis, folder, summary)
-    except Exception as exc:  # the files are safe on disk; say so in the note
-        log.warning("meeting drop summary failed: %s", exc)
-        text = (
-            f"Meeting files filed: {drop['title']} in {folder}. "
-            f"Couldn't summarize them: {exc}"
-        )
-    conn = db.get_conn()
-    row = conn.execute(
-        "SELECT notes FROM projects WHERE id = ?", (drop["project_id"],)
-    ).fetchone()
-    if row is None:
-        return
-    now = _now()
-    try:
-        existing = json.loads(row["notes"] or "[]")
-        if not isinstance(existing, list):
-            existing = []
-    except Exception:
-        existing = []
-    conn.execute(
-        "UPDATE projects SET notes = ?, updated_at = ? WHERE id = ?",
-        (json.dumps([note_entry(text, "human", now)] + existing), now, drop["project_id"]),
-    )
-    _notify_change()
-
-
-@app.post("/api/projects/{project_id}/meeting-drop/{drop_id}/finish", status_code=202)
-async def finish_meeting_drop(project_id: int, drop_id: str):
-    """All files are in: summarize them and add the project note (async)."""
-    drop = _meeting_drop(project_id, drop_id)
+    Returns the meeting with its tags and ranked suggestions right away; the
+    on-device summary, ``summary.md`` and the project notes follow.
+    """
+    drop = _meeting_drop(drop_id)
     _meeting_drops.pop(drop_id, None)
     folder: Path = drop["folder"]
-    files = [
-        p for p in folder.rglob("*")
-        if p.is_file() and not p.name.endswith(".part")
-    ]
+    files = [p for p in folder.rglob("*") if p.is_file() and not p.name.endswith(".part")]
     if not files:
         try:
             folder.rmdir()
         except OSError:
             pass
         raise HTTPException(status_code=422, detail="no files were uploaded")
-    task = asyncio.create_task(_finish_meeting_drop(drop))
-    _meeting_drop_tasks.add(task)
-    task.add_done_callback(_meeting_drop_tasks.discard)
-    return {"folder": str(folder), "files": len(files), "title": drop["title"]}
+    analysis = await asyncio.to_thread(meeting_drop.analyze, folder, drop["title"], drop["date"])
+    conn = db.get_conn()
+    meeting_id = meeting_store.create(conn, source="files", **meeting_drop.store_fields(analysis, folder))
+    if drop["project_id"] is not None:
+        meeting_store.set_tag(conn, meeting_id, drop["project_id"], "tagged", source="drop")
+    meeting_store.refresh_suggestions(conn, meeting_id, auto_tag=drop["project_id"] is None)
+    _spawn_meeting_task(
+        _summarize_meeting(
+            meeting_id, note=True, write_file=folder / meeting_drop.SUMMARY_FILE, analysis=analysis
+        )
+    )
+    _notify_change()
+    return {**meeting_store.get(conn, meeting_id, full=False), "files": len(files)}
+
+
+# --- Reading and tagging ----------------------------------------------------
+
+@app.get("/api/meetings")
+async def list_meetings(
+    project_id: Optional[int] = None,
+    q: Optional[str] = None,
+    review_status: Optional[str] = None,
+    include_suggested: bool = False,
+    limit: int = 50,
+):
+    """Meetings newest first, without transcripts. Filter by project tag or words."""
+    conn = db.get_conn()
+    return {
+        "meetings": meeting_store.list_meetings(
+            conn,
+            project_id=project_id,
+            query=q,
+            review_status=review_status,
+            include_suggested=include_suggested,
+            limit=limit,
+        )
+    }
+
+
+@app.get("/api/meetings/{meeting_id}")
+async def get_meeting(meeting_id: int):
+    """One meeting with its transcript, notes, chat, files, tags and review."""
+    return _meeting_or_404(db.get_conn(), meeting_id)
+
+
+class MeetingReview(BaseModel):
+    title: Optional[str] = Field(None, max_length=200)
+    summary: Optional[str] = Field(None, max_length=20000)
+    discussed: Optional[list[str]] = None
+    decisions: Optional[list[str]] = None
+    ideas: Optional[list[str]] = None
+    action_items: Optional[list[str]] = None
+    open_questions: Optional[list[str]] = None
+    review_status: Optional[str] = None
+
+
+@app.patch("/api/meetings/{meeting_id}")
+async def update_meeting(meeting_id: int, payload: MeetingReview):
+    """Rename a meeting or record its review (lists given replace stored ones)."""
+    conn = db.get_conn()
+    _meeting_or_404(conn, meeting_id, full=False)
+    if payload.review_status is not None and payload.review_status not in meeting_store.REVIEW_STATUSES:
+        raise HTTPException(status_code=422, detail="review_status must be 'new' or 'reviewed'")
+    data = payload.model_dump(exclude_unset=True)
+    for key in meeting_store.LIST_FIELDS:
+        if data.get(key) is not None:
+            data[key] = [str(x).strip() for x in data[key] if str(x).strip()][:100]
+    meeting_store.record_review(conn, meeting_id, data)
+    _notify_change()
+    return meeting_store.get(conn, meeting_id, full=False)
+
+
+@app.delete("/api/meetings/{meeting_id}", status_code=204)
+async def delete_meeting(meeting_id: int):
+    """Remove a meeting from Agenda. Its files on disk are left as they are."""
+    conn = db.get_conn()
+    if not meeting_store.delete(conn, meeting_id):
+        raise HTTPException(status_code=404, detail="meeting not found")
+    _notify_change()
+
+
+class MeetingTag(BaseModel):
+    status: str = "tagged"
+
+
+@app.put("/api/meetings/{meeting_id}/projects/{project_id}")
+async def tag_meeting(meeting_id: int, project_id: int, payload: MeetingTag):
+    """Tag a meeting with a project (status 'tagged'), or dismiss a suggestion."""
+    conn = db.get_conn()
+    _meeting_or_404(conn, meeting_id, full=False)
+    _project_row(conn, project_id)
+    if payload.status not in ("tagged", "dismissed"):
+        raise HTTPException(status_code=422, detail="status must be 'tagged' or 'dismissed'")
+    meeting_store.set_tag(conn, meeting_id, project_id, payload.status, source="user")
+    _notify_change()
+    return meeting_store.get(conn, meeting_id, full=False)
+
+
+@app.delete("/api/meetings/{meeting_id}/projects/{project_id}")
+async def untag_meeting(meeting_id: int, project_id: int):
+    """Remove a project tag; it won't be suggested for this meeting again."""
+    conn = db.get_conn()
+    _meeting_or_404(conn, meeting_id, full=False)
+    meeting_store.set_tag(conn, meeting_id, project_id, "dismissed", source="user")
+    _notify_change()
+    return meeting_store.get(conn, meeting_id, full=False)
+
+
+@app.post("/api/meetings/{meeting_id}/suggestions")
+async def refresh_meeting_suggestions(meeting_id: int):
+    """Recompute the ranked project guesses for a meeting."""
+    conn = db.get_conn()
+    _meeting_or_404(conn, meeting_id, full=False)
+    meeting_store.refresh_suggestions(conn, meeting_id)
+    _notify_change()
+    return meeting_store.get(conn, meeting_id, full=False)
+
+
+@app.post("/api/meetings/{meeting_id}/reveal", status_code=204)
+async def reveal_meeting(meeting_id: int):
+    """Show the meeting's folder in Finder."""
+    meeting = _meeting_or_404(db.get_conn(), meeting_id, full=False)
+    folder = Path(meeting["folder"] or "")
+    if not meeting["folder"] or not folder.is_dir():
+        raise HTTPException(status_code=404, detail="the meeting's folder is gone")
+    if sys.platform != "darwin":
+        raise HTTPException(status_code=501, detail="only on macOS")
+    await asyncio.to_thread(subprocess.run, ["open", str(folder)], check=False)
 
 
 # ---------------------------------------------------------------------------

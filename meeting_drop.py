@@ -482,29 +482,6 @@ def first_sentences(text: str, limit: int = 3, max_chars: int = 600) -> str:
     return out
 
 
-def note_text(analysis: Analysis, folder: Path, ai_summary: Optional[str]) -> str:
-    details = [f"{analysis.date:%Y-%m-%d}"]
-    if analysis.duration_seconds:
-        details.append(meetings_duration(analysis.duration_seconds))
-    shares = speaker_shares(analysis)
-    if shares:
-        details.append(shares)
-    elif _participants(analysis):
-        details.append(", ".join(_participants(analysis)))
-    count = len(analysis.files)
-    head = (
-        f"Meeting files filed: {analysis.title} ({'; '.join(details)}). "
-        f"{count} file{'s' if count != 1 else ''} in {folder}; summary in "
-        f"{SUMMARY_FILE}."
-    )
-    opening = first_sentences(ai_summary or "")
-    return f"{head} {opening}".strip()
-
-
-# ---------------------------------------------------------------------------
-# Chunking for the on-device model (small context window)
-# ---------------------------------------------------------------------------
-
 def chunks(text: str, max_chars: int = 6000, max_chunks: int = 24) -> list[str]:
     """Split on line boundaries into pieces the model can take in one go.
 
@@ -532,3 +509,50 @@ def chunks(text: str, max_chars: int = 6000, max_chunks: int = 24) -> list[str]:
         step = len(pieces) / max_chunks
         pieces = [pieces[int(i * step)] for i in range(max_chunks)]
     return pieces
+
+
+def clock(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
+def transcript_text(cues: list[Cue]) -> str:
+    """Turns as "[h:mm:ss] Name: text", one per change of speaker."""
+    lines: list[str] = []
+    last = object()
+    for cue in cues:
+        who = cue.speaker or "Speaker"
+        if who == last and lines:
+            lines[-1] += " " + cue.text
+        else:
+            lines.append(f"[{clock(cue.start)}] {who}: {cue.text}")
+        last = who
+    return "\n".join(lines)
+
+
+def store_fields(analysis: Analysis, folder: Path) -> dict[str, Any]:
+    """The meeting_store.create() fields for an analyzed drop."""
+    notes = "\n\n".join(f"## {name}\n{text.strip()}" for name, text in analysis.notes)
+    chat = "\n".join(f"{who}: {text}" for who, text in analysis.chat)
+    participants = [
+        {"name": s["name"], "seconds": round(s["seconds"], 1), "words": s["words"]}
+        for s in analysis.speakers()
+    ]
+    known = {p["name"] for p in participants}
+    for who, _ in analysis.chat:
+        if who not in known:
+            known.add(who)
+            participants.append({"name": who, "seconds": 0, "words": 0})
+    return {
+        "title": analysis.title,
+        "started_at": analysis.date.astimezone().isoformat(timespec="seconds"),
+        "duration_seconds": analysis.duration_seconds,
+        "folder": str(folder),
+        "transcript": transcript_text(analysis.cues),
+        "notes_text": notes,
+        "chat_text": chat,
+        "participants": participants,
+        "files": [
+            {"path": f.path, "kind": f.kind, "size": f.size} for f in analysis.files
+        ],
+    }

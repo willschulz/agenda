@@ -1,10 +1,12 @@
-"""Filing iPhone meeting transcripts into project folders."""
+"""Filing iPhone meeting transcripts: folders on disk, rows in the database."""
 
+import asyncio
 import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import db
 import main
@@ -23,44 +25,6 @@ def _transcript(title="Weekly sync", started="2026-03-04T15:30:00Z"):
         ],
         "turns": [],
     }
-
-
-class ResolveRootTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.base = Path(self.temp.name)
-
-    def tearDown(self):
-        self.temp.cleanup()
-
-    def test_explicit_meetings_path_wins(self):
-        project = self.base / "proj"
-        explicit = self.base / "elsewhere" / "meetings"
-        project.mkdir()
-        explicit.mkdir(parents=True)
-        root, how = meetings.resolve_root([str(project), str(explicit)], "P", self.base / "default")
-        self.assertEqual(root, explicit)
-        self.assertEqual(how, "project meetings path")
-
-    def test_first_folder_outside_git(self):
-        repo = self.base / "repo"
-        (repo / ".git").mkdir(parents=True)
-        notes = self.base / "notes"
-        notes.mkdir()
-        root, how = meetings.resolve_root(
-            [str(repo), str(self.base / "missing"), "relative/path", str(notes)],
-            "P",
-            self.base / "default",
-        )
-        self.assertEqual(root, notes / "meetings")
-        self.assertEqual(how, "first project folder")
-
-    def test_falls_back_to_default_folder(self):
-        root, how = meetings.resolve_root([], "Big Project: 2026!", self.base / "default")
-        self.assertEqual(root, self.base / "default" / "big-project-2026")
-        self.assertEqual(how, "default folder")
-        root, _ = meetings.resolve_root([], None, self.base / "default")
-        self.assertEqual(root.name, "unfiled")
 
 
 class FileMeetingTests(unittest.TestCase):
@@ -120,13 +84,22 @@ class FileMeetingTests(unittest.TestCase):
         )
         self.assertIn("audio.m4a", result["files"])
 
-    def test_note_text_lists_speakers_who_spoke(self):
-        text = meetings.note_text(_transcript(), "/x/2026-03-04_weekly-sync")
-        self.assertIn("Weekly sync", text)
-        self.assertIn("31 min", text)
-        self.assertIn("speakers: Me, Alex", text)
-        self.assertNotIn("Speaker 3", text)
-        self.assertTrue(text.endswith("/x/2026-03-04_weekly-sync/transcript.md"))
+    def test_store_fields_formats_turns_and_people(self):
+        t = _transcript()
+        t["turns"] = [
+            {"speakerKey": "S1", "start": 0, "end": 4, "text": "Shall we start?"},
+            {"speakerKey": "S2", "start": 65, "end": 70, "text": "Yes, the survey first."},
+        ]
+        t["attendees"] = ["Alex", "Sam"]
+        fields = meetings.store_fields(t, "/x/2026-03-04_weekly-sync", ["transcript.md"])
+        self.assertEqual(fields["title"], "Weekly sync")
+        self.assertEqual(
+            fields["transcript"],
+            "[0:00:00] Me: Shall we start?\n[0:01:05] Alex: Yes, the survey first.",
+        )
+        names = [p["name"] for p in fields["participants"]]
+        self.assertEqual(names, ["Me", "Alex", "Speaker 3", "Sam"])
+        self.assertEqual(fields["participants"][1]["words"], 4)
 
 
 class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
@@ -152,50 +125,62 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
             os.environ["AGENDA_MEETINGS_DIR"] = self.old_env
         self.temp.cleanup()
 
-    async def test_import_files_into_project_folder_and_notes_once(self):
-        folder = Path(self.temp.name) / "project-notes"
-        folder.mkdir()
+    async def _drain(self):
+        while main._meeting_tasks:
+            await asyncio.gather(*list(main._meeting_tasks))
+
+    async def test_import_stores_meeting_tags_project_and_notes_once(self):
         project = await main.create_project(main.ProjectCreate(name="Survey", category="side_project"))
-        self.conn.execute(
-            "UPDATE projects SET paths_json = ? WHERE id = ?",
-            (json.dumps([str(folder)]), project["id"]),
-        )
         stable = self.conn.execute(
             "SELECT stable_uuid FROM projects WHERE id = ?", (project["id"],)
         ).fetchone()["stable_uuid"]
-        self.assertTrue(stable)
-
+        transcript = _transcript()
+        transcript["turns"] = [{"speakerKey": "S2", "start": 1, "end": 3, "text": "Survey wave two."}]
         body = main.MeetingImport(
             meeting_id="m-42", project_stable_id=stable, revision=1,
-            markdown="# Weekly sync", transcript=_transcript(),
+            markdown="# Weekly sync", transcript=transcript,
         )
-        result = await main.import_meeting(body)
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            result = await main.import_meeting(body)
+            await self._drain()
         self.assertTrue(result["created"])
         self.assertEqual(result["project_id"], project["id"])
-        self.assertTrue(result["folder"].startswith(str(folder / "meetings")))
+        self.assertTrue(result["folder"].startswith(str(Path(self.temp.name) / "default" / "2026-03-04_weekly-sync")))
+        meeting = await main.get_meeting(result["meeting_id"])
+        self.assertEqual(meeting["source"], "iphone")
+        self.assertIn("Alex: Survey wave two.", meeting["transcript"])
+        self.assertEqual([p["project_id"] for p in meeting["projects"]], [project["id"]])
         notes = json.loads(self.conn.execute(
             "SELECT notes FROM projects WHERE id = ?", (project["id"],)
         ).fetchone()["notes"])
         self.assertEqual(len(notes), 1)
-        self.assertIn("Meeting transcript filed: Weekly sync", notes[0]["text"])
+        self.assertIn("Meeting filed: Weekly sync", notes[0]["text"])
+        self.assertIn(f"M{result['meeting_id']}", notes[0]["text"])
 
         body.revision = 2
-        body.markdown = "# Weekly sync v2"
-        again = await main.import_meeting(body)
+        body.transcript["title"] = "Weekly sync (edited)"
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            again = await main.import_meeting(body)
+            await self._drain()
         self.assertFalse(again["created"])
+        self.assertEqual(again["meeting_id"], result["meeting_id"])
+        self.assertEqual((await main.get_meeting(result["meeting_id"]))["title"], "Weekly sync (edited)")
         notes = json.loads(self.conn.execute(
             "SELECT notes FROM projects WHERE id = ?", (project["id"],)
         ).fetchone()["notes"])
         self.assertEqual(len(notes), 1)
 
-    async def test_unknown_project_goes_to_unfiled(self):
+    async def test_unknown_project_is_stored_untagged(self):
         body = main.MeetingImport(
             meeting_id="m-9", project_stable_id="not-a-project", revision=1,
             markdown="# x", transcript=_transcript(),
         )
-        result = await main.import_meeting(body)
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            result = await main.import_meeting(body)
+            await self._drain()
         self.assertIsNone(result["project_id"])
-        self.assertIn(str(Path(self.temp.name) / "default" / "unfiled"), result["folder"])
+        self.assertTrue(result["folder"].startswith(str(Path(self.temp.name) / "default")))
+        self.assertIsNotNone(result["meeting_id"])
 
 
 if __name__ == "__main__":
