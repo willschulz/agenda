@@ -201,3 +201,27 @@ def store_fields(transcript: dict[str, Any], folder: str, files: list[str]) -> d
         "participants": participants,
         "files": [{"path": f, "kind": "file", "size": None} for f in files],
     }
+
+
+def filed_folders(base: Path, max_depth: int = 3) -> list[Path]:
+    """Folders under ``base`` (up to ``max_depth`` deep) holding a meeting.json."""
+    found: list[Path] = []
+    if not base.is_dir():
+        return found
+
+    def walk(folder: Path, depth: int) -> None:
+        try:
+            children = sorted(folder.iterdir())
+        except OSError:
+            return
+        if (folder / MEETING_FILE).is_file():
+            found.append(folder)
+            return
+        if depth >= max_depth:
+            return
+        for child in children:
+            if child.is_dir() and not child.name.startswith("."):
+                walk(child, depth + 1)
+
+    walk(base, 0)
+    return found

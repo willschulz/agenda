@@ -6,6 +6,15 @@ struct AgendaAIHelper {
     static func main() async {
         do {
             let input = FileHandle.standardInput.readDataToEndOfFile()
+            if let probe = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
+               probe["operation"] as? String == "keyframes" {
+                let request = try JSONDecoder().decode(KeyframeRequest.self, from: input)
+                let response = await MeetingKeyframes.extract(request)
+                let data = try JSONEncoder().encode(response)
+                FileHandle.standardOutput.write(data)
+                FileHandle.standardOutput.write(Data([0x0A]))
+                return
+            }
             let request = try JSONDecoder().decode(LocalAIRequest.self, from: input)
             let response: LocalAIResponse
             switch request.operation {

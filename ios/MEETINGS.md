@@ -125,7 +125,34 @@ time. The summary comes from Apple's on-device model when Apple Intelligence
 is on; without it the note still lists participants and files. Readable
 formats: WebVTT/SRT transcripts (Zoom's "Name: text" speaker prefix or
 `<v Name>` tags), Zoom's `closed_caption.txt`, Zoom chat files, and
-`.txt`/`.md` notes. Audio and video are stored but not transcribed.
+`.txt`/`.md` notes. Audio is kept; it isn't transcribed. To give the
+reviewing agent Zoom's own summary and next steps, paste them into a `.txt`
+file and drop it with the recording.
+
+### Video: the screens are kept, the video goes
+
+A video (`.mp4`, `.mov`, `.m4v`) is large and rarely needed. When one is
+dropped, Agenda reads it on the Mac (AVFoundation and Vision, nothing leaves
+the Mac): every 3 seconds it looks at a frame, and keeps a still when the
+picture changed and shows a lot of text, such as a shared screen or a slide.
+Stills go to `frames/<h-mm-ss>.jpg` in the meeting's folder, and their text
+is stored with the meeting, so the reviewing agent can tell what was on
+screen when ("[0:12:34] screen: …"). The meeting dialog shows them as
+**Screens**. The video itself is kept for 30 days and then moved to the
+Trash; **Keep video** keeps it for good, **Remove video now** trashes it
+right away. If the screens can't be read, the video is kept until you
+remove it.
+
+### Corrections and duplicate recordings
+
+Transcripts get names and terms wrong. The reviewing agent fixes obvious
+ones against the projects' context (`correct_meeting_transcript`); the
+original text is kept, and the dialog's **Show original** shows it. When
+two recordings cover the same time (the phone and Zoom), each meeting
+shows "Also recorded as M…", and the review uses the better transcript.
+
+Meetings filed before Agenda kept them in its database are imported on
+startup, from wherever their folders are.
 
 ## Reviewing a meeting with an agent
 
