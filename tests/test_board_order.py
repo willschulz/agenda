@@ -202,7 +202,7 @@ class BoardSortApiTests(unittest.TestCase):
         self.conn.execute("PRAGMA user_version = 2")
         db.init_schema()
         self.assertEqual(db.get_settings()["board_sort"], "activity")
-        snaps = list((db.DB_PATH.parent / "backups").glob("pre-migration-v2-to-v3-*.db"))
+        snaps = list((db.DB_PATH.parent / "backups").glob(f"pre-migration-v2-to-v{db.SCHEMA_VERSION}-*.db"))
         self.assertEqual(len(snaps), 1)
 
     def test_existing_database_migrates_to_activity(self):

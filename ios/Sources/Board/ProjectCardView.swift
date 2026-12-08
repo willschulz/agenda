@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// One project, drawn like a card on the Mac board: the serif title and a
-/// context button, an "Add todo…" field, the main list, and a collapsed
-/// "Later…" list at the bottom.
+/// context button, an "Add todo…" field, the main list, an open "Others…"
+/// list of what other people are responsible for, and a collapsed "Later…"
+/// list at the bottom.
 struct AgendaProjectCardView: View {
     @EnvironmentObject private var sync: MobileSyncController
     @EnvironmentObject private var board: AgendaBoardController
@@ -22,6 +23,7 @@ struct AgendaProjectCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             mainList
+            othersSection
             laterSection
         }
         .frame(width: scale.cardWidth, alignment: .topLeading)
@@ -126,6 +128,50 @@ struct AgendaProjectCardView: View {
                 .buttonStyle(.plain)
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var othersSection: some View {
+        let roots = card.othersRootTodos
+        if !roots.isEmpty {
+            let open = !board.closedOthersProjectIDs.contains(projectID)
+            Button {
+                withAnimation(.snappy(duration: 0.25)) { board.toggleOthers(projectID) }
+            } label: {
+                HStack(spacing: scale.s(5)) {
+                    Image(systemName: "chevron.right")
+                        .font(scale.font(9, weight: .bold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text("OTHERS… (\(roots.count))")
+                        .font(scale.font(11, weight: .semibold))
+                        .tracking(scale.s(0.6))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(open ? AgendaPalette.muted : AgendaPalette.faint)
+                .padding(.horizontal, scale.s(16))
+                .padding(.vertical, scale.s(10))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .overlay(alignment: .top) {
+                Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
+            }
+            .accessibilityLabel("Others, \(roots.count) todos")
+            .accessibilityIdentifier("others-\(projectID)")
+            if open {
+                AgendaTodoTree(
+                    roots: roots,
+                    allSiblings: roots,
+                    parent: nil,
+                    depth: 0,
+                    rootForLater: false,
+                    projectPending: projectPending
+                )
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(AgendaPalette.border).frame(width: scale.s(3))
                 }
             }
         }

@@ -23,6 +23,9 @@ from sync_contract import (
 )
 
 
+# Who else is responsible for a todo; matches main.MAX_OWNER_LENGTH.
+MAX_OWNER_LENGTH = 60
+
 def _now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -272,7 +275,7 @@ def _apply_accepted(
             "awaiting_review",
             "for_later",
         }
-        allowed = boolean_fields | {"text", "effort", "deadline"}
+        allowed = boolean_fields | {"text", "effort", "deadline", "owner"}
         if not proposed or not set(proposed).issubset(allowed):
             return _conflict(decision, "invalid_payload")
         if any(type(proposed[key]) is not bool for key in boolean_fields & proposed.keys()):
@@ -283,6 +286,11 @@ def _apply_accepted(
                 type(proposed["effort"]) is not int
                 or proposed["effort"] not in {1, 2, 3, 5, 8, 13}
             )
+        ):
+            return _conflict(decision, "invalid_payload")
+        if "owner" in proposed and (
+            type(proposed["owner"]) is not str
+            or len(proposed["owner"].strip()) > MAX_OWNER_LENGTH
         ):
             return _conflict(decision, "invalid_payload")
         if "deadline" in proposed and proposed["deadline"] is not None:
@@ -310,6 +318,8 @@ def _apply_accepted(
             fields["effort"] = proposed["effort"]
         if "deadline" in proposed:
             fields["deadline"] = proposed["deadline"]
+        if "owner" in proposed:
+            fields["owner"] = proposed["owner"].strip()
         if "completed" in proposed:
             completed = proposed["completed"]
             current = conn.execute(

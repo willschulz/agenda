@@ -325,6 +325,20 @@ struct AgendaTodoEditSheet: View {
                 }
                 .disabled(draft.statusEditingDisabled)
                 Section {
+                    TextField("You", text: $values.owner)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("todo-owner-field")
+                } header: {
+                    Text("Who's responsible")
+                } footer: {
+                    Text(
+                        "Someone else's name moves this to the project's "
+                            + "Others list, a reminder of what to expect from "
+                            + "them. Leave empty for your own tasks."
+                    )
+                }
+                Section {
                     Label(
                         values.forLater ? "Later" : "Active",
                         systemImage: values.forLater ? "archivebox" : "tray"

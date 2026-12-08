@@ -92,6 +92,17 @@ class AgendaMcpTests(unittest.TestCase):
     def make(self, text, **fields):
         return asyncio.run(main.create_todo(main.TodoCreate(project_id=self.pid, text=text, **fields)))["id"]
 
+    # -- others -------------------------------------------------------------
+
+    def test_create_todo_with_owner_lists_it_under_others(self):
+        msg = self.ok("create_todo", project_id=self.pid, title="Send robustness tables", owner="Alex")
+        self.assertIn("Others section", msg)
+        self.make("My own task")
+        project = self.ok("get_project", project_id=self.pid)
+        self.assertTrue(any("Alex: Send robustness tables" in line for line in project["others_todos"]))
+        self.assertFalse(any("Send robustness tables" in line for line in project["open_todos"]))
+        self.assertTrue(any("My own task" in line for line in project["open_todos"]))
+
     # -- protocol -----------------------------------------------------------
 
     def test_initialize_negotiates_version_and_sends_instructions(self):

@@ -784,7 +784,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
 
     /// A scalar edit carrying only the given fields (any subset the Mac
     /// accepts: text, completed, in_progress, flagged, awaiting_review,
-    /// is_blocker, effort, deadline).
+    /// is_blocker, effort, deadline, owner).
     func makeScalarPatchMutation(
         todoID: String,
         fields: [String: Any]
@@ -818,6 +818,10 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 "completed": values.completed,
                 "effort": values.effort ?? NSNull(),
                 "deadline": values.deadline ?? NSNull(),
+                "owner": String(
+                    values.owner.split(whereSeparator: \.isWhitespace)
+                        .joined(separator: " ").prefix(60)
+                ),
             ])
         )
     }
@@ -1748,7 +1752,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     effort: value.effort,
                     deadline: value.deadline,
                     completedAt: value.completedAt,
-                    notes: value.notes
+                    notes: value.notes,
+                    owner: value.owner
                 )
             }
             return TodoViewValue(
@@ -1852,7 +1857,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                         effort: current.effort,
                         deadline: current.deadline,
                         completedAt: current.completedAt,
-                        notes: current.notes
+                        notes: current.notes,
+                        owner: current.owner
                     )
                 }
             } else if mutation.operation == .create,
@@ -1913,7 +1919,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                         ? payload["deadline"] as? String : current.deadline,
                     completedAt: completed == current.completed
                         ? current.completedAt : nil,
-                    notes: current.notes
+                    notes: current.notes,
+                    owner: payload["owner"] as? String ?? current.owner
                 )
             }
         }

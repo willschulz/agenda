@@ -190,6 +190,7 @@ def _todo_to_dict(row) -> dict[str, Any]:
     d["is_followup"] = d["for_later"]
     d["in_progress"] = bool(d.get("in_progress", 0))
     d["flagged"] = bool(d.get("flagged", 0))
+    d["owner"] = d.get("owner") or ""
     d["running"] = bool(d.get("running", 0))
     d["awaiting_review"] = bool(d.get("awaiting_review", 0))
     d["completed"] = bool(d["completed"])
@@ -254,6 +255,7 @@ def _sync_snapshot(conn) -> dict[str, Any]:
                 "in_progress": bool(row["in_progress"]),
                 "flagged": bool(row["flagged"]),
                 "awaiting_review": bool(row["awaiting_review"]),
+                "owner": row["owner"] or "",
                 "display_order": row["display_order"],
                 "completed": bool(row["completed"]),
                 "completed_at": row["completed_at"],
@@ -604,6 +606,9 @@ class TodoReorderItem(BaseModel):
     )
 
 
+MAX_OWNER_LENGTH = 60
+
+
 class TodoCreate(BaseModel):
     project_id: int
     text: str = Field(..., min_length=1)
@@ -617,6 +622,9 @@ class TodoCreate(BaseModel):
     flagged: bool = False
     running: bool = False
     awaiting_review: bool = False
+    # Someone other than the user who is responsible ('' = the user). A root
+    # todo with an owner shows in the project's Others section.
+    owner: str = ""
     display_order: Optional[int] = None
     notes: list = Field(default_factory=list)
     paths: list[str] = Field(default_factory=list)
@@ -629,6 +637,16 @@ class TodoCreate(BaseModel):
     def _check_effort(cls, v):
         if v is not None and v not in (1, 2, 3, 5, 8, 13):
             raise ValueError("effort must be one of 1, 2, 3, 5, 8, 13")
+        return v
+
+    @field_validator("owner")
+    @classmethod
+    def _check_owner(cls, v):
+        if v is None:
+            return v
+        v = " ".join(str(v).split())
+        if len(v) > MAX_OWNER_LENGTH:
+            raise ValueError(f"owner must be at most {MAX_OWNER_LENGTH} characters")
         return v
 
 
@@ -645,6 +663,7 @@ class TodoUpdate(BaseModel):
     flagged: Optional[bool] = None
     running: Optional[bool] = None
     awaiting_review: Optional[bool] = None
+    owner: Optional[str] = None  # '' returns the todo to the user's own list
     display_order: Optional[int] = None
     completed: Optional[bool] = None
     notes: Optional[list] = None
@@ -662,6 +681,16 @@ class TodoUpdate(BaseModel):
     def _check_effort(cls, v):
         if v is not None and v not in (1, 2, 3, 5, 8, 13):
             raise ValueError("effort must be one of 1, 2, 3, 5, 8, 13")
+        return v
+
+    @field_validator("owner")
+    @classmethod
+    def _check_owner(cls, v):
+        if v is None:
+            return v
+        v = " ".join(str(v).split())
+        if len(v) > MAX_OWNER_LENGTH:
+            raise ValueError(f"owner must be at most {MAX_OWNER_LENGTH} characters")
         return v
 
     @field_validator("title_status")
@@ -1403,8 +1432,8 @@ async def create_todo(payload: TodoCreate):
             "INSERT INTO todos "
             "(project_id, parent_id, text, is_blocker, for_later, in_progress, flagged, running, awaiting_review, display_order, "
             " completed, completed_at, notes, paths_json, title_status, suggestions_json, "
-            " suggestions_status, deadline, created_at, updated_at, stable_uuid) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, '[]', ?, ?, ?, ?, ?)",
+            " suggestions_status, deadline, created_at, updated_at, stable_uuid, owner) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?)",
             (
                 payload.project_id,
                 payload.parent_id,
@@ -1424,6 +1453,7 @@ async def create_todo(payload: TodoCreate):
                 now,
                 now,
                 str(uuid.uuid4()),
+                payload.owner or "",
             ),
         )
         tid = cur.lastrowid
@@ -1499,6 +1529,9 @@ async def update_todo(todo_id: int, payload: TodoUpdate):
     if payload.awaiting_review is not None:
         fields.append("awaiting_review = ?")
         values.append(int(payload.awaiting_review))
+    if payload.owner is not None:
+        fields.append("owner = ?")
+        values.append(payload.owner)
     if payload.display_order is not None:
         fields.append("display_order = ?")
         values.append(payload.display_order)

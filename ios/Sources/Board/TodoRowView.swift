@@ -550,18 +550,34 @@ struct AgendaTodoTextView: View {
                     .padding(.horizontal, -scale.s(4))
                     .accessibilityIdentifier("todo-text-field")
             } else {
-                Text(todo.text)
-                    .font(scale.font(14))
-                    .foregroundStyle(AgendaPalette.text)
-                    .strikethrough(todo.completed, color: AgendaPalette.faint)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard editable else { return }
-                        board.editingTodoID = todo.id
+                // Someone else's todo: their name in a pill, the text quieter.
+                HStack(alignment: .firstTextBaseline, spacing: scale.s(6)) {
+                    if !todo.owner.isEmpty {
+                        Text(todo.owner)
+                            .font(scale.font(11, weight: .semibold))
+                            .foregroundStyle(AgendaPalette.muted)
+                            .lineLimit(1)
+                            .padding(.horizontal, scale.s(7))
+                            .padding(.vertical, scale.s(1))
+                            .overlay(
+                                Capsule().strokeBorder(AgendaPalette.softBorder, lineWidth: 1)
+                            )
+                            .accessibilityLabel("\(todo.owner) is responsible")
                     }
+                    Text(todo.text)
+                        .font(scale.font(14))
+                        .italic(!todo.owner.isEmpty)
+                        .foregroundStyle(todo.owner.isEmpty ? AgendaPalette.text : AgendaPalette.muted)
+                        .strikethrough(todo.completed, color: AgendaPalette.faint)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard editable else { return }
+                    board.editingTodoID = todo.id
+                }
             }
         }
         .lineSpacing(scale.s(2))

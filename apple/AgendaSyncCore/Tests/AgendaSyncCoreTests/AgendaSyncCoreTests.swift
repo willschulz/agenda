@@ -57,6 +57,12 @@ final class AgendaSyncCoreTests: XCTestCase {
 
         XCTAssertTrue(try decode("\"for_later\": true").forLater)
         XCTAssertTrue(try decode("\"is_followup\": true").forLater)
+        // Older Macs send no owner: the todo is the user's own.
+        XCTAssertEqual(try decode("\"for_later\": false").owner, "")
+        XCTAssertEqual(
+            try decode("\"for_later\": false, \"owner\": \"Alex\"").owner,
+            "Alex"
+        )
     }
 
     func testCloudRecordRoundTrip() throws {

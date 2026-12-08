@@ -160,6 +160,27 @@ final class BoardPresentationTests: XCTestCase {
         XCTAssertEqual(card.laterOpenCount, 1)
     }
 
+    func testOthersTodosGetTheirOwnList() {
+        var theirs = todo("theirs", projectID: "p", order: 0)
+        theirs.owner = "Alex"
+        var theirsParked = todo("theirs-parked", projectID: "p", order: 5, forLater: true)
+        theirsParked.owner = "Sam"
+        let presentation = AgendaBoardPresentation(
+            projects: [project("p", category: "top_of_mind")],
+            todos: [theirs, theirsParked, todo("mine", projectID: "p", order: 10)]
+        )
+        let card = presentation.sections[0].projects[0]
+
+        XCTAssertEqual(card.activeRootTodos.map(\.id), ["mine"])
+        XCTAssertEqual(card.othersRootTodos.map(\.id), ["theirs"])
+        XCTAssertEqual(card.laterRootTodos.map(\.id), ["theirs-parked"])
+
+        var edited = AgendaTodoEditValues(todo: card.activeRootTodos[0].todo)
+        let original = edited
+        edited.owner = "  Sam   Park "
+        XCTAssertEqual(edited.changes(from: original)["owner"] as? String, "Sam Park")
+    }
+
     func testRecentlyCompletedTodosStayVisibleForADay() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func done(_ id: String, hoursAgo: Double) -> TodoViewValue {
