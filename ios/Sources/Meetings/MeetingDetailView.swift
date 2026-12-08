@@ -13,6 +13,8 @@ struct MeetingDetailView: View {
     @State private var confirmingDelete = false
     @State private var showingProjectPicker = false
     @State private var pickedProject: String?
+    @State private var editingPeople = false
+    @State private var peopleDraft = MeetingDraft()
     @Environment(\.dismiss) private var dismiss
 
     private var meeting: StoredMeeting? { library.meeting(meetingID) }
@@ -85,6 +87,25 @@ struct MeetingDetailView: View {
                 dismiss()
             }
         }
+        .sheet(isPresented: $editingPeople, onDismiss: savePeople) {
+            NavigationStack {
+                List {
+                    Section {
+                        MeetingParticipantsField(draft: $peopleDraft)
+                    } footer: {
+                        Text("Names go to voices by how much each person talks. Speakers you've already named keep their names.")
+                    }
+                }
+                .navigationTitle("Participants")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { editingPeople = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $editingNotes) {
             MeetingNotesEditor(meetingID: meetingID)
         }
@@ -109,6 +130,24 @@ struct MeetingDetailView: View {
         }
     }
 
+    /// Saves edited participants; a title Agenda made up follows the new
+    /// names, and unnamed voices are relabelled with them.
+    private func savePeople() {
+        peopleDraft.commitPendingName()
+        guard let meeting, peopleDraft.attendees != meeting.attendees else { return }
+        let attendees = peopleDraft.attendees
+        library.edit(meetingID) {
+            if MeetingDraft.isGenerated($0.title, attendees: $0.attendees, startedAt: $0.startedAt) {
+                $0.title = MeetingDraft.resolvedTitle("", attendees: attendees, startedAt: $0.startedAt)
+            }
+            $0.attendees = attendees
+        }
+        let handNamed = meeting.transcript?.speakers.contains { $0.labelSource == "user" } ?? true
+        if meeting.phase == .ready, !handNamed {
+            library.relabel(meetingID)
+        }
+    }
+
     // MARK: Sections
 
     private func headerSection(_ meeting: StoredMeeting) -> some View {
@@ -128,6 +167,20 @@ struct MeetingDetailView: View {
                     Text(meeting.projectName ?? "None").foregroundStyle(AgendaPalette.muted)
                 }
             }
+            Button {
+                peopleDraft = MeetingDraft(attendees: meeting.attendees)
+                editingPeople = true
+            } label: {
+                HStack(alignment: .top) {
+                    Label("Participants", systemImage: "person.2")
+                    Spacer()
+                    Text(meeting.attendees.isEmpty ? "Add" : meeting.attendees.joined(separator: ", "))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(AgendaPalette.muted)
+                }
+            }
+            .accessibilityIdentifier("meeting-participants")
             HStack {
                 Label(meeting.startedAt.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
                 Spacer()

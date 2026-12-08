@@ -16,19 +16,54 @@ enum MeetingSpeakerColors {
     }
 }
 
-/// Entry point: recorded meetings and the button to start a new one.
+/// Entry point: a big Record button first, optional details under it, then
+/// the meetings already recorded.
 struct MeetingsHomeView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var library: MeetingLibrary
     @EnvironmentObject private var sync: MobileSyncController
     var preselectedProjectID: String?
-    @State private var showingNew = false
+    @State private var draft = MeetingDraft()
+    @State private var recording: RecordingSession?
+    @State private var problem: String?
+    @State private var importing = false
     @State private var showingSettings = false
     @State private var path: [String] = []
+
+    struct RecordingSession: Identifiable {
+        let id: String
+        let url: URL
+        let draft: MeetingDraft
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                Section {
+                    recordHero
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
+                }
+                Section {
+                    MeetingDraftFields(draft: $draft, titlePlaceholder: "Title")
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Import a recording instead…", systemImage: "square.and.arrow.down")
+                    }
+                    .accessibilityIdentifier("import-recording")
+                } header: {
+                    Text("Details · all optional")
+                } footer: {
+                    Text(draft.oneOnOne
+                        ? "Agenda will look for two voices: yours and \(draft.attendees.first ?? "the other person's"). You can add or change details while recording, or afterwards."
+                        : "Agenda will work out how many people spoke. You can add or change details while recording, or afterwards.")
+                }
+                if let problem {
+                    Section {
+                        Text(problem).foregroundStyle(AgendaPalette.blocker)
+                    }
+                }
                 if library.voiceProfile == nil {
                     Section {
                         Button {
@@ -49,28 +84,28 @@ struct MeetingsHomeView: View {
                         }
                     }
                 }
-                if library.meetings.isEmpty {
-                    Section {
-                        Text("No meetings yet. Tap Record to capture an in-person meeting. Audio and transcription stay on this iPhone until you send the transcript to a project on your Mac.")
+                Section {
+                    if library.meetings.isEmpty {
+                        Text("No meetings yet. Audio and transcription stay on this iPhone until you send the transcript to a project on your Mac.")
                             .font(.subheadline)
                             .foregroundStyle(AgendaPalette.muted)
                     }
-                } else {
-                    Section("Meetings") {
-                        ForEach(library.meetings) { meeting in
-                            NavigationLink(value: meeting.id) {
-                                MeetingRow(meeting: meeting, progress: library.progress)
-                            }
-                        }
-                        .onDelete { offsets in
-                            for index in offsets {
-                                library.delete(library.meetings[index].id)
-                            }
+                    ForEach(library.meetings) { meeting in
+                        NavigationLink(value: meeting.id) {
+                            MeetingRow(meeting: meeting, progress: library.progress)
                         }
                     }
+                    .onDelete { offsets in
+                        for index in offsets {
+                            library.delete(library.meetings[index].id)
+                        }
+                    }
+                } header: {
+                    Text("Past meetings")
                 }
             }
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .background(AgendaPalette.background)
             .navigationTitle("Meetings")
             .navigationBarTitleDisplayMode(.inline)
@@ -90,29 +125,25 @@ struct MeetingsHomeView: View {
                     .accessibilityLabel("Meeting settings")
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                Button {
-                    showingNew = true
-                } label: {
-                    Label("Record a meeting", systemImage: "record.circle")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
+                switch result {
+                case .success(let url):
+                    importFile(url)
+                case .failure(let error):
+                    problem = error.localizedDescription
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(AgendaPalette.accent)
-                .padding(.horizontal)
-                .padding(.bottom, 8)
-                .accessibilityIdentifier("record-meeting")
             }
-            .sheet(isPresented: $showingNew) {
-                NewMeetingView(preselectedProjectID: preselectedProjectID) { id in
-                    showingNew = false
-                    path = [id]
+            .fullScreenCover(item: $recording) { session in
+                RecordingView(meetingID: session.id, fileURL: session.url, draft: session.draft) {
+                    recording = nil
+                    path = [session.id]
                 }
             }
             .sheet(isPresented: $showingSettings) {
                 MeetingSettingsView()
+            }
+            .onAppear {
+                if draft.projectID == nil { draft.projectID = preselectedProjectID }
             }
             .task {
                 #if DEBUG
@@ -125,6 +156,98 @@ struct MeetingsHomeView: View {
             }
         }
         .tint(AgendaPalette.accent)
+    }
+
+    private var recordHero: some View {
+        VStack(spacing: 12) {
+            Button {
+                Task { await start() }
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(AgendaPalette.blocker.opacity(0.14))
+                        .frame(width: 150, height: 150)
+                    Circle()
+                        .fill(AgendaPalette.blocker)
+                        .frame(width: 116, height: 116)
+                        .shadow(color: AgendaPalette.blocker.opacity(0.35), radius: 12, y: 4)
+                    VStack(spacing: 4) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 34, weight: .semibold))
+                        Text("Record")
+                            .font(.headline)
+                    }
+                    .foregroundStyle(.white)
+                }
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Record a meeting")
+            .accessibilityIdentifier("record-meeting")
+            Text(summary)
+                .font(.subheadline)
+                .foregroundStyle(AgendaPalette.muted)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .padding(.horizontal, 24)
+                .accessibilityIdentifier("record-summary")
+            Text("Ask before recording.")
+                .font(.caption)
+                .foregroundStyle(AgendaPalette.faint)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+    }
+
+    /// What pressing Record will start, in words.
+    private var summary: String {
+        let title = MeetingDraft.resolvedTitle(draft.title, attendees: draft.attendees, startedAt: Date())
+        if let project = projectName {
+            return "\(title) · \(project)"
+        }
+        return title
+    }
+
+    private var projectName: String? {
+        sync.store.projects.first { $0.id == draft.projectID }?.name
+    }
+
+    private func start() async {
+        guard await MeetingRecorder.requestPermission() else {
+            problem = "Agenda needs microphone access. Turn it on in Settings > Agenda > Microphone."
+            return
+        }
+        problem = nil
+        draft.commitPendingName()
+        MeetingProjectPicker.remember(draft.projectID)
+        let (meeting, url) = library.beginRecording(
+            title: MeetingDraft.resolvedTitle(draft.title, attendees: draft.attendees, startedAt: Date()),
+            projectStableID: draft.projectID,
+            projectName: projectName,
+            attendees: draft.attendees,
+            expectedSpeakers: draft.expectedSpeakers
+        )
+        recording = RecordingSession(id: meeting.id, url: url, draft: draft)
+        draft = MeetingDraft(projectID: preselectedProjectID)
+    }
+
+    private func importFile(_ url: URL) {
+        draft.commitPendingName()
+        MeetingProjectPicker.remember(draft.projectID)
+        do {
+            let id = try library.importRecording(
+                from: url,
+                title: MeetingDraft.resolvedTitle(draft.title, attendees: draft.attendees, startedAt: Date()),
+                projectStableID: draft.projectID,
+                projectName: projectName,
+                attendees: draft.attendees,
+                expectedSpeakers: draft.expectedSpeakers
+            )
+            draft = MeetingDraft(projectID: preselectedProjectID)
+            path = [id]
+        } catch {
+            problem = "Couldn't import that file: \(error.localizedDescription)"
+        }
     }
 }
 
@@ -153,6 +276,27 @@ extension MeetingsHomeView {
                 attendees: ["Alex"],
                 expectedSpeakers: 2
             )
+        }
+        if defaults.bool(forKey: "AgendaResetMeetings") {
+            for meeting in library.meetings { library.delete(meeting.id) }
+        }
+        if defaults.bool(forKey: "AgendaMeetingSamples"), library.meetings.isEmpty {
+            // Past meetings without audio, for screenshots and UI tests.
+            let samples: [(String, [String], Double)] = [
+                ("Weekly sync", ["Alex", "Sam"], 1),
+                ("Meeting with Alex", ["Alex"], 3),
+                ("Design review", ["Priya", "Sam", "Jordan"], 6),
+            ]
+            for (title, people, daysAgo) in samples {
+                try? MeetingFiles.save(StoredMeeting(
+                    id: UUID().uuidString, title: title,
+                    startedAt: Date().addingTimeInterval(-daysAgo * 86_400),
+                    durationSeconds: 1_800, projectStableID: nil, projectName: nil,
+                    attendees: people, expectedSpeakers: people.count == 1 ? 2 : nil,
+                    bookmarks: [], notes: "", phase: .ready, revision: 1, upload: .init()
+                ))
+            }
+            library.reload()
         }
         if defaults.bool(forKey: "AgendaOpenFirstMeeting"), let first = library.meetings.first {
             path = [first.id]
@@ -297,184 +441,21 @@ struct MeetingProjectPicker: View {
     }
 }
 
-/// Title, project and who's there, then record.
-struct NewMeetingView: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var library: MeetingLibrary
-    @EnvironmentObject private var sync: MobileSyncController
-    var preselectedProjectID: String?
-    var onStarted: (String) -> Void
-
-    @State private var title = ""
-    @State private var projectID: String?
-    @State private var attendeesText = ""
-    @State private var oneOnOne = true
-    @State private var recording: RecordingSession?
-    @State private var problem: String?
-    @State private var importing = false
-
-    struct RecordingSession: Identifiable {
-        let id: String
-        let url: URL
-    }
-
-    private var attendees: [String] {
-        attendeesText
-            .split(whereSeparator: { $0 == "," || $0 == ";" || $0 == "\n" })
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-    }
-
-    private var projectName: String? {
-        sync.store.projects.first { $0.id == projectID }?.name
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Title (optional)", text: $title)
-                        .accessibilityIdentifier("meeting-title")
-                    NavigationLink {
-                        MeetingProjectPicker(projectID: $projectID)
-                    } label: {
-                        HStack {
-                            Text("Project")
-                            Spacer()
-                            Text(projectName ?? "None")
-                                .foregroundStyle(AgendaPalette.muted)
-                        }
-                    }
-                }
-                Section {
-                    TextField("Who else is there? (names, comma-separated)", text: $attendeesText)
-                        .textInputAutocapitalization(.words)
-                        .accessibilityIdentifier("meeting-attendees")
-                    Toggle("One-on-one", isOn: $oneOnOne)
-                } header: {
-                    Text("People")
-                } footer: {
-                    Text(oneOnOne
-                        ? "Agenda will look for exactly two voices: yours and \(attendees.first ?? "the other person's")."
-                        : "Agenda will work out how many people spoke. Names are given to voices by how much they talk; you can fix them afterwards.")
-                }
-                if library.voiceProfile == nil {
-                    Section {
-                        Label("No voice profile yet: you'll be \"Speaker 1\" or \"Speaker 2\" until you say which is you. Set one up in Meeting settings.", systemImage: "info.circle")
-                            .font(.footnote)
-                            .foregroundStyle(AgendaPalette.muted)
-                    }
-                }
-                Section {
-                    Label("Ask before recording. Audio stays on this iPhone; only the transcript (and audio, if you choose) goes to your Mac through your own iCloud.", systemImage: "hand.raised")
-                        .font(.footnote)
-                        .foregroundStyle(AgendaPalette.muted)
-                }
-                Section {
-                    Button {
-                        importing = true
-                    } label: {
-                        Label("Import a recording instead…", systemImage: "square.and.arrow.down")
-                    }
-                } footer: {
-                    Text("For example a Voice Memo. It's transcribed the same way, using the title, project and people above.")
-                }
-                if let problem {
-                    Section {
-                        Text(problem).foregroundStyle(AgendaPalette.blocker)
-                    }
-                }
-            }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie]) { result in
-                switch result {
-                case .success(let url):
-                    importFile(url)
-                case .failure(let error):
-                    problem = error.localizedDescription
-                }
-            }
-            .navigationTitle("New meeting")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Record") { Task { await start() } }
-                        .fontWeight(.semibold)
-                        .accessibilityIdentifier("start-recording")
-                }
-            }
-            .onAppear {
-                if projectID == nil { projectID = preselectedProjectID }
-            }
-            .onChange(of: attendeesText) { _, _ in
-                if attendees.count > 1 { oneOnOne = false }
-            }
-            .fullScreenCover(item: $recording) { session in
-                RecordingView(meetingID: session.id, fileURL: session.url) {
-                    recording = nil
-                    onStarted(session.id)
-                }
-            }
-        }
-    }
-
-    private var resolvedTitle: String {
-        if !title.trimmingCharacters(in: .whitespaces).isEmpty {
-            return title
-        } else if let first = attendees.first {
-            return attendees.count == 1 ? "Meeting with \(first)" : "Meeting with \(attendees.joined(separator: ", "))"
-        }
-        return "Meeting " + Date().formatted(.dateTime.month(.abbreviated).day().hour().minute())
-    }
-
-    private func importFile(_ url: URL) {
-        MeetingProjectPicker.remember(projectID)
-        do {
-            let id = try library.importRecording(
-                from: url,
-                title: resolvedTitle,
-                projectStableID: projectID,
-                projectName: projectName,
-                attendees: attendees,
-                expectedSpeakers: oneOnOne ? 2 : nil
-            )
-            onStarted(id)
-        } catch {
-            problem = "Couldn't import that file: \(error.localizedDescription)"
-        }
-    }
-
-    private func start() async {
-        guard await MeetingRecorder.requestPermission() else {
-            problem = "Agenda needs microphone access. Turn it on in Settings > Agenda > Microphone."
-            return
-        }
-        MeetingProjectPicker.remember(projectID)
-        let (meeting, url) = library.beginRecording(
-            title: resolvedTitle,
-            projectStableID: projectID,
-            projectName: projectName,
-            attendees: attendees,
-            expectedSpeakers: oneOnOne ? 2 : nil
-        )
-        recording = RecordingSession(id: meeting.id, url: url)
-    }
-}
-
 /// The screen shown while recording.
 struct RecordingView: View {
     @EnvironmentObject private var library: MeetingLibrary
+    @EnvironmentObject private var sync: MobileSyncController
     @StateObject private var recorder = MeetingRecorder()
     let meetingID: String
     let fileURL: URL
+    @State var draft: MeetingDraft
     var onFinished: () -> Void
 
     @State private var bookmarks: [MeetingBookmark] = []
     @State private var notes = ""
     @State private var confirmingStop = false
     @State private var startError: String?
+    @State private var editingDetails = false
     @FocusState private var notesFocused: Bool
 
     var body: some View {
@@ -484,6 +465,18 @@ struct RecordingView: View {
                 .font(.system(.title3, design: .serif, weight: .semibold))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(AgendaPalette.text)
+            Button {
+                editingDetails = true
+            } label: {
+                Label(detailsSummary, systemImage: "pencil")
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(AgendaPalette.elevated))
+            }
+            .foregroundStyle(AgendaPalette.accent)
+            .accessibilityIdentifier("recording-details")
             Text(MeetingMarkdown.timestamp(recorder.elapsed))
                 .font(.system(size: 56, weight: .light, design: .rounded).monospacedDigit())
                 .foregroundStyle(AgendaPalette.text)
@@ -577,6 +570,55 @@ struct RecordingView: View {
             Text("Transcription runs on this iPhone and takes a few minutes for a long meeting. Keep Agenda open while it works.")
         }
         .interactiveDismissDisabled()
+        .sheet(isPresented: $editingDetails, onDismiss: {
+            draft.commitPendingName()
+        }) {
+            NavigationStack {
+                List {
+                    Section {
+                        MeetingDraftFields(draft: $draft, titlePlaceholder: "Title")
+                    } footer: {
+                        Text("Recording continues while you edit.")
+                    }
+                }
+                .accessibilityIdentifier("details-sheet")
+                .navigationTitle("Meeting details")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { editingDetails = false }
+                            .accessibilityIdentifier("details-done")
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .onChange(of: draft) { _, draft in save(draft) }
+    }
+
+    private var detailsSummary: String {
+        let project = sync.store.projects.first { $0.id == draft.projectID }?.name
+        var parts: [String] = []
+        if let project { parts.append(project) }
+        if !draft.attendees.isEmpty { parts.append(draft.attendees.joined(separator: ", ")) }
+        return parts.isEmpty ? "Add details" : parts.joined(separator: " · ")
+    }
+
+    /// Writes edited details onto the meeting being recorded.
+    private func save(_ draft: MeetingDraft) {
+        let projectName = sync.store.projects.first { $0.id == draft.projectID }?.name
+        library.updateDraft(meetingID) { meeting in
+            meeting.title = MeetingDraft.resolvedTitle(
+                draft.title, attendees: draft.attendees, startedAt: meeting.startedAt
+            )
+            if meeting.projectStableID != draft.projectID {
+                MeetingProjectPicker.remember(draft.projectID)
+            }
+            meeting.projectStableID = draft.projectID
+            meeting.projectName = projectName
+            meeting.attendees = draft.attendees
+            meeting.expectedSpeakers = draft.expectedSpeakers
+        }
     }
 
     private var stateText: String {
