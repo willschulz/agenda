@@ -4819,6 +4819,44 @@ function initProjectSortable(track) {
 
 let _dragPointerHandler = null;
 let _dragTarget = null; // resolveDropTarget result for the current Sortable drag
+let _ghostFollowHandler = null; // repositions the drag ghost while the board is zoomed
+let _lastPointerDown = null;    // { x, y } of the latest press, i.e. where a drag picked up
+
+document.addEventListener('pointerdown', (e) => {
+  _lastPointerDown = { x: e.clientX, y: e.clientY };
+}, true);
+
+/**
+ * Sortable's fallback ghost (forceFallback + fallbackOnBody) lives on <body>,
+ * which is never scaled, but Sortable sizes and places it by dividing the
+ * item's on-screen rect by the scale of the item's ancestors. Under board
+ * zoom (#rows is transform-scaled) that put the ghost below and to the right
+ * of the cursor, increasingly so further down and right, and too large.
+ *
+ * When the item is scaled, take over: put the ghost on the item's on-screen
+ * spot at the item's layout size, scaled by the same factor, and move it by
+ * the pointer's travel since pick-up. Returns place(x, y) to call on every
+ * pointer move (after Sortable's own handler, which it overrides), or null
+ * at 100%, where Sortable's placement is already right.
+ */
+function zoomedGhostFollower(item) {
+  const ghost = Sortable.ghost || document.querySelector('body > .sortable-fallback');
+  const tap = _lastPointerDown;
+  if (!ghost || !tap || !item.offsetWidth) return null;
+  const rect = item.getBoundingClientRect();
+  const scale = rect.width / item.offsetWidth;
+  if (!(scale > 0) || Math.abs(scale - 1) < 0.005) return null;
+  ghost.style.top = `${rect.top}px`;
+  ghost.style.left = `${rect.left}px`;
+  ghost.style.width = `${item.offsetWidth}px`;
+  ghost.style.height = `${item.offsetHeight}px`;
+  ghost.style.transformOrigin = '0 0';
+  const place = (x, y) => {
+    ghost.style.transform = `translate(${x - tap.x}px, ${y - tap.y}px) scale(${scale})`;
+  };
+  place(tap.x, tap.y);
+  return place;
+}
 
 /**
  * Determine the drop target from a cursor position over `card`.
@@ -5022,6 +5060,19 @@ function initSortable(container, group, card) {
       };
       document.addEventListener('mousemove', _dragPointerHandler);
       document.addEventListener('touchmove', _dragPointerHandler, { passive: true });
+
+      // Registered after Sortable's own move listener, so it runs second on
+      // each event and its placement is the one that gets painted.
+      const followGhost = zoomedGhostFollower(evt.item);
+      if (followGhost) {
+        _ghostFollowHandler = (e) => {
+          const p = e.touches && e.touches[0] ? e.touches[0] : e;
+          if (p.clientX != null && p.clientY != null) followGhost(p.clientX, p.clientY);
+        };
+        for (const type of ['pointermove', 'mousemove', 'touchmove']) {
+          document.addEventListener(type, _ghostFollowHandler, { passive: true });
+        }
+      }
     },
     // Always return false — we own placement entirely; Sortable never moves the DOM.
     onMove() { return false; },
@@ -5030,6 +5081,12 @@ function initSortable(container, group, card) {
         document.removeEventListener('mousemove', _dragPointerHandler);
         document.removeEventListener('touchmove', _dragPointerHandler);
         _dragPointerHandler = null;
+      }
+      if (_ghostFollowHandler) {
+        for (const type of ['pointermove', 'mousemove', 'touchmove']) {
+          document.removeEventListener(type, _ghostFollowHandler);
+        }
+        _ghostFollowHandler = null;
       }
       const target = _dragTarget;
       _dragTarget = null;
