@@ -43,6 +43,21 @@ struct AgendaAIHelper {
                     mode: mode,
                     context: context
                 )
+            case "summarize":
+                guard let text = request.text?.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                ), !text.isEmpty else {
+                    write(
+                        LocalAIResponse(status: "error", reason: "missing-text"),
+                        exitCode: 2
+                    )
+                    return
+                }
+                response = await LocalMeetingSummarizer.generate(
+                    mode: request.mode ?? "chunk",
+                    text: text,
+                    context: request.context
+                )
             default:
                 write(
                     LocalAIResponse(status: "error", reason: "unknown-operation"),
