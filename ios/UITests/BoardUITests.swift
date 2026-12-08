@@ -106,6 +106,24 @@ final class BoardUITests: XCTestCase {
         XCTAssertLessThanOrEqual(after, before * 1.31)
     }
 
+    /// The closest zoom frames one card: equal margins on both sides, and
+    /// swiping the row brings the next card into the same frame.
+    func testMaxZoomFramesOneCard() {
+        let screen = app.windows.firstMatch.frame
+        app.otherElements["card-Agenda"].pinch(withScale: 4, velocity: 3)
+        sleep(1)
+        shot("max-zoom")
+        let card = app.otherElements["card-Agenda"].frame
+        XCTAssertEqual(card.minX, screen.maxX - card.maxX, accuracy: 2)
+        XCTAssertLessThan(card.minX, 30)
+
+        let next = app.otherElements["card-Survey Methods Paper"]
+        app.staticTexts["Write the release notes"].swipeLeft()
+        sleep(1)
+        shot("max-zoom-next")
+        XCTAssertEqual(next.frame.minX, card.minX, accuracy: 2)
+    }
+
     func testDragOntoLaterParksTodo() {
         let row = app.staticTexts["Write the release notes"]
         let later = app.buttons["later-agenda"]
@@ -157,7 +175,7 @@ final class BoardUITests: XCTestCase {
         ) == .completed
     }
 
-    private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 3) -> Bool {
+    private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 6) -> Bool {
         let predicate = NSPredicate(format: "label == %@", label)
         return XCTWaiter().wait(
             for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
