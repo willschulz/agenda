@@ -45,6 +45,7 @@ extension EnvironmentValues {
 
 struct ContentView: View {
     @EnvironmentObject private var sync: MobileSyncController
+    @State private var showingMeetings = false
     @AppStorage("agenda.mobile.displayMode") private var displayModeRaw =
         AgendaDisplayMode.board.rawValue
     @AppStorage("agenda.mobile.density") private var densityRaw =
@@ -119,6 +120,15 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 205)
                 }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingMeetings = true
+                    } label: {
+                        Image(systemName: "waveform.and.mic")
+                    }
+                    .accessibilityLabel("Meetings")
+                    .accessibilityIdentifier("open-meetings")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button("Sync Now", systemImage: "arrow.clockwise") {
@@ -138,6 +148,16 @@ struct ContentView: View {
             .navigationDestination(for: AgendaProjectCardModel.self) { card in
                 AgendaProjectDetailView(initialCard: card)
             }
+            .sheet(isPresented: $showingMeetings) {
+                MeetingsHomeView()
+            }
+            #if DEBUG
+            .onAppear {
+                if UserDefaults.standard.bool(forKey: "AgendaOpenMeetings") {
+                    showingMeetings = true
+                }
+            }
+            #endif
         }
         .tint(AgendaPalette.accent)
         .environment(\.agendaPointsEnabled, sync.store.pointsEnabled)
@@ -467,6 +487,7 @@ struct AgendaProjectDetailView: View {
     @State private var deleteDraft: AgendaTodoDeleteDraft?
     @State private var selectedConflict: AgendaTodoConflict?
     @State private var showingCompleted = false
+    @State private var showingMeetings = false
 
     private var card: AgendaProjectCardModel {
 #if DEBUG
@@ -523,6 +544,16 @@ struct AgendaProjectDetailView: View {
                     error: sync.store.lastError
                 )
                 AgendaProjectMetrics(card: card)
+
+                Button {
+                    showingMeetings = true
+                } label: {
+                    Label("Record a meeting", systemImage: "waveform.and.mic")
+                        .font(.subheadline.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .tint(AgendaPalette.accent)
+                .accessibilityIdentifier("project-record-meeting")
 
                 AgendaNewTodoComposer(
                     buffer: newTodoBuffer,
@@ -685,6 +716,9 @@ struct AgendaProjectDetailView: View {
         }
         .background(AgendaPalette.background)
         .navigationTitle(card.project.name)
+        .sheet(isPresented: $showingMeetings) {
+            MeetingsHomeView(preselectedProjectID: card.project.id)
+        }
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(hasUnsavedNewTodo)
         .toolbar {

@@ -1,0 +1,528 @@
+import AgendaMeetingCore
+import AgendaMeetingPipeline
+import AgendaSyncCore
+import CloudKit
+import Foundation
+import UIKit
+
+/// User settings for meetings.
+struct MeetingSettings: Codable, Equatable {
+    /// How the owner appears in transcripts ("Me", or their first name).
+    var ownerLabel = "Me"
+    var localeIdentifier = "en_US"
+    /// Send the compressed audio along with the transcript.
+    var sendAudio = true
+    /// Send to the Mac as soon as processing finishes (when a project is set).
+    var sendAutomatically = true
+    var twoSpeakerRefinement: TwoSpeakerRefinement = .auto
+
+    static let storageKey = "agenda.meetings.settings"
+
+    static func load() -> MeetingSettings {
+        guard
+            let data = UserDefaults.standard.data(forKey: storageKey),
+            let settings = try? JSONDecoder().decode(MeetingSettings.self, from: data)
+        else { return MeetingSettings() }
+        return settings
+    }
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) {
+            UserDefaults.standard.set(data, forKey: Self.storageKey)
+        }
+    }
+}
+
+/// The meetings on this iPhone and everything that happens to them after
+/// recording: transcription, speaker separation, edits, and sending to the
+/// Mac.
+@MainActor
+final class MeetingLibrary: ObservableObject {
+    struct Progress: Equatable {
+        var meetingID: String
+        var stage: String
+        var fraction: Double
+    }
+
+    @Published private(set) var meetings: [StoredMeeting] = []
+    @Published private(set) var progress: Progress?
+    @Published var settings = MeetingSettings.load() {
+        didSet { settings.save() }
+    }
+    @Published private(set) var voiceProfile: MeetingVoiceProfile? = MeetingFiles.loadProfile()
+    @Published private(set) var speakerModelsInstalled = MeetingDiarizer.modelsLookInstalled()
+    @Published var lastError: String?
+
+    let diarizer = MeetingDiarizer()
+    private lazy var processor = MeetingProcessor(diarizer: diarizer)
+    private var queueTask: Task<Void, Never>?
+    private let cloud = MeetingCloudSender()
+
+    init() {
+        reload()
+        recoverInterruptedWork()
+    }
+
+    func reload() {
+        meetings = MeetingFiles.loadAll()
+    }
+
+    func meeting(_ id: String) -> StoredMeeting? {
+        meetings.first { $0.id == id }
+    }
+
+    // MARK: Lifecycle of a recording
+
+    /// Creates the meeting record and returns where to record its audio.
+    func beginRecording(
+        title: String,
+        projectStableID: String?,
+        projectName: String?,
+        attendees: [String],
+        expectedSpeakers: Int?
+    ) -> (StoredMeeting, URL) {
+        let id = UUID().uuidString
+        let meeting = StoredMeeting(
+            id: id,
+            title: title,
+            startedAt: Date(),
+            durationSeconds: 0,
+            projectStableID: projectStableID,
+            projectName: projectName,
+            attendees: attendees,
+            expectedSpeakers: expectedSpeakers,
+            bookmarks: [],
+            notes: "",
+            phase: .recording,
+            workingAudioFile: "recording.wav",
+            revision: 1,
+            upload: .init()
+        )
+        save(meeting)
+        return (meeting, MeetingFiles.folder(id).appendingPathComponent("recording.wav"))
+    }
+
+    func finishRecording(_ id: String, duration: TimeInterval, bookmarks: [MeetingBookmark], notes: String) {
+        guard var meeting = meeting(id) else { return }
+        meeting.durationSeconds = duration
+        meeting.bookmarks = bookmarks
+        meeting.notes = notes
+        meeting.phase = .recorded
+        save(meeting)
+        startQueue()
+    }
+
+    /// Updates metadata while recording (title, notes typed during the
+    /// meeting) without touching the phase.
+    func updateDraft(_ id: String, mutate: (inout StoredMeeting) -> Void) {
+        guard var meeting = meeting(id) else { return }
+        mutate(&meeting)
+        save(meeting)
+    }
+
+    /// Recordings left in `.recording` by a crash are repaired and queued;
+    /// processing that was cut off restarts.
+    private func recoverInterruptedWork() {
+        for var meeting in meetings {
+            switch meeting.phase {
+            case .recording:
+                if let url = MeetingFiles.url(meeting, file: meeting.workingAudioFile),
+                   let seconds = MeetingWAVRepair.repair(url), seconds > 1 {
+                    meeting.durationSeconds = seconds
+                    meeting.phase = .recorded
+                    meeting.notes += meeting.notes.isEmpty ? "" : "\n"
+                    meeting.notes += "(Recording was cut off at \(MeetingMarkdown.timestamp(seconds)) when the app stopped.)"
+                } else {
+                    meeting.phase = .failed
+                    meeting.failure = "The app stopped while recording and the audio couldn't be recovered."
+                }
+                save(meeting)
+            case .transcribing, .separatingSpeakers:
+                meeting.phase = .recorded
+                save(meeting)
+            default:
+                break
+            }
+        }
+        startQueue()
+    }
+
+    // MARK: Processing
+
+    func startQueue() {
+        guard queueTask == nil else { return }
+        queueTask = Task { [weak self] in
+            while let self, let next = self.meetings.last(where: { $0.phase == .recorded }) {
+                await self.process(next.id)
+            }
+            self?.queueTask = nil
+            self?.progress = nil
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+    }
+
+    func retry(_ id: String) {
+        guard var meeting = meeting(id) else { return }
+        meeting.phase = meeting.artifacts == nil ? .recorded : .ready
+        meeting.failure = nil
+        save(meeting)
+        if meeting.phase == .recorded { startQueue() }
+    }
+
+    private func request(for meeting: StoredMeeting, audio: URL) -> MeetingProcessingRequest {
+        MeetingProcessingRequest(
+            meetingID: meeting.id,
+            audioURL: audio,
+            title: meeting.displayTitle,
+            startedAt: meeting.startedAt,
+            durationSeconds: meeting.durationSeconds,
+            projectStableID: meeting.projectStableID,
+            projectName: meeting.projectName,
+            attendees: meeting.attendees,
+            expectedSpeakers: meeting.expectedSpeakers,
+            ownerLabel: settings.ownerLabel,
+            ownerProfile: voiceProfile,
+            bookmarks: meeting.bookmarks,
+            notes: meeting.notes,
+            locale: Locale(identifier: settings.localeIdentifier),
+            twoSpeakerRefinement: settings.twoSpeakerRefinement
+        )
+    }
+
+    private func process(_ id: String) async {
+        guard var meeting = meeting(id) else { return }
+        guard let audio = MeetingFiles.url(meeting, file: meeting.workingAudioFile),
+              FileManager.default.fileExists(atPath: audio.path)
+        else {
+            meeting.phase = .failed
+            meeting.failure = "The recording is missing."
+            save(meeting)
+            return
+        }
+        // Keep the phone awake while the models run; a 1-hour meeting
+        // takes a few minutes. If the app is backgrounded anyway, the work
+        // restarts on the next launch.
+        UIApplication.shared.isIdleTimerDisabled = true
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Meeting transcription")
+        defer { UIApplication.shared.endBackgroundTask(background) }
+
+        let request = request(for: meeting, audio: audio)
+        let report: MeetingProcessor.Progress = { [weak self] stage, fraction in
+            Task { @MainActor in
+                self?.progress = Progress(meetingID: id, stage: stage.rawValue, fraction: fraction)
+            }
+        }
+        do {
+            meeting.phase = .transcribing
+            save(meeting)
+            var artifacts = try await processor.transcribe(request, progress: report)
+            meeting.artifacts = artifacts
+            meeting.phase = .separatingSpeakers
+            save(meeting)
+            artifacts = await processor.separateSpeakers(request, artifacts: artifacts, progress: report)
+            self.speakerModelsInstalled = MeetingDiarizer.modelsLookInstalled()
+            guard var latest = self.meeting(id) else { return }
+            latest.artifacts = artifacts
+            latest.transcript = MeetingProcessor.assemble(self.request(for: latest, audio: audio), artifacts: artifacts)
+            latest.phase = .ready
+            latest.failure = nil
+            latest.revision += latest.upload.revisionSent > 0 ? 1 : 0
+            progress = Progress(meetingID: id, stage: "Compressing audio", fraction: 0.5)
+            let archive = MeetingFiles.folder(id).appendingPathComponent("audio.m4a")
+            do {
+                try MeetingAudioCompressor.compress(wav: audio, to: archive)
+                latest.archiveAudioFile = "audio.m4a"
+            } catch {
+                latest.archiveAudioFile = nil
+            }
+            save(latest)
+            if settings.sendAutomatically, latest.projectStableID != nil {
+                await send(id)
+            }
+        } catch {
+            guard var latest = self.meeting(id) else { return }
+            latest.phase = .failed
+            latest.failure = error.localizedDescription
+            save(latest)
+        }
+    }
+
+    /// Re-runs speaker separation (e.g. after changing one-on-one/group or
+    /// recording a voice profile). Discards hand edits to speakers.
+    func redoSpeakers(_ id: String, expectedSpeakers: Int?) async {
+        guard var meeting = meeting(id), let artifacts = meeting.artifacts,
+              let audio = MeetingFiles.url(meeting, file: meeting.workingAudioFile)
+        else { return }
+        meeting.expectedSpeakers = expectedSpeakers
+        meeting.phase = .separatingSpeakers
+        save(meeting)
+        let request = request(for: meeting, audio: audio)
+        let updated = await processor.separateSpeakers(request, artifacts: artifacts) { [weak self] stage, fraction in
+            Task { @MainActor in
+                self?.progress = Progress(meetingID: id, stage: stage.rawValue, fraction: fraction)
+            }
+        }
+        progress = nil
+        guard var latest = self.meeting(id) else { return }
+        latest.artifacts = updated
+        latest.transcript = MeetingProcessor.assemble(self.request(for: latest, audio: audio), artifacts: updated)
+        latest.phase = .ready
+        latest.revision += 1
+        save(latest)
+    }
+
+    /// Re-labels speakers with the current voice profile and names, keeping
+    /// the diarization (fast, no models).
+    func relabel(_ id: String) {
+        guard var meeting = meeting(id), let artifacts = meeting.artifacts,
+              let audio = MeetingFiles.url(meeting, file: meeting.workingAudioFile)
+        else { return }
+        let fresh = MeetingProcessor.assemble(request(for: meeting, audio: audio), artifacts: artifacts)
+        meeting.transcript = fresh
+        meeting.revision += 1
+        save(meeting)
+    }
+
+    // MARK: Editing
+
+    func edit(_ id: String, mutate: (inout StoredMeeting) -> Void) {
+        guard var meeting = meeting(id) else { return }
+        mutate(&meeting)
+        if var transcript = meeting.transcript {
+            transcript.title = meeting.displayTitle
+            transcript.notes = meeting.notes
+            transcript.attendees = meeting.attendees
+            transcript.projectStableID = meeting.projectStableID
+            transcript.projectName = meeting.projectName
+            transcript.bookmarks = meeting.bookmarks
+            meeting.transcript = transcript
+        }
+        meeting.revision += 1
+        save(meeting)
+    }
+
+    func editTranscript(_ id: String, mutate: (inout MeetingTranscript) -> Void) {
+        edit(id) { meeting in
+            guard var transcript = meeting.transcript else { return }
+            mutate(&transcript)
+            meeting.transcript = transcript
+        }
+    }
+
+    func delete(_ id: String) {
+        MeetingFiles.delete(id)
+        meetings.removeAll { $0.id == id }
+    }
+
+    // MARK: Voice profile
+
+    func setVoiceProfile(_ profile: MeetingVoiceProfile?) {
+        voiceProfile = profile
+        MeetingFiles.saveProfile(profile)
+    }
+
+    /// Builds (or extends) the voice profile from an enrolment recording.
+    func enroll(from url: URL, addToExisting: Bool) async throws {
+        let sample = try await diarizer.voiceEmbedding(fileURL: url)
+        speakerModelsInstalled = MeetingDiarizer.modelsLookInstalled()
+        if addToExisting, var profile = voiceProfile, profile.embedding.count == sample.embedding.count {
+            profile.absorb(sample.embedding, speechSeconds: sample.speechSeconds)
+            setVoiceProfile(profile)
+        } else {
+            setVoiceProfile(MeetingVoiceProfile(
+                name: settings.ownerLabel,
+                embedding: sample.embedding,
+                speechSeconds: sample.speechSeconds,
+                engine: MeetingDiarizer.engineName
+            ))
+        }
+    }
+
+    /// Marks a speaker as the owner and teaches the voice profile from
+    /// their voice in this meeting.
+    func confirmOwner(_ id: String, speakerKey: String, learn: Bool) {
+        guard let meeting = meeting(id) else { return }
+        editTranscript(id) { $0.setOwner(speakerKey, ownerLabel: settings.ownerLabel) }
+        guard
+            learn,
+            let embedding = meeting.artifacts?.diarization?.clusterEmbeddings[speakerKey]
+        else { return }
+        let seconds = meeting.transcript?.speaker(speakerKey)?.speakingSeconds ?? 30
+        if var profile = voiceProfile, profile.embedding.count == embedding.count {
+            profile.absorb(embedding, speechSeconds: seconds)
+            setVoiceProfile(profile)
+        } else {
+            setVoiceProfile(MeetingVoiceProfile(
+                name: settings.ownerLabel,
+                embedding: embedding,
+                speechSeconds: seconds,
+                engine: MeetingDiarizer.engineName
+            ))
+        }
+    }
+
+    func prepareSpeakerModels() async throws {
+        try await diarizer.prepare()
+        speakerModelsInstalled = MeetingDiarizer.modelsLookInstalled()
+    }
+
+    // MARK: Sending to the Mac
+
+    var cloudAvailable: Bool { cloud.isEnabled }
+
+    func send(_ id: String) async {
+        guard var meeting = meeting(id), let transcript = meeting.transcript else { return }
+        guard meeting.projectStableID != nil else {
+            meeting.upload.sendError = "Choose a project first."
+            save(meeting)
+            return
+        }
+        progress = Progress(meetingID: id, stage: "Sending to your Mac", fraction: 0.2)
+        defer { if progress?.meetingID == id { progress = nil } }
+        let markdown = MeetingMarkdown.render(transcript)
+        let folder = MeetingFiles.folder(id)
+        let audio = settings.sendAudio && !meeting.upload.audioFiledOnMac
+            ? MeetingFiles.url(meeting, file: meeting.archiveAudioFile)
+            : nil
+        do {
+            let status = try await cloud.send(
+                transcript: transcript,
+                markdown: markdown,
+                revision: meeting.revision,
+                folder: folder,
+                audioURL: audio
+            )
+            guard var latest = self.meeting(id) else { return }
+            latest.upload.revisionSent = max(latest.upload.revisionSent, meeting.revision)
+            latest.upload.lastSentAt = Date()
+            latest.upload.sendError = nil
+            apply(status, to: &latest)
+            save(latest)
+        } catch {
+            guard var latest = self.meeting(id) else { return }
+            latest.upload.sendError = MeetingCloudSender.describe(error)
+            save(latest)
+        }
+    }
+
+    /// Asks iCloud whether the Mac has filed sent meetings yet.
+    func refreshFilingStatus() async {
+        guard cloud.isEnabled else { return }
+        for meeting in meetings where meeting.upload.revisionSent > 0 && !meeting.isFiled {
+            if let status = try? await cloud.status(meetingID: meeting.id),
+               var latest = self.meeting(meeting.id) {
+                apply(status, to: &latest)
+                save(latest)
+            }
+        }
+        // Anything waiting to go (sent while offline, or edited since).
+        for meeting in meetings where meeting.needsSending && settings.sendAutomatically {
+            await send(meeting.id)
+        }
+    }
+
+    private func apply(_ status: MeetingCloudRecord.FilingStatus?, to meeting: inout StoredMeeting) {
+        guard let status else { return }
+        meeting.upload.filedRevision = status.filedRevision
+        meeting.upload.filedAt = status.filedAt
+        meeting.upload.filedPath = status.filedPath
+        meeting.upload.macError = status.error
+        meeting.upload.audioFiledOnMac = meeting.upload.audioFiledOnMac || status.audioFiled
+    }
+
+    private func save(_ meeting: StoredMeeting) {
+        do {
+            try MeetingFiles.save(meeting)
+        } catch {
+            lastError = "Couldn't save the meeting: \(error.localizedDescription)"
+        }
+        if let index = meetings.firstIndex(where: { $0.id == meeting.id }) {
+            meetings[index] = meeting
+        } else {
+            meetings.insert(meeting, at: 0)
+        }
+    }
+}
+
+/// Saves meeting records to the `AgendaMeetings` zone of the private
+/// iCloud database. See `MeetingCloudRecord` for why this zone and these
+/// records are never deleted.
+final class MeetingCloudSender: @unchecked Sendable {
+    // Created on first use: CKContainer traps in builds without the iCloud
+    // entitlement (tests, unsigned simulator runs).
+    private lazy var database = CKContainer(identifier: agendaCloudContainerIdentifier).privateCloudDatabase
+    private var zoneReady = false
+
+    var isEnabled: Bool {
+        ProcessInfo.processInfo.environment["AGENDA_DISABLE_CLOUDKIT"] != "1"
+    }
+
+    private func ensureZone() async throws {
+        guard !zoneReady else { return }
+        _ = try await database.modifyRecordZones(
+            saving: [CKRecordZone(zoneID: MeetingCloudRecord.zoneID)],
+            deleting: []
+        )
+        zoneReady = true
+    }
+
+    func send(
+        transcript: MeetingTranscript,
+        markdown: String,
+        revision: Int,
+        folder: URL,
+        audioURL: URL?
+    ) async throws -> MeetingCloudRecord.FilingStatus? {
+        guard isEnabled else { throw CKError(.notAuthenticated) }
+        try await ensureZone()
+        let payloadURL = folder.appendingPathComponent("payload.json")
+        let payload = MeetingCloudRecord.Payload(transcript: transcript, markdown: markdown)
+        try MeetingCloudRecord.encoder().encode(payload).write(to: payloadURL, options: .atomic)
+
+        let recordID = MeetingCloudRecord.recordID(meetingID: transcript.meetingID)
+        let record: CKRecord
+        do {
+            record = try await database.record(for: recordID)
+        } catch let error as CKError where error.code == .unknownItem {
+            record = CKRecord(recordType: MeetingCloudRecord.recordType, recordID: recordID)
+        }
+        let audioAlreadyFiled = record[MeetingCloudRecord.audioFiledKey] as? Int == 1
+        MeetingCloudRecord.populate(
+            record,
+            transcript: transcript,
+            revision: revision,
+            payloadURL: payloadURL,
+            audioURL: audioAlreadyFiled ? nil : audioURL
+        )
+        let result = try await database.modifyRecords(
+            saving: [record],
+            deleting: [],
+            savePolicy: .changedKeys
+        )
+        if case .failure(let error)? = result.saveResults[recordID] {
+            throw error
+        }
+        return MeetingCloudRecord.filingStatus(record)
+    }
+
+    func status(meetingID: String) async throws -> MeetingCloudRecord.FilingStatus {
+        let record = try await database.record(for: MeetingCloudRecord.recordID(meetingID: meetingID))
+        return MeetingCloudRecord.filingStatus(record)
+    }
+
+    static func describe(_ error: Error) -> String {
+        if let ck = error as? CKError {
+            switch ck.code {
+            case .notAuthenticated:
+                return "Not signed in to iCloud on this iPhone."
+            case .networkUnavailable, .networkFailure:
+                return "No connection; it will be sent when you're back online."
+            case .quotaExceeded:
+                return "iCloud storage is full. Turn off \"Send audio\" in Meeting settings, or free some space."
+            default:
+                return ck.localizedDescription
+            }
+        }
+        return error.localizedDescription
+    }
+}

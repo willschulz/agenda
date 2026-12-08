@@ -181,6 +181,9 @@ static/                 The single-file web UI (vanilla HTML/CSS/JS, no build)
 tests/                  Python tests (unittest)
 mac/Agenda/             Native macOS app (SwiftUI + SwiftPM), packaging scripts
 apple/AgendaSyncCore/   Swift package shared by the Mac and iOS sync code
+apple/AgendaMeetingCore/      Meeting transcript model, speaker alignment, Markdown, iCloud record
+apple/AgendaMeetingPipeline/  On-device transcription + speaker separation (iOS; harness for Mac)
+meetings.py             Files iPhone meeting transcripts into project folders
 ios/                    iOS companion app (XcodeGen project)
 agent-integration/      Claude Code / Cursor setup guides, API reference, rules
 public-release/         Files published to the agenda-releases repository
@@ -369,6 +372,15 @@ and the iCloud container (in `project.yml`, the entitlements, and
 Developer account owns. Unit tests run with `AGENDA_DISABLE_CLOUDKIT=1` and
 don't need iCloud. TestFlight distribution notes for the official build are
 in [`ios/TESTFLIGHT.md`](ios/TESTFLIGHT.md).
+
+### Meeting transcripts
+
+The iOS app records in-person meetings, transcribes them on the device, works
+out who spoke when (and which voice is yours, from a short voice sample), and
+sends the transcript to Agenda for Mac, which files it in the project's
+`meetings/` folder and adds a project note. Nothing is sent to a transcription
+service. See [`ios/MEETINGS.md`](ios/MEETINGS.md) for how it works, where
+files go, and how to test it.
 
 ## Backups and restore
 

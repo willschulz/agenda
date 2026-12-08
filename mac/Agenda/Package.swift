@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v13)],
     dependencies: [
         .package(path: "../../apple/AgendaSyncCore"),
+        .package(path: "../../apple/AgendaMeetingCore"),
         .package(
             url: "https://github.com/sparkle-project/Sparkle",
             exact: "2.9.5"
@@ -25,6 +26,7 @@ let package = Package(
             name: "Agenda",
             dependencies: [
                 .product(name: "AgendaSyncCore", package: "AgendaSyncCore"),
+                .product(name: "AgendaMeetingCore", package: "AgendaMeetingCore"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             path: "Sources/Agenda",
