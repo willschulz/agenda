@@ -1,0 +1,123 @@
+import XCTest
+
+/// The Meetings screen: Record first, optional details, past meetings below.
+final class MeetingsUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
+        app.launchArguments += [
+            "-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES",
+            "-AgendaOpenMeetings", "YES", "-AgendaResetMeetings", "YES",
+            "-AgendaMeetingSamples", "YES",
+        ]
+        app.launch()
+        XCTAssertTrue(app.buttons["record-meeting"].waitForExistence(timeout: 10))
+    }
+
+    func testRecordComesFirstAndPastMeetingsFollow() {
+        let record = app.buttons["record-meeting"]
+        XCTAssertTrue(record.isHittable)
+        let summary = app.staticTexts["record-summary"]
+        XCTAssertTrue(summary.label.hasPrefix("Meeting "))
+        shot("home")
+        // Past meetings sit below the fold, under Record and the details.
+        let past = app.staticTexts["Weekly sync"]
+        XCTAssertFalse(past.exists && past.isHittable)
+        app.swipeUp()
+        XCTAssertTrue(past.waitForExistence(timeout: 3))
+    }
+
+    func testPillsAndNamesFillTheDetails() {
+        // Most frequent earlier participants come first.
+        let alex = app.buttons["person-Alex"]
+        XCTAssertTrue(alex.exists)
+        alex.tap()
+        XCTAssertEqual(alex.value as? String, "In this meeting")
+        XCTAssertEqual(app.staticTexts["record-summary"].label, "Meeting with Alex")
+
+        let field = app.textFields["meeting-add-person"]
+        field.tap()
+        field.typeText("Robin\n")
+        XCTAssertTrue(app.buttons["person-Robin"].waitForExistence(timeout: 2))
+        XCTAssertEqual(app.staticTexts["record-summary"].label, "Meeting with Alex, Robin")
+        // Two other people: no longer a one-on-one.
+        XCTAssertEqual(app.switches["meeting-one-on-one"].value as? String, "0")
+
+        alex.tap()
+        XCTAssertEqual(app.staticTexts["record-summary"].label, "Meeting with Robin")
+
+        let title = app.textFields["meeting-title"]
+        title.tap()
+        title.typeText("Budget check-in")
+        XCTAssertEqual(app.staticTexts["record-summary"].label, "Budget check-in")
+        shot("details")
+    }
+
+    func testParticipantsCanBeAddedAfterwards() {
+        app.swipeUp()
+        let past = app.staticTexts["Weekly sync"]
+        XCTAssertTrue(past.waitForExistence(timeout: 3))
+        past.tap()
+        let people = app.buttons["meeting-participants"]
+        XCTAssertTrue(people.waitForExistence(timeout: 3))
+        people.tap()
+        let jordan = app.buttons["person-Jordan"]
+        XCTAssertTrue(jordan.waitForExistence(timeout: 3))
+        jordan.tap()
+        shot("participants-after")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(waitFor(people, labelContains: "Jordan"))
+    }
+
+    func testRecordStartsAtOnceAndDetailsCanBeAddedWhileRecording() {
+        addUIInterruptionMonitor(withDescription: "Microphone") { alert in
+            let allow = alert.buttons["Allow"]
+            guard allow.exists else { return false }
+            allow.tap()
+            return true
+        }
+        app.buttons["record-meeting"].tap()
+        // A harmless tap (top edge) lets the monitor answer a permission alert.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+        let details = app.buttons["recording-details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        XCTAssertTrue(details.label.contains("Add details"))
+        details.tap()
+        let sheet = app.collectionViews["details-sheet"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+        let sam = sheet.buttons["person-Sam"]
+        XCTAssertTrue(sam.waitForExistence(timeout: 3))
+        XCTAssertTrue(XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "hittable == true"), object: sam)], timeout: 5) == .completed)
+        sam.tap()
+        shot("recording-details")
+        app.buttons["details-done"].tap()
+        XCTAssertTrue(waitFor(details, labelContains: "Sam"))
+        XCTAssertTrue(app.staticTexts["Meeting with Sam"].waitForExistence(timeout: 3))
+        shot("recording")
+    }
+
+    private func waitFor(_ element: XCUIElement, labelContains part: String) -> Bool {
+        let predicate = NSPredicate(format: "label CONTAINS %@", part)
+        return XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: predicate, object: element)],
+            timeout: 5
+        ) == .completed
+    }
+
+    private func shot(_ name: String) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let folder = ProcessInfo.processInfo.environment["AGENDA_UITEST_SHOTS"] {
+            let url = URL(fileURLWithPath: folder)
+                .appendingPathComponent("\(String(describing: type(of: self)))-\(name).png")
+            try? screenshot.pngRepresentation.write(to: url)
+        }
+    }
+}
