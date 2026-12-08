@@ -43,6 +43,16 @@ _RUNNING_PATCH = re.compile(
     r"|[\"']?running[\"']?\s*:\s*true[^\n]{0,400}?/api/todos/(\d+)\b"
 )
 _COPY_BLOCK_TODO = re.compile(r"^\s*[\"']?todo_id[\"']?\s*[:=]\s*(\d+)\b", re.M)
+#   - Agenda's MCP server confirming that it set `running` (start_work, or
+#     create_todo with start_work). Only the server's own reply counts, and
+#     only when it is the whole tool result, so a passing mention does not.
+_MCP_RUNNING = re.compile(
+    r"\ATodo (\d+) is marked running\.(?: [^\n]*)?\Z"
+    r"|\ACreated todo #(\d+) \"[^\n]*\" \([^\n]*\)\.[^\n]* It is marked running\.\Z"
+)
+# Bump when the marker rules change: the next scan re-reads every log once so
+# earlier sessions get the new markers (ingest is idempotent).
+MARKER_RULES_VERSION = 2
 
 
 # ---------------------------------------------------------------------------
@@ -101,6 +111,25 @@ def _user_texts(content: Any) -> Iterator[str]:
                     yield block["text"]
 
 
+def _tool_result_texts(content: Any) -> Iterator[str]:
+    """Text of each tool result block (a tool's reply to the agent)."""
+    if not isinstance(content, list):
+        return
+    for block in content:
+        if not (isinstance(block, dict) and block.get("type") == "tool_result"):
+            continue
+        if block.get("is_error"):
+            continue
+        inner = block.get("content")
+        if isinstance(inner, str):
+            yield inner.strip()
+        elif isinstance(inner, list):
+            yield "\n".join(
+                b["text"] for b in inner
+                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)
+            ).strip()
+
+
 def _shell_commands(content: Any) -> Iterator[str]:
     """Shell commands the agent actually ran (tool inputs with a `command`).
 
@@ -126,6 +155,10 @@ def _markers_from(content: Any, role: str) -> list[tuple[int, str]]:
         for text in _user_texts(content):
             for m in _COPY_BLOCK_TODO.finditer(text):
                 found.append((int(m.group(1)), "copy_block"))
+        for text in _tool_result_texts(content):
+            m = _MCP_RUNNING.match(text)
+            if m:
+                found.append((int(m.group(1) or m.group(2)), "running"))
     return found
 
 
@@ -174,6 +207,9 @@ def collect_claude_code(
     the same usage; the event_key collapses them.
     """
     root = root or claude_code_root()
+    if state.get("marker_rules", 1) < MARKER_RULES_VERSION:
+        state.pop(SOURCE_CLAUDE_CODE, None)  # re-read everything once
+    state["marker_rules"] = MARKER_RULES_VERSION
     files_state = state.setdefault(SOURCE_CLAUDE_CODE, {})
     events: dict[str, dict[str, Any]] = {}
     sessions: dict[str, dict[str, Any]] = {}

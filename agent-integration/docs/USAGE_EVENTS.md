@@ -88,7 +88,11 @@ Claude Code's `settings.json` if you want older history available.
 - `markers` link a session to an Agenda todo. `kind` is `running` (an agent
   set the todo's `running` flag), `copy_block` (a structured todo context
   block with ids was pasted in), or `manual`. Only these strong signals
-  count; a todo id that merely appears in output is not a marker.
+  count; a todo id that merely appears in output is not a marker. In Claude
+  Code logs, Agenda finds `running` both in local API calls the agent ran and
+  in the Agenda MCP server's confirmation (`start_work`, or `create_todo`
+  with `start_work`). When these rules change, the next scan re-reads the
+  logs once so earlier sessions are attributed too.
 
 ## How usage is attributed to projects
 
