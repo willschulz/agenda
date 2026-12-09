@@ -16,4 +16,4 @@ DD="${TMPDIR:-/tmp}/agenda-ios-device"
 xcodebuild -project AgendaMobile.xcodeproj -scheme AgendaMobile -configuration Debug \
     -destination "generic/platform=iOS" -derivedDataPath "$DD" -allowProvisioningUpdates build
 xcrun devicectl device install app --device "$DEVICE" "$DD/Build/Products/Debug-iphoneos/Agenda.app"
-echo "Installed. Open Agenda on the phone; tap … at the top right for Meetings, Search, AI usage and Sync."
+echo "Installed. Open Agenda on the phone; tap … at the top right for Meetings, Search, AI usage and Settings."

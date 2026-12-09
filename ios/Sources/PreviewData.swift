@@ -117,7 +117,7 @@ enum AgendaPreviewData {
              notes: ["Conflicts resolve on the Mac; the phone shows them as Needs Review."]),
         todo("agenda-3", "agenda", "Conflict and deletion safety", parent: "agenda-2", effort: 5, order: 0),
         todo("agenda-4", "agenda", "Held-deletion review sheet", parent: "agenda-2", effort: 2, order: 10,
-             completedMinutesAgo: 40),
+             completedMinutesAgo: min(40, minutesIntoToday)),
         todo("agenda-5", "agenda", "Offline queue retry backoff", parent: "agenda-2", effort: 3, order: 20),
         todo("agenda-6", "agenda", "Write the release notes", effort: 1, order: 20, deadline: deadline(in: 1)),
         todo("agenda-7", "agenda", "Try a calendar view", forLater: true, effort: 5, order: 0),
@@ -164,17 +164,33 @@ enum AgendaPreviewData {
         var values = pattern.enumerated().map { index, item in
             todo("done-\(index)", item.project, "Finished task \(index + 1)",
                  effort: item.effort, order: 1000 + index,
-                 completedMinutesAgo: item.day * 24 * 60 + 60)
+                 completedMinutesAgo: minutesAgo(day: item.day))
         }
         values.append(todo("done-parent", "tool", "Ship the coding manual", effort: 3, order: 2000,
-                           completedMinutesAgo: 2 * 24 * 60 + 30))
+                           completedMinutesAgo: minutesAgo(day: 2)))
         for child in 0..<4 {
             values.append(todo("done-parent-\(child)", "tool", "Manual chapter \(child + 1)",
                                parent: "done-parent", effort: 1, order: child,
-                               completedMinutesAgo: 2 * 24 * 60 + 90))
+                               completedMinutesAgo: minutesAgo(day: 2, earlier: 60)))
         }
         return values
     }()
+
+    /// Minutes since noon `day` days ago (less `earlier` minutes), so each
+    /// finished task lands on its intended day whatever the time now. Counting
+    /// back from now put a parent and its sub-tasks on different days just
+    /// after midnight.
+    /// Minutes since midnight, so "finished today" stays today just after midnight.
+    private static var minutesIntoToday: Int {
+        Int(Date().timeIntervalSince(Calendar.current.startOfDay(for: Date())) / 60)
+    }
+
+    private static func minutesAgo(day: Int, earlier: Int = 0) -> Int {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let noon = calendar.date(byAdding: DateComponents(day: -day, hour: 12, minute: -earlier), to: today) ?? today
+        return max(0, Int(Date().timeIntervalSince(noon) / 60))
+    }
 
     private static func dayKey(_ date: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
