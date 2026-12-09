@@ -31,7 +31,10 @@ final class MeetingDeviceLink: ObservableObject {
     private var watchTask: Task<Void, Never>?
 
     var isEnabled: Bool {
+        // The preview board never syncs (and simulator previews are
+        // usually unsigned, where CKContainer traps).
         ProcessInfo.processInfo.environment["AGENDA_DISABLE_CLOUDKIT"] != "1"
+            && !AgendaPreviewData.isEnabled
     }
 
     // MARK: Recording on this iPhone
