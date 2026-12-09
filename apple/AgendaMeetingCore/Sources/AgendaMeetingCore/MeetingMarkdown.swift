@@ -43,6 +43,10 @@ public enum MeetingMarkdown {
         }
         lines.append("- **Transcribed on device:** \(engine)")
         lines.append("- **Meeting ID:** `\(transcript.meetingID)`")
+        if let session = transcript.sessionID {
+            // Other devices' recordings of this meeting share it.
+            lines.append("- **Recording session:** `\(session)`")
+        }
         lines.append("")
         lines.append("> Speaker labels and words are automatic. Names, jargon and numbers may be wrong; check anything you act on against the audio.")
         for warning in transcript.warnings {

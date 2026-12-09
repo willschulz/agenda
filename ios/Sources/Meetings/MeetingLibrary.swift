@@ -57,10 +57,14 @@ final class MeetingLibrary: ObservableObject {
     private lazy var processor = MeetingProcessor(diarizer: diarizer)
     private var queueTask: Task<Void, Never>?
     private let cloud = MeetingCloudSender()
+    /// Recording together with the user's other devices, and their shared
+    /// voice profile.
+    let link = MeetingDeviceLink()
 
     init() {
         reload()
         recoverInterruptedWork()
+        Task { await syncVoiceProfile() }
     }
 
     func reload() {
@@ -79,10 +83,12 @@ final class MeetingLibrary: ObservableObject {
         projectStableID: String?,
         projectName: String?,
         attendees: [String],
-        expectedSpeakers: Int?
+        expectedSpeakers: Int?,
+        live: Bool = false,
+        joiningSession: String? = nil
     ) -> (StoredMeeting, URL) {
         let id = UUID().uuidString
-        let meeting = StoredMeeting(
+        var meeting = StoredMeeting(
             id: id,
             title: title,
             startedAt: Date(),
@@ -98,11 +104,17 @@ final class MeetingLibrary: ObservableObject {
             revision: 1,
             upload: .init()
         )
+        if live {
+            // A live recording gets a session other devices can join.
+            meeting.sessionID = joiningSession ?? UUID().uuidString
+        }
         save(meeting)
+        if live { link.recordingStarted(meeting) }
         return (meeting, MeetingFiles.folder(id).appendingPathComponent("recording.wav"))
     }
 
     func finishRecording(_ id: String, duration: TimeInterval, bookmarks: [MeetingBookmark], notes: String) {
+        link.recordingStopped()
         guard var meeting = meeting(id) else { return }
         meeting.durationSeconds = duration
         meeting.bookmarks = bookmarks
@@ -170,7 +182,7 @@ final class MeetingLibrary: ObservableObject {
     }
 
     private func request(for meeting: StoredMeeting, audio: URL) -> MeetingProcessingRequest {
-        MeetingProcessingRequest(
+        var request = MeetingProcessingRequest(
             meetingID: meeting.id,
             audioURL: audio,
             title: meeting.displayTitle,
@@ -187,6 +199,9 @@ final class MeetingLibrary: ObservableObject {
             locale: Locale(identifier: settings.localeIdentifier),
             twoSpeakerRefinement: settings.twoSpeakerRefinement
         )
+        request.sessionID = meeting.sessionID
+        request.recordedOn = "iphone"
+        return request
     }
 
     private func process(_ id: String) async {
@@ -329,6 +344,16 @@ final class MeetingLibrary: ObservableObject {
     func setVoiceProfile(_ profile: MeetingVoiceProfile?) {
         voiceProfile = profile
         MeetingFiles.saveProfile(profile)
+        if profile != nil { Task { await syncVoiceProfile() } }
+    }
+
+    /// Shares the voice profile with the user's Mac: the newer of this
+    /// iPhone's and iCloud's wins on both.
+    func syncVoiceProfile() async {
+        if let newer = await link.syncVoiceProfile(voiceProfile) {
+            voiceProfile = newer
+            MeetingFiles.saveProfile(newer)
+        }
     }
 
     /// Builds (or extends) the voice profile from an enrolment recording.

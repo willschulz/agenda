@@ -80,7 +80,7 @@ case "process":
     } catch {
         fail("couldn't read the job: \(error.localizedDescription)")
     }
-    let request = MeetingProcessingRequest(
+    var request = MeetingProcessingRequest(
         meetingID: job.meetingID,
         audioURL: URL(fileURLWithPath: job.audioPath),
         title: job.title,
@@ -96,6 +96,8 @@ case "process":
         notes: job.notes,
         locale: Locale(identifier: job.localeIdentifier)
     )
+    request.sessionID = job.sessionID
+    request.recordedOn = "mac"
     let processor = MeetingProcessor()
     let progress: MeetingProcessor.Progress = { stage, fraction in
         emit(MeetingHelperEvent(kind: "progress", stage: stage.rawValue, fraction: fraction))

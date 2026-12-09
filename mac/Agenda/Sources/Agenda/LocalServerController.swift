@@ -74,7 +74,7 @@ final class LocalServerController: ObservableObject {
         Task { await inbox.start() }
     }
 
-    private static func hasAgendaCloudKitEntitlement() -> Bool {
+    static func hasAgendaCloudKitEntitlement() -> Bool {
         guard
             let task = SecTaskCreateFromSelf(nil),
             let value = SecTaskCopyValueForEntitlement(

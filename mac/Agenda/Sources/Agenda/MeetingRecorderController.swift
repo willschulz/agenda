@@ -1,4 +1,5 @@
 import AgendaMeetingCore
+import AgendaSyncCore
 import AppKit
 import Foundation
 
@@ -22,6 +23,7 @@ final class MeetingRecorderController: ObservableObject {
     struct ProjectChoice: Identifiable, Hashable {
         var id: Int
         var name: String
+        var stableID: String?
     }
 
     @Published private(set) var recorderState: RecorderState = .idle
@@ -34,6 +36,9 @@ final class MeetingRecorderController: ObservableObject {
     @Published private(set) var speakerModelsInstalled: Bool?
     @Published private(set) var voiceProfile: MeetingVoiceProfile? = MacRecordingStore.loadProfile()
     @Published var problem: String?
+    /// Recordings running on the user's other devices that this Mac can
+    /// join (iCloud builds only).
+    @Published private(set) var joinable: [MeetingLiveSession] = []
     @Published var enrolling = false
 
     /// Draft fields for the next recording.
@@ -51,6 +56,17 @@ final class MeetingRecorderController: ObservableObject {
     private var timer: Timer?
     private var localAPI: URL?
     private var queueRunning = false
+    private var cloud: MeetingSessionCloud?
+    private var heartbeat: Timer?
+    private var watchTask: Task<Void, Never>?
+    private var watchers = 0
+    private static let deviceIDKey = "meetingDeviceID"
+    let deviceID: String = {
+        if let saved = UserDefaults.standard.string(forKey: deviceIDKey) { return saved }
+        let made = UUID().uuidString
+        UserDefaults.standard.set(made, forKey: deviceIDKey)
+        return made
+    }()
 
     private init() {
         let saved = UserDefaults.standard.string(forKey: Self.ownerNameKey)
@@ -66,6 +82,10 @@ final class MeetingRecorderController: ObservableObject {
     /// by a quit or crash and files anything still waiting.
     func configure(localAPI: URL) {
         self.localAPI = localAPI
+        if cloud == nil, !AgendaRuntime.isSandbox, LocalServerController.hasAgendaCloudKitEntitlement() {
+            cloud = MeetingSessionCloud(containerIdentifier: agendaCloudContainerIdentifier)
+            Task { await syncVoiceProfile() }
+        }
         for var recording in recordings where recording.state == .recording || recording.state == .processing {
             guard current?.id != recording.id else { continue }
             if recording.state == .recording {
@@ -96,14 +116,16 @@ final class MeetingRecorderController: ObservableObject {
         else { return }
         projects = grouped.values.flatMap { $0 }.compactMap { project in
             guard let id = project["id"] as? Int, let name = project["name"] as? String else { return nil }
-            return ProjectChoice(id: id, name: name)
+            return ProjectChoice(id: id, name: name, stableID: project["stable_uuid"] as? String)
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     // MARK: Recording
 
-    func startRecording() async {
+    /// Starts recording; `joining` makes it another device's recording of
+    /// a meeting already being recorded elsewhere.
+    func startRecording(joining: MeetingLiveSession? = nil) async {
         guard recorderState == .idle else { return }
         problem = nil
         guard isSupported else {
@@ -126,6 +148,17 @@ final class MeetingRecorderController: ObservableObject {
             mode: draftMode,
             attendees: draftMode == .justMe ? [] : Self.names(draftAttendees)
         )
+        if let joining {
+            // Same meeting: its title and project unless typed here.
+            if title.isEmpty { recording.title = joining.title }
+            if draftProjectID == nil, let stable = joining.projectStableID,
+               let project = projects.first(where: { $0.stableID == stable }) {
+                recording.projectID = project.id
+                recording.projectName = project.name
+            }
+            if recording.mode == .justMe { recording.mode = .group }
+        }
+        recording.sessionID = joining?.sessionID ?? UUID().uuidString
         do {
             try microphone.start(to: MacRecordingStore.audioURL(id))
         } catch {
@@ -140,6 +173,14 @@ final class MeetingRecorderController: ObservableObject {
         elapsed = 0
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
+        }
+        joinable = []
+        announce(recording, ended: false)
+        heartbeat = Timer.scheduledTimer(withTimeInterval: MeetingLiveSessions.heartbeatInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let current = self.current else { return }
+                self.announce(current, ended: false)
+            }
         }
     }
 
@@ -176,6 +217,9 @@ final class MeetingRecorderController: ObservableObject {
         let duration = microphone.stop()
         timer?.invalidate()
         timer = nil
+        heartbeat?.invalidate()
+        heartbeat = nil
+        announce(recording, ended: true)
         recording.durationSeconds = max(duration, elapsed)
         recording.state = .recorded
         store(recording)
@@ -242,7 +286,8 @@ final class MeetingRecorderController: ObservableObject {
                 localeIdentifier: Locale.current.identifier,
                 outputPath: MacRecordingStore.payloadURL(id).path,
                 artifactsPath: MacRecordingStore.artifactsURL(id).path,
-                reuseArtifacts: FileManager.default.fileExists(atPath: MacRecordingStore.artifactsURL(id).path)
+                reuseArtifacts: FileManager.default.fileExists(atPath: MacRecordingStore.artifactsURL(id).path),
+                sessionID: recording.sessionID
             )
             try MeetingCloudRecord.encoder().encode(job).write(to: MacRecordingStore.jobURL(id), options: .atomic)
             try await MeetingHelperRunner.run(["process", MacRecordingStore.jobURL(id).path]) { event in
@@ -329,11 +374,85 @@ final class MeetingRecorderController: ObservableObject {
             try await MeetingHelperRunner.run(["enroll", clip.path, ownerName.isEmpty ? "Me" : ownerName, out.path]) { _ in }
             _ = try FileManager.default.replaceItemAt(MacRecordingStore.profileURL, withItemAt: out)
             voiceProfile = MacRecordingStore.loadProfile()
+            await syncVoiceProfile()
         } catch {
             _ = recorder.stop()
             problem = "Your voice wasn't saved: \(error.localizedDescription)"
         }
         try? FileManager.default.removeItem(at: clip)
+    }
+
+    // MARK: Several devices
+
+    /// Tells the user's other devices that this Mac is recording (or has
+    /// stopped), so they can offer to join.
+    private func announce(_ recording: MacRecording, ended: Bool) {
+        guard let cloud, let sessionID = recording.sessionID else { return }
+        let entry = MeetingLiveSession(
+            sessionID: sessionID,
+            title: recording.title,
+            projectStableID: projects.first { $0.id == recording.projectID }?.stableID,
+            projectName: recording.projectName,
+            startedAt: recording.startedAt,
+            deviceID: deviceID,
+            deviceName: Host.current().localizedName ?? "Mac",
+            platform: "mac",
+            heartbeatAt: Date(),
+            endedAt: ended ? Date() : nil
+        )
+        Task {
+            do {
+                try await cloud.updateLiveSessions { MeetingLiveSessions.upsert(entry, into: $0) }
+            } catch {
+                NSLog("Agenda meetings: couldn't announce the recording: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    /// The recorder window calls this while it is open: every 15 s it looks
+    /// for recordings on other devices to join.
+    func watchForOtherDevices(_ on: Bool) {
+        watchers += on ? 1 : -1
+        guard cloud != nil else { return }
+        if watchers > 0, watchTask == nil {
+            watchTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.refreshJoinable()
+                    try? await Task.sleep(for: .seconds(15))
+                }
+            }
+        } else if watchers <= 0 {
+            watchers = 0
+            watchTask?.cancel()
+            watchTask = nil
+        }
+    }
+
+    func refreshJoinable() async {
+        guard let cloud, recorderState == .idle else {
+            joinable = []
+            return
+        }
+        let list = (try? await cloud.liveSessions()) ?? []
+        joinable = MeetingLiveSessions.joinable(list, excludingDevice: deviceID)
+    }
+
+    /// Keeps the newer of this Mac's and iCloud's voice profile on both.
+    func syncVoiceProfile() async {
+        guard let cloud else { return }
+        do {
+            let remote = try await cloud.voiceProfile()
+            let keep = MeetingVoiceProfileRecord.newer(voiceProfile, remote)
+            if let keep, keep != remote {
+                _ = try await cloud.saveVoiceProfile(keep)
+            }
+            if let keep, keep != voiceProfile, let data = try? MeetingCloudRecord.encoder().encode(keep) {
+                try data.write(to: MacRecordingStore.profileURL, options: .atomic)
+                voiceProfile = keep
+            }
+        } catch {
+            NSLog("Agenda meetings: voice profile sync failed: %@", error.localizedDescription)
+        }
     }
 
     // MARK: Helpers

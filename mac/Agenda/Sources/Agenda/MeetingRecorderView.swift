@@ -29,12 +29,17 @@ struct MeetingRecorderView: View {
         .padding(20)
         .frame(minWidth: 400, idealWidth: 440, minHeight: 480)
         .task { await controller.refreshProjects() }
+        .onAppear { controller.watchForOtherDevices(true) }
+        .onDisappear { controller.watchForOtherDevices(false) }
     }
 
     // MARK: Before recording
 
     private var setup: some View {
         VStack(alignment: .leading, spacing: 12) {
+            ForEach(controller.joinable) { session in
+                joinBanner(session)
+            }
             TextField("Title (optional)", text: $controller.draftTitle)
                 .textFieldStyle(.roundedBorder)
             Picker("Project", selection: $controller.draftProjectID) {
@@ -78,6 +83,31 @@ struct MeetingRecorderView: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Another device is recording: record this meeting here too, so the
+    /// recordings can fill each other's gaps.
+    private func joinBanner(_ session: MeetingLiveSession) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: session.platform == "iphone" ? "iphone" : "laptopcomputer")
+                .font(.title3)
+                .foregroundStyle(.red)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(session.deviceName) is recording “\(session.title)”")
+                    .font(.callout.weight(.semibold))
+                Text("Since \(session.startedAt.formatted(date: .omitted, time: .shortened))\(session.projectName.map { " · \($0)" } ?? ""). Record here too, as the same meeting.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Join") {
+                Task { await controller.startRecording(joining: session) }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.08)))
     }
 
     // MARK: While recording

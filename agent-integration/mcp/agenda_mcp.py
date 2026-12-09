@@ -81,8 +81,12 @@ tracked work that agents can start on. Work in these steps, in order.
    - If it lists overlaps, the same meeting was also recorded elsewhere
      (e.g. on the phone and in Zoom): get_meeting those too. Use the better
      transcript as primary (Zoom's speaker labels are reliable; a phone's
-     can be wrong), the other to fill gaps, and tell the user, offering to
-     remove the duplicate.
+     can be wrong), the other to fill gaps. Recordings that share a
+     session_id were made on purpose on several of the user's devices
+     (one joined the other's recording): keep all of them, settle unclear
+     words and speakers from whichever recording heard them clearly, and
+     ask the user only about what none of them settles. For other overlaps,
+     tell the user and offer to remove the duplicate.
    - get_project (notes_limit 15, include_later true) for every tagged and
      suggested project. Northstars, notes and todos tell you who people are,
      what was already decided, and where new work belongs.
@@ -758,6 +762,8 @@ class Agenda:
         if start == 0:
             if m.get("overlaps"):
                 out["overlaps"] = [f"M{i}" for i in m["overlaps"]]
+            if m.get("session_id"):
+                out["session_id"] = m["session_id"]
             if m.get("corrections_applied"):
                 out["corrections_applied"] = m["corrections_applied"]
             if m.get("screens"):

@@ -39,6 +39,9 @@ struct MeetingsHomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                JoinRecordingSections(link: library.link) { session in
+                    Task { await start(joining: session) }
+                }
                 Section {
                     recordHero
                         .listRowBackground(Color.clear)
@@ -143,7 +146,9 @@ struct MeetingsHomeView: View {
             }
             .onAppear {
                 if draft.projectID == nil { draft.projectID = preselectedProjectID }
+                library.link.watch(true)
             }
+            .onDisappear { library.link.watch(false) }
             .task {
                 #if DEBUG
                 await loadDebugFixtures()
@@ -229,20 +234,34 @@ struct MeetingsHomeView: View {
         )
     }
 
-    private func start() async {
+    private func start(joining session: MeetingLiveSession? = nil) async {
         guard await MeetingRecorder.requestPermission() else {
             problem = "Agenda needs microphone access. Turn it on in Settings > Agenda > Microphone."
             return
         }
         problem = nil
         draft.commitPendingName()
+        if let session {
+            // Recording a meeting another device is already recording: take
+            // its title and project unless they were set here.
+            if draft.title.trimmingCharacters(in: .whitespaces).isEmpty { draft.title = session.title }
+            if draft.projectID == nil,
+               let stable = session.projectStableID,
+               sync.store.projects.contains(where: { $0.id == stable }) {
+                draft.projectID = stable
+            }
+            // Other people are in it, so not "Just me".
+            if draft.mode == .justMe { draft.select(.group) }
+        }
         MeetingProjectPicker.remember(draft.projectID)
         let (meeting, url) = library.beginRecording(
             title: draftTitle,
             projectStableID: draft.projectID,
             projectName: projectName,
             attendees: draft.attendees,
-            expectedSpeakers: draft.expectedSpeakers
+            expectedSpeakers: draft.expectedSpeakers,
+            live: true,
+            joiningSession: session?.sessionID
         )
         recording = RecordingSession(id: meeting.id, url: url, draft: draft)
         draft = MeetingDraft(projectID: preselectedProjectID)
@@ -672,5 +691,41 @@ struct RecordingView: View {
         let duration = recorder.stop()
         library.finishRecording(meetingID, duration: duration, bookmarks: bookmarks, notes: notes)
         onFinished()
+    }
+}
+
+/// "Your Mac is recording 'Weekly sync' · Join": shown while another of the
+/// user's devices records, so this iPhone can record the same meeting.
+struct JoinRecordingSections: View {
+    @ObservedObject var link: MeetingDeviceLink
+    let join: (MeetingLiveSession) -> Void
+
+    var body: some View {
+        ForEach(link.joinable) { session in
+            Section {
+                Button {
+                    join(session)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: session.platform == "mac" ? "laptopcomputer" : "iphone")
+                            .font(.title2)
+                            .foregroundStyle(AgendaPalette.blocker)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(session.deviceName) is recording “\(session.title)”")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AgendaPalette.text)
+                            Text("Since \(session.startedAt.formatted(date: .omitted, time: .shortened)). Record here too, as the same meeting.")
+                                .font(.footnote)
+                                .foregroundStyle(AgendaPalette.muted)
+                        }
+                        Spacer()
+                        Text("Join")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AgendaPalette.blocker)
+                    }
+                }
+                .accessibilityIdentifier("join-recording")
+            }
+        }
     }
 }

@@ -25,6 +25,10 @@ public struct MeetingProcessingRequest: Sendable {
     public var twoSpeakerRefinement: TwoSpeakerRefinement
     /// Testing: skip SpeechAnalyzer even where it's available.
     public var forceLegacyRecognizer = false
+    /// Recordings of one meeting on several devices share this.
+    public var sessionID: String?
+    /// "iphone" or "mac".
+    public var recordedOn: String?
 
     public init(
         meetingID: String,
@@ -252,7 +256,9 @@ public struct MeetingProcessor: Sendable {
                 locale: artifacts.locale,
                 processedAt: processedAt
             ),
-            warnings: warnings
+            warnings: warnings,
+            sessionID: request.sessionID,
+            recordedOn: request.recordedOn
         )
         // Drop speakers the alignment gave no words (they spoke only in
         // stretches the recognizer heard as silence).

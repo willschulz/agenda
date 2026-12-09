@@ -82,6 +82,9 @@ LATER_COLUMNS = {
     "transcript_original": "TEXT",
     "notes_original": "TEXT",
     "chat_original": "TEXT",
+    # Recordings of one meeting made on several devices share a session id
+    # (one device started recording, the others joined it).
+    "session_id": "TEXT",
 }
 VIDEO_EXTS = {".mp4", ".mov", ".m4v"}
 VIDEO_KEEP_DAYS = 30
@@ -132,6 +135,7 @@ def create(
     participants: Optional[list[dict[str, Any]]] = None,
     files: Optional[list[dict[str, Any]]] = None,
     external_id: Optional[str] = None,
+    session_id: Optional[str] = None,
 ) -> int:
     now = _now()
     cur = conn.execute(
@@ -159,14 +163,17 @@ def create(
             now,
         ),
     )
-    return int(cur.lastrowid)
+    meeting_id = int(cur.lastrowid)
+    if session_id:
+        conn.execute("UPDATE meetings SET session_id = ? WHERE id = ?", (session_id, meeting_id))
+    return meeting_id
 
 
 def update_content(conn: sqlite3.Connection, meeting_id: int, **fields: Any) -> None:
     """Replace stored content fields (used when a phone re-sends a meeting)."""
     allowed = {
         "title", "started_at", "duration_seconds", "folder", "transcript",
-        "notes_text", "chat_text",
+        "notes_text", "chat_text", "session_id",
     }
     sets, values = [], []
     for key, value in fields.items():
@@ -332,6 +339,7 @@ def _row_to_dict(row: sqlite3.Row, tag_rows: list[dict[str, Any]], full: bool) -
         "started_at": row["started_at"],
         "duration_seconds": row["duration_seconds"],
         "source": row["source"],
+        "session_id": row["session_id"] if "session_id" in row.keys() else None,
         "folder": row["folder"],
         "participants": _loads(row["participants_json"], []),
         "review_status": row["review_status"],
@@ -463,9 +471,16 @@ def _interval(started_at: str, duration: float) -> Optional[tuple[float, float]]
 
 
 def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
-    """meeting id -> other meetings covering >50% of the shorter one's time."""
+    """meeting id -> other recordings of the same meeting: ones sharing its
+    recording session (joined on another device), or covering >50% of the
+    shorter one's time."""
     spans = []
-    for r in conn.execute("SELECT id, started_at, duration_seconds FROM meetings").fetchall():
+    sessions: dict[str, list[int]] = {}
+    for r in conn.execute(
+        "SELECT id, started_at, duration_seconds, session_id FROM meetings"
+    ).fetchall():
+        if r["session_id"]:
+            sessions.setdefault(r["session_id"], []).append(int(r["id"]))
         span = _interval(r["started_at"], r["duration_seconds"])
         if span:
             spans.append((int(r["id"]), *span))
@@ -479,6 +494,13 @@ def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
             if shared > 0.5 * min(a1 - a0, b1 - b0):
                 out.setdefault(a, []).append(b)
                 out.setdefault(b, []).append(a)
+    for ids in sessions.values():
+        for a in ids:
+            for b in ids:
+                if a != b and b not in out.get(a, []):
+                    out.setdefault(a, []).append(b)
+    for ids in out.values():
+        ids.sort()
     return out
 
 

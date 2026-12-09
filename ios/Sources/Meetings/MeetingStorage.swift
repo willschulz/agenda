@@ -50,6 +50,9 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     /// knows to refile.
     var revision: Int
     var upload: Upload
+    /// Shared with recordings of this meeting on the user's other devices
+    /// (one started recording, the others joined).
+    var sessionID: String? = nil
 
     static func == (lhs: StoredMeeting, rhs: StoredMeeting) -> Bool {
         lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.phase == rhs.phase
