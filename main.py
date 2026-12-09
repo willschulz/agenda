@@ -583,6 +583,20 @@ async def _run_quota_ingest_loop() -> None:
         await asyncio.sleep(30)
 
 
+async def _run_stale_running_loop() -> None:
+    """Clear agents' running flags that have gone quiet (db.STALE_RUNNING_HOURS)."""
+    await asyncio.sleep(90)  # let the startup usage scan log recent activity first
+    while True:
+        try:
+            cleared = await asyncio.to_thread(db.clear_stale_running, db.get_conn())
+            if cleared:
+                log.info("cleared stale running on todos %s", cleared)
+                _notify_change()
+        except Exception:
+            log.exception("stale running sweep failed")
+        await asyncio.sleep(15 * 60)
+
+
 async def _run_usage_scan_loop() -> None:
     """Scan local AI tool logs periodically while the user has opted in."""
     await asyncio.sleep(30)
@@ -829,6 +843,7 @@ async def lifespan(app: FastAPI):
     usage_task = asyncio.create_task(_run_usage_scan_loop())
     quota_task = asyncio.create_task(_run_quota_ingest_loop())
     video_task = asyncio.create_task(_run_video_expiry_loop())
+    stale_running_task = asyncio.create_task(_run_stale_running_loop())
 
     async def _startup_backfill():
         try:
@@ -875,7 +890,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        for task in (backup_task, usage_task, quota_task, video_task):
+        for task in (backup_task, usage_task, quota_task, video_task, stale_running_task):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task

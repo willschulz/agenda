@@ -1129,6 +1129,109 @@ def todo_is_touched(todo: dict, now: "datetime | None" = None) -> bool:
     return (now - started).total_seconds() >= TOUCH_MIN_SECONDS
 
 
+# An agent's running flag clears itself after this long with no sign of the
+# agent: no edit or note on the todo, and no logged activity from any session
+# that marked it running. The todo stays touched, so it reads as unfinished.
+STALE_RUNNING_HOURS = 12
+
+STALE_RUNNING_NOTE = (
+    "Agenda cleared running: no agent activity on this todo for "
+    f"{STALE_RUNNING_HOURS} hours. It was worked on and isn't finished; an "
+    "agent picking it up should call start_work again."
+)
+
+
+def _parse_ts(value) -> "datetime | None":
+    from datetime import datetime, timezone
+
+    if not value:
+        return None
+    text = str(value).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        try:
+            parsed = datetime.fromisoformat(text[:19])
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _last_running_activity(conn: sqlite3.Connection, row, has_usage: bool):
+    """Latest sign that someone is on a running todo, or None."""
+    import json
+
+    # active_since is left out on purpose: the touched migration set it to
+    # the migration time on every todo that was already running.
+    stamps = [row["updated_at"]]
+    try:
+        notes = json.loads(row["notes"] or "[]")
+    except Exception:
+        notes = []
+    if isinstance(notes, list):
+        stamps += [n.get("ts") for n in notes if isinstance(n, dict)]
+    if has_usage:
+        latest = conn.execute(
+            """
+            SELECT MAX(e.ts) FROM usage_events e
+            JOIN usage_markers m
+              ON m.source = e.source AND m.session_id = e.session_id
+            WHERE m.todo_id = ? AND m.kind = 'running'
+            """,
+            (row["id"],),
+        ).fetchone()[0]
+        stamps.append(latest)
+    parsed = [p for p in (_parse_ts(s) for s in stamps) if p is not None]
+    return max(parsed) if parsed else None
+
+
+def clear_stale_running(
+    conn: sqlite3.Connection,
+    now: "datetime | None" = None,
+    idle_hours: float = STALE_RUNNING_HOURS,
+) -> list[int]:
+    """Clear running on open todos nobody has touched for idle_hours.
+
+    Each cleared todo gets a short lab note saying why. Returns their ids.
+    """
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=idle_hours)
+    has_usage = bool(conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_events'"
+    ).fetchone()) and bool(conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_markers'"
+    ).fetchone())
+    rows = conn.execute(
+        "SELECT * FROM todos WHERE running = 1 AND completed = 0 "
+        "AND sync_deleted_at IS NULL"
+    ).fetchall()
+    stamp = now.replace(microsecond=0).isoformat()
+    cleared = []
+    for row in rows:
+        last = _last_running_activity(conn, row, has_usage)
+        if last is not None and last > cutoff:
+            continue
+        try:
+            notes = json.loads(row["notes"] or "[]")
+            if not isinstance(notes, list):
+                notes = []
+        except Exception:
+            notes = []
+        entry = {"ts": stamp, "author": "agent", "text": STALE_RUNNING_NOTE}
+        conn.execute(
+            "UPDATE todos SET running = 0, notes = ?, updated_at = ? "
+            "WHERE id = ? AND running = 1",
+            (json.dumps([entry] + notes), stamp, row["id"]),
+        )
+        cleared.append(row["id"])
+    return cleared
+
+
 def _migrate_add_quota_tables(conn: sqlite3.Connection) -> None:
     """Usage-limit pacing observations (Mac-local; never part of CloudKit sync)."""
     import usage_quota  # local import: usage_quota imports db
