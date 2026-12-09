@@ -170,6 +170,26 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         ).fetchone()["notes"])
         self.assertEqual(len(notes), 1)
 
+    async def test_mac_recording_files_by_local_project_id(self):
+        project = await main.create_project(main.ProjectCreate(name="Survey", category="side_project"))
+        stable = self.conn.execute(
+            "SELECT stable_uuid FROM projects WHERE id = ?", (project["id"],)
+        ).fetchone()["stable_uuid"]
+        body = main.MeetingImport(
+            meeting_id="mac-1", project_id=project["id"], source="mac", revision=1,
+            markdown="# Weekly sync", transcript=_transcript(),
+        )
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            result = await main.import_meeting(body)
+            await self._drain()
+        self.assertEqual(result["project_id"], project["id"])
+        meeting = await main.get_meeting(result["meeting_id"])
+        self.assertEqual(meeting["source"], "mac")
+        self.assertEqual([p["project_id"] for p in meeting["projects"]], [project["id"]])
+        # meeting.json keeps the stable id, so a backfill finds the project.
+        meta = json.loads((Path(result["folder"]) / "meeting.json").read_text())
+        self.assertEqual(meta["projectStableID"], stable)
+
     async def test_unknown_project_is_stored_untagged(self):
         body = main.MeetingImport(
             meeting_id="m-9", project_stable_id="not-a-project", revision=1,

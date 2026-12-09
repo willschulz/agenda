@@ -1,0 +1,361 @@
+import AgendaMeetingCore
+import AppKit
+import Foundation
+
+/// Records meetings on this Mac and files them in Agenda.
+///
+/// Recording writes a WAV under Application Support/Agenda/Meetings. When
+/// it stops, the bundled meeting helper transcribes it on device (the same
+/// pipeline Agenda for iPhone uses) and the transcript goes to the local
+/// server's `POST /api/meetings/import`, exactly like a meeting from the
+/// phone, except that it never passes through iCloud.
+@MainActor
+final class MeetingRecorderController: ObservableObject {
+    static let shared = MeetingRecorderController()
+
+    enum RecorderState: Equatable {
+        case idle
+        case recording
+        case paused
+    }
+
+    struct ProjectChoice: Identifiable, Hashable {
+        var id: Int
+        var name: String
+    }
+
+    @Published private(set) var recorderState: RecorderState = .idle
+    @Published private(set) var elapsed: TimeInterval = 0
+    @Published private(set) var level: Double = 0
+    @Published private(set) var current: MacRecording?
+    @Published private(set) var recordings: [MacRecording] = []
+    @Published private(set) var progress: [String: String] = [:]
+    @Published private(set) var projects: [ProjectChoice] = []
+    @Published private(set) var speakerModelsInstalled: Bool?
+    @Published private(set) var voiceProfile: MeetingVoiceProfile? = MacRecordingStore.loadProfile()
+    @Published var problem: String?
+    @Published var enrolling = false
+
+    /// Draft fields for the next recording.
+    @Published var draftTitle = ""
+    @Published var draftProjectID: Int?
+    @Published var draftMode: MacRecording.Mode = .group
+    @Published var draftAttendees = ""
+
+    @Published var ownerName: String {
+        didSet { UserDefaults.standard.set(ownerName, forKey: Self.ownerNameKey) }
+    }
+
+    private static let ownerNameKey = "meetingOwnerName"
+    private let microphone = MacMicrophoneRecorder()
+    private var timer: Timer?
+    private var localAPI: URL?
+    private var queueRunning = false
+
+    private init() {
+        let saved = UserDefaults.standard.string(forKey: Self.ownerNameKey)
+        let first = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+        ownerName = saved ?? first
+        microphone.onProblem = { [weak self] message in self?.problem = message }
+        recordings = MacRecordingStore.loadAll()
+    }
+
+    var isSupported: Bool { MeetingHelperRunner.isSupported }
+
+    /// Called once the local server is up. Recovers recordings interrupted
+    /// by a quit or crash and files anything still waiting.
+    func configure(localAPI: URL) {
+        self.localAPI = localAPI
+        for var recording in recordings where recording.state == .recording || recording.state == .processing {
+            guard current?.id != recording.id else { continue }
+            if recording.state == .recording {
+                let seconds = MeetingWAVRepair.repair(MacRecordingStore.audioURL(recording.id))
+                recording.durationSeconds = seconds ?? recording.durationSeconds
+                recording.problem = "Recovered after Agenda quit while recording."
+            }
+            recording.state = .recorded
+            store(recording)
+        }
+        Task {
+            await refreshProjects()
+            speakerModelsInstalled = await MeetingHelperRunner.status()?.speakerModels
+        }
+        startQueue()
+    }
+
+    // MARK: Projects
+
+    func refreshProjects() async {
+        guard let localAPI else { return }
+        var components = URLComponents(url: localAPI.appendingPathComponent("api/projects"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "todo_notes", value: "summary")]
+        guard let url = components?.url,
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let grouped = object["projects"] as? [String: [[String: Any]]]
+        else { return }
+        projects = grouped.values.flatMap { $0 }.compactMap { project in
+            guard let id = project["id"] as? Int, let name = project["name"] as? String else { return nil }
+            return ProjectChoice(id: id, name: name)
+        }
+        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    // MARK: Recording
+
+    func startRecording() async {
+        guard recorderState == .idle else { return }
+        problem = nil
+        guard isSupported else {
+            problem = "Recording meetings needs macOS 14 or later."
+            return
+        }
+        guard await MacMicrophoneRecorder.requestPermission() else {
+            problem = "Agenda doesn't have access to the microphone. Allow it in System Settings → Privacy & Security → Microphone."
+            return
+        }
+        let id = UUID().uuidString
+        let start = Date()
+        let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        var recording = MacRecording(
+            id: id,
+            title: title.isEmpty ? Self.defaultTitle(for: start) : title,
+            startedAt: start,
+            projectID: draftProjectID,
+            projectName: projects.first { $0.id == draftProjectID }?.name,
+            mode: draftMode,
+            attendees: draftMode == .justMe ? [] : Self.names(draftAttendees)
+        )
+        do {
+            try microphone.start(to: MacRecordingStore.audioURL(id))
+        } catch {
+            problem = error.localizedDescription
+            try? FileManager.default.removeItem(at: MacRecordingStore.folder(id))
+            return
+        }
+        recording.state = .recording
+        current = recording
+        store(recording)
+        recorderState = .recording
+        elapsed = 0
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+    }
+
+    func pause() {
+        guard recorderState == .recording else { return }
+        microphone.pause()
+        recorderState = .paused
+    }
+
+    func resume() {
+        guard recorderState == .paused else { return }
+        if microphone.resume() {
+            recorderState = .recording
+        } else {
+            problem = "Recording couldn't resume. Stop and start a new recording."
+        }
+    }
+
+    func addBookmark() {
+        guard var recording = current else { return }
+        recording.bookmarks.append(MeetingBookmark(time: microphone.currentTime))
+        current = recording
+        store(recording)
+    }
+
+    func updateCurrentNotes(_ notes: String) {
+        guard var recording = current else { return }
+        recording.notes = notes
+        current = recording
+    }
+
+    func stopRecording() {
+        guard recorderState != .idle, var recording = current else { return }
+        let duration = microphone.stop()
+        timer?.invalidate()
+        timer = nil
+        recording.durationSeconds = max(duration, elapsed)
+        recording.state = .recorded
+        store(recording)
+        current = nil
+        recorderState = .idle
+        level = 0
+        elapsed = 0
+        draftTitle = ""
+        startQueue()
+    }
+
+    private func tick() {
+        elapsed = microphone.currentTime > 0 ? microphone.currentTime : elapsed
+        level = level * 0.6 + microphone.level() * 0.4
+    }
+
+    // MARK: Processing and filing
+
+    func retry(_ id: String) {
+        guard var recording = recordings.first(where: { $0.id == id }) else { return }
+        recording.state = .recorded
+        recording.problem = nil
+        store(recording)
+        startQueue()
+    }
+
+    func revealInFinder(_ recording: MacRecording) {
+        let url = recording.filedFolder.map { URL(fileURLWithPath: $0) } ?? MacRecordingStore.folder(recording.id)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private func startQueue() {
+        guard !queueRunning, localAPI != nil else { return }
+        queueRunning = true
+        Task {
+            while let next = recordings.last(where: { $0.state == .recorded && $0.id != current?.id }) {
+                await process(next)
+            }
+            queueRunning = false
+        }
+    }
+
+    private func process(_ recording: MacRecording) async {
+        var recording = recording
+        recording.state = .processing
+        store(recording)
+        let id = recording.id
+        progress[id] = "Starting"
+        defer { progress[id] = nil }
+        do {
+            let job = MeetingHelperJob(
+                meetingID: id,
+                audioPath: MacRecordingStore.audioURL(id).path,
+                title: recording.title,
+                startedAt: recording.startedAt,
+                durationSeconds: recording.durationSeconds,
+                projectName: recording.projectName,
+                attendees: recording.attendees,
+                expectedSpeakers: recording.mode.expectedSpeakers,
+                ownerLabel: ownerName.isEmpty ? "Me" : ownerName,
+                ownerProfile: voiceProfile,
+                bookmarks: recording.bookmarks,
+                notes: recording.notes,
+                localeIdentifier: Locale.current.identifier,
+                outputPath: MacRecordingStore.payloadURL(id).path,
+                artifactsPath: MacRecordingStore.artifactsURL(id).path,
+                reuseArtifacts: FileManager.default.fileExists(atPath: MacRecordingStore.artifactsURL(id).path)
+            )
+            try MeetingCloudRecord.encoder().encode(job).write(to: MacRecordingStore.jobURL(id), options: .atomic)
+            try await MeetingHelperRunner.run(["process", MacRecordingStore.jobURL(id).path]) { event in
+                guard event.kind == "progress", let stage = event.stage else { return }
+                let percent = Int(((event.fraction ?? 0) * 100).rounded())
+                Task { @MainActor [weak self] in
+                    self?.progress[id] = percent > 0 ? "\(stage) \(percent)%" : stage
+                }
+            }
+            progress[id] = "Filing"
+            let compressed = MacRecordingStore.compressedURL(id)
+            let wav = MacRecordingStore.audioURL(id)
+            if !FileManager.default.fileExists(atPath: compressed.path) {
+                try await Task.detached { try MacAudioCompressor.compress(wav: wav, to: compressed) }.value
+            }
+            let result = try await file(recording)
+            recording.revision += 1
+            recording.state = .filed
+            recording.problem = nil
+            recording.filedFolder = result.folder
+            recording.meetingRowID = result.meetingID
+            store(recording)
+            // The filed folder now holds the audio.
+            try? FileManager.default.removeItem(at: wav)
+            try? FileManager.default.removeItem(at: compressed)
+        } catch {
+            recording.state = .failed
+            recording.problem = error.localizedDescription
+            store(recording)
+        }
+    }
+
+    private func file(_ recording: MacRecording) async throws -> (folder: String, meetingID: Int?) {
+        guard let localAPI else { throw MeetingHelperRunner.Failure(message: "Agenda's local server isn't running.") }
+        let payloadData = try Data(contentsOf: MacRecordingStore.payloadURL(recording.id))
+        guard
+            let payload = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
+            let transcript = payload["transcript"] as? [String: Any],
+            let markdown = payload["markdown"] as? String
+        else { throw MeetingHelperRunner.Failure(message: "The transcript couldn't be read.") }
+        var body: [String: Any] = [
+            "meeting_id": recording.id,
+            "revision": recording.revision + 1,
+            "markdown": markdown,
+            "transcript": transcript,
+            "source": "mac",
+            "audio_path": MacRecordingStore.compressedURL(recording.id).path,
+            "audio_ext": "m4a",
+        ]
+        if let project = recording.projectID { body["project_id"] = project }
+        var request = URLRequest(url: localAPI.appendingPathComponent("api/meetings/import"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 120
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let result = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let detail = result["detail"].map { "\($0)" } ?? ""
+            throw MeetingHelperRunner.Failure(message: "Agenda couldn't file the meeting: \(detail)")
+        }
+        return (result["folder"] as? String ?? "", result["meeting_id"] as? Int)
+    }
+
+    // MARK: Voice profile
+
+    /// Records `seconds` of the owner reading aloud and makes a voice
+    /// profile from it, so their turns are labelled with their name.
+    func enrollVoice(seconds: TimeInterval = 25) async {
+        guard recorderState == .idle, !enrolling else { return }
+        guard await MacMicrophoneRecorder.requestPermission() else {
+            problem = "Agenda doesn't have access to the microphone."
+            return
+        }
+        enrolling = true
+        defer { enrolling = false }
+        let clip = MacRecordingStore.root.appendingPathComponent("enrollment.wav")
+        let out = MacRecordingStore.root.appendingPathComponent("voice-profile.new.json")
+        let recorder = MacMicrophoneRecorder()
+        do {
+            try recorder.start(to: clip)
+            try await Task.sleep(for: .seconds(seconds))
+            _ = recorder.stop()
+            try await MeetingHelperRunner.run(["enroll", clip.path, ownerName.isEmpty ? "Me" : ownerName, out.path]) { _ in }
+            _ = try FileManager.default.replaceItemAt(MacRecordingStore.profileURL, withItemAt: out)
+            voiceProfile = MacRecordingStore.loadProfile()
+        } catch {
+            _ = recorder.stop()
+            problem = "Your voice wasn't saved: \(error.localizedDescription)"
+        }
+        try? FileManager.default.removeItem(at: clip)
+    }
+
+    // MARK: Helpers
+
+    private func store(_ recording: MacRecording) {
+        MacRecordingStore.save(recording)
+        if let index = recordings.firstIndex(where: { $0.id == recording.id }) {
+            recordings[index] = recording
+        } else {
+            recordings.insert(recording, at: 0)
+        }
+    }
+
+    static func names(_ text: String) -> [String] {
+        text.split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    static func defaultTitle(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE HH:mm"
+        return "Meeting \(formatter.string(from: date))"
+    }
+}

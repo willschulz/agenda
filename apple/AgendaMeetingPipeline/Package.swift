@@ -5,8 +5,10 @@ import PackageDescription
 // Apple's speech recognizer for words and FluidAudio's offline
 // (pyannote + WeSpeaker + VBx) diarizer for "who spoke when".
 //
-// Only the iOS app and the `meeting-harness` tool link this package. The
-// Mac app needs just AgendaMeetingCore, so it never pulls in FluidAudio.
+// The iOS app, the `meeting-harness` tool and `agenda-meeting-helper` link
+// this package. Agenda for Mac links only AgendaMeetingCore and runs the
+// helper (bundled in Contents/Resources/bin) to transcribe its recordings,
+// so the app itself never pulls in FluidAudio.
 let package = Package(
     name: "AgendaMeetingPipeline",
     platforms: [
@@ -16,6 +18,7 @@ let package = Package(
     products: [
         .library(name: "AgendaMeetingPipeline", targets: ["AgendaMeetingPipeline"]),
         .executable(name: "meeting-harness", targets: ["meeting-harness"]),
+        .executable(name: "agenda-meeting-helper", targets: ["agenda-meeting-helper"]),
     ],
     dependencies: [
         .package(path: "../AgendaMeetingCore"),
@@ -36,6 +39,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "meeting-harness",
+            dependencies: ["AgendaMeetingPipeline", "AgendaMeetingCore"]
+        ),
+        .executableTarget(
+            name: "agenda-meeting-helper",
             dependencies: ["AgendaMeetingPipeline", "AgendaMeetingCore"]
         ),
     ],

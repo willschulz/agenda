@@ -2758,19 +2758,34 @@ class MeetingImport(BaseModel):
     transcript: dict[str, Any]
     audio_path: Optional[str] = None
     audio_ext: Optional[str] = None
+    # Recorded on this Mac rather than sent from the iPhone. The Mac knows
+    # the local project id; the phone only knows the stable id.
+    source: Literal["iphone", "mac"] = "iphone"
+    project_id: Optional[int] = None
 
 
 @app.post("/api/meetings/import")
 async def import_meeting(payload: MeetingImport):
-    """Store a meeting the iPhone sent (through iCloud, via the Mac app).
+    """Store a recorded meeting: one the iPhone sent (through iCloud, via the
+    Mac app's inbox) or one recorded and transcribed on this Mac.
 
     Files go to the meeting's folder; the transcript goes into the database,
-    tagged with the project chosen on the phone (and Agenda's guesses as
+    tagged with the project chosen when recording (and Agenda's guesses as
     suggestions). Re-sending an edited meeting updates the same row.
     """
     conn = db.get_conn()
     project = None
-    if payload.project_stable_id:
+    if payload.project_id is not None:
+        project = conn.execute(
+            "SELECT * FROM projects WHERE id = ? AND sync_deleted_at IS NULL",
+            (payload.project_id,),
+        ).fetchone()
+        if project is not None and not payload.transcript.get("projectStableID"):
+            # meeting.json carries the stable id, so a later backfill can
+            # find the project again.
+            payload.transcript["projectStableID"] = project["stable_uuid"]
+            payload.transcript.setdefault("projectName", project["name"])
+    elif payload.project_stable_id:
         project = conn.execute(
             "SELECT * FROM projects WHERE stable_uuid = ? AND sync_deleted_at IS NULL",
             (payload.project_stable_id,),
@@ -2800,11 +2815,12 @@ async def import_meeting(payload: MeetingImport):
     meeting_id = meeting_store.find_external(conn, payload.meeting_id)
     created = meeting_id is None
     if created:
-        meeting_id = meeting_store.create(conn, source="iphone", external_id=payload.meeting_id, **fields)
+        meeting_id = meeting_store.create(conn, source=payload.source, external_id=payload.meeting_id, **fields)
     else:
         meeting_store.update_content(conn, meeting_id, **fields)
     if project is not None and created:
-        meeting_store.set_tag(conn, meeting_id, int(project["id"]), "tagged", source="phone")
+        tag_source = "phone" if payload.source == "iphone" else "recorder"
+        meeting_store.set_tag(conn, meeting_id, int(project["id"]), "tagged", source=tag_source)
     meeting_store.refresh_suggestions(conn, meeting_id, auto_tag=created and project is None)
     if created:
         _spawn_meeting_task(_summarize_meeting(meeting_id, note=True))

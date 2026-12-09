@@ -67,6 +67,7 @@ fi
 if [[ "$build" == 1 ]]; then
     echo "==> Building release binary…"
     (cd "$SCRIPT_DIR" && swift build -c release)
+    "$SCRIPT_DIR/scripts/build-meeting-helper.sh"
 fi
 
 # --- stop running instance ---

@@ -22,6 +22,7 @@ REPO_DIR="$(cd "$PKG_DIR/../.." && pwd)"      # agenda
 BINARY_NAME="Agenda"
 BINARY_SRC="$PKG_DIR/.build/release/$BINARY_NAME"
 AI_HELPER_SRC="$PKG_DIR/.build/release/AgendaAIHelper"
+MEETING_HELPER_SRC="$REPO_DIR/apple/AgendaMeetingPipeline/.build/release/agenda-meeting-helper"
 PLIST_SRC="$PKG_DIR/Sources/Agenda/Info.plist"
 ICON_SRC="$PKG_DIR/Sources/Agenda/AppIcon.icns"
 PYTHON_SRC="$PKG_DIR/vendor/python"
@@ -36,6 +37,11 @@ fi
 if [[ ! -x "$AI_HELPER_SRC" ]]; then
     echo "ERROR: local AI helper not found at $AI_HELPER_SRC" >&2
     echo "       run: (cd $PKG_DIR && swift build -c release)" >&2
+    exit 1
+fi
+if [[ ! -x "$MEETING_HELPER_SRC" ]]; then
+    echo "ERROR: meeting helper not found at $MEETING_HELPER_SRC" >&2
+    echo "       run: $PKG_DIR/scripts/build-meeting-helper.sh" >&2
     exit 1
 fi
 if [[ ! -f "$PLIST_SRC" ]]; then
@@ -62,6 +68,8 @@ cp "$BINARY_SRC" "$DEST/Contents/MacOS/$BINARY_NAME"
 mkdir -p "$DEST/Contents/Resources/bin"
 cp "$AI_HELPER_SRC" "$DEST/Contents/Resources/bin/AgendaAIHelper"
 chmod 755 "$DEST/Contents/Resources/bin/AgendaAIHelper"
+cp "$MEETING_HELPER_SRC" "$DEST/Contents/Resources/bin/AgendaMeetingHelper"
+chmod 755 "$DEST/Contents/Resources/bin/AgendaMeetingHelper"
 cp "$PLIST_SRC" "$DEST/Contents/Info.plist"
 if [[ -f "$ICON_SRC" ]]; then
     cp "$ICON_SRC" "$DEST/Contents/Resources/AppIcon.icns"
