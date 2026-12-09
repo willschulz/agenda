@@ -54,7 +54,8 @@ Agenda is the user's local project tracker. Workflow:
   several todos or projects could fit. Skip this for questions and read-only
   checks.
 - Call start_work immediately before the first change (edit, commit, deploy,
-  job), not after.
+  job), not after. Agenda clears running after 12 hours with no activity from
+  you on the todo; call start_work again if you come back to it.
 - Closeout: create any approved follow-ups first, then close_out with a terse
   2-4 sentence note. Complete only with the user's approval, or for a todo you
   created for their request once the work is verified.
