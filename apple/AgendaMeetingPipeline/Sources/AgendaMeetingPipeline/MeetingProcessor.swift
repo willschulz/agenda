@@ -260,6 +260,7 @@ public struct MeetingProcessor: Sendable {
             sessionID: request.sessionID,
             recordedOn: request.recordedOn
         )
+        transcript.words = artifacts.words
         // Drop speakers the alignment gave no words (they spoke only in
         // stretches the recognizer heard as silence).
         let used = Set(transcript.turns.map(\.speakerKey))

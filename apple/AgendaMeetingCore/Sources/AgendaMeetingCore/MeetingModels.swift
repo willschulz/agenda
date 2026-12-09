@@ -172,6 +172,11 @@ public struct MeetingTranscript: Codable, Hashable, Sendable {
     public var sessionID: String?
     /// "iphone" or "mac": which kind of device made this recording.
     public var recordedOn: String?
+    /// The recognizer's words with their exact times, as recognized (turns
+    /// may since have been edited). Lets the Mac line this recording up
+    /// word by word with others of the same meeting. Nil in transcripts
+    /// made before it was kept.
+    public var words: [MeetingWord]?
 
     public init(
         meetingID: String,

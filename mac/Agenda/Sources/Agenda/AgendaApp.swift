@@ -69,12 +69,6 @@ struct AgendaApp: App {
             }
         }
 
-        Window("Record a Meeting", id: MeetingRecorderWindow.id) {
-            MeetingRecorderView()
-        }
-        .windowResizability(.contentSize)
-        .defaultPosition(.topTrailing)
-
         Settings {
             SettingsView(updater: updaterController.updater)
                 .environmentObject(serverController)

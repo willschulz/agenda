@@ -66,17 +66,22 @@ board's sync engines see every zone and treat deletions as alarms.
 ## Recording on the Mac, and on several devices at once
 
 Agenda for Mac records too: the round mic button in the board header (or
-File ▸ Record a Meeting…, ⇧⌘R) opens its recorder. The bundled
+File ▸ Record a Meeting…, ⇧⌘R) opens its recorder in a popover under the
+button, laid out like the iPhone's. Title, project, who's talking and
+participants can be changed while recording (the details chip above the
+timer). The bundled
 `AgendaMeetingHelper` transcribes with the same pipeline as the iPhone and
 files the meeting directly, without iCloud. It never downloads the speaker
 models; without them, a Mac recording has one speaker.
 
-While one device records, the others offer **Join** (the Mac's recorder
-window, the iPhone's Meetings screen). Each looks every 15 s while Agenda is
+While one device records, the others offer **Join** in place of Record
+(the Mac's recorder, the iPhone's Meetings screen); recording separately
+stays available as a small link. Each looks every 15 s while Agenda is
 open, and marks it with a red dot on the board's record button (Mac) or
 Meetings button (iPhone), so there's no need to open the recorder to find
 out. Both recorders show the same scrolling waveform while recording. A joined recording takes the
-meeting's title and project and shares its recording session, so Agenda
+meeting's title, project, who's talking and participants, and shares its
+recording session, so Agenda
 lists the recordings as one meeting recorded twice, and the post-meeting
 review uses each to settle what the other heard badly. Live recordings
 are announced in one iCloud record (`live-recordings`, type
@@ -115,9 +120,13 @@ shown above its transcript, and given to agents by `get_meeting`. The
 post-meeting review reads the combined transcript and asks only about its
 open passages. Filing a recording again recombines the group.
 
-The iPhone sends turns, not the recognizer's word timings, so its words are
-spread evenly over each turn; once the audio lines up this costs little.
-Turns edited by hand keep the edited text.
+Each transcript carries the recognizer's words with their times
+(`words`), so recordings line up word by word. Older iPhone transcripts
+have turns only: their words are spread evenly over each turn and matched
+within a wider window (8 s instead of 1.5 s). Turns edited by hand keep the
+edited text. What one recording heard before another started (or after
+it stopped) is simply that recording's, and two speakers who are both a
+device's owner with the same name are one person.
 
 ## Privacy
 

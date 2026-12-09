@@ -1,181 +1,347 @@
 import AgendaMeetingCore
+import AppKit
 import SwiftUI
 import WebKit
 
-/// The "Record a Meeting" window: details and a big Record button, the
-/// recording controls while it runs, and recent recordings below.
+/// The meeting recorder, shown in a popover under the board's round mic
+/// button: laid out like the iPhone's recorder (a big Record button, or
+/// Join while another device records; then a big timer, the waveform and
+/// round Pause / Stop / Bookmark buttons), in Agenda's colours.
 struct MeetingRecorderView: View {
     @ObservedObject var controller = MeetingRecorderController.shared
     @State private var notes = ""
+    @State private var editingDetails = false
+    @State private var showingMore = false
+    @State private var titleDraft = ""
+    @FocusState private var titleFocused: Bool
+
+    private typealias P = AgendaMacPalette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 14) {
             if controller.recorderState == .idle {
-                setup
+                hero
+                details(live: false)
             } else {
                 recording
             }
             if let problem = controller.problem {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(P.blocker)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Divider()
-            recent
-            Divider()
-            voice
+            more
         }
-        .padding(20)
-        .frame(minWidth: 400, idealWidth: 440, minHeight: 480)
+        .padding(18)
+        .frame(width: 380)
+        .background(P.background)
+        .foregroundStyle(P.text)
         .task { await controller.refreshProjects() }
         .onAppear { controller.watchForOtherDevices(true) }
-        .onDisappear { controller.watchForOtherDevices(false) }
+        .onDisappear {
+            controller.watchForOtherDevices(false)
+            commitTitle()
+            if controller.current != nil { controller.updateCurrentNotes(notes) }
+        }
     }
 
-    // MARK: Before recording
+    // MARK: Record or Join
 
-    private var setup: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(controller.joinable) { session in
-                joinBanner(session)
+    private var hero: some View {
+        VStack(spacing: 10) {
+            if let session = controller.joinable.first {
+                bigButton(
+                    symbol: session.platform == "iphone" ? "iphone" : "laptopcomputer",
+                    title: "Join",
+                    help: "Record \(session.deviceName)’s meeting here too"
+                ) {
+                    Task { await controller.startRecording(joining: session) }
+                }
+                Text("\(session.deviceName) is recording “\(session.title)” since \(session.startedAt.formatted(date: .omitted, time: .shortened)). Join to record it here too, as the same meeting.")
+                    .font(.callout)
+                    .foregroundStyle(P.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(controller.joinable.dropFirst()) { other in
+                    Button("Join \(other.deviceName)’s recording instead") {
+                        Task { await controller.startRecording(joining: other) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.footnote)
+                    .foregroundStyle(P.accent)
+                }
+                Button("Record separately") { Task { await controller.startRecording() } }
+                    .buttonStyle(.plain)
+                    .font(.footnote)
+                    .foregroundStyle(P.faint)
+            } else {
+                bigButton(symbol: "mic.fill", title: "Record", help: "Record a meeting (⌘↩)") {
+                    Task { await controller.startRecording() }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                Text("Ask before recording.")
+                    .font(.caption)
+                    .foregroundStyle(P.faint)
             }
-            TextField("Title (optional)", text: $controller.draftTitle)
+            if !controller.isSupported {
+                Text("Recording meetings needs macOS 14 or later.")
+                    .font(.caption)
+                    .foregroundStyle(P.muted)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .disabled(!controller.isSupported || controller.enrolling)
+    }
+
+    private func bigButton(symbol: String, title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                Circle().fill(P.blocker.opacity(0.14)).frame(width: 118, height: 118)
+                Circle().fill(P.blocker).frame(width: 92, height: 92)
+                    .shadow(color: P.blocker.opacity(0.35), radius: 10, y: 3)
+                VStack(spacing: 3) {
+                    Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
+                    Text(title).font(.headline)
+                }
+                .foregroundStyle(.white)
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(title)
+    }
+
+    // MARK: Details (before, and while recording)
+
+    /// Title, project, who's talking and participants. Before recording
+    /// they set up the next recording; while recording they change it.
+    private func details(live: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Title (optional)", text: live ? $titleDraft : $controller.draftTitle)
                 .textFieldStyle(.roundedBorder)
-            Picker("Project", selection: $controller.draftProjectID) {
+                .focused($titleFocused)
+                .onSubmit { if live { commitTitle() } }
+                .onChange(of: titleFocused) { focused in if live && !focused { commitTitle() } }
+            Picker("Project", selection: live ? liveProject : $controller.draftProjectID) {
                 Text("None (Agenda suggests one)").tag(Int?.none)
                 ForEach(controller.projects) { project in
                     Text(project.name).tag(Int?.some(project.id))
                 }
             }
-            Picker("Who's talking", selection: $controller.draftMode) {
+            Picker("Who's talking", selection: live ? liveMode : $controller.draftMode) {
                 ForEach(MacRecording.Mode.allCases) { mode in
                     Text(mode.label).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
-            if controller.draftMode != .justMe {
+            let mode = live ? (controller.current?.mode ?? .group) : controller.draftMode
+            if mode != .justMe {
                 TextField(
-                    controller.draftMode == .oneOnOne ? "The other person's name" : "Attendees, separated by commas",
-                    text: $controller.draftAttendees
+                    mode == .oneOnOne ? "The other person's name" : "Participants, separated by commas",
+                    text: live ? liveAttendees : $controller.draftAttendees
                 )
                 .textFieldStyle(.roundedBorder)
             }
-            HStack {
-                Spacer()
-                Button {
-                    Task { await controller.startRecording() }
-                } label: {
-                    Label("Record", systemImage: "record.circle")
-                        .font(.title2)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!controller.isSupported || controller.enrolling)
-                Spacer()
-            }
-            if !controller.isSupported {
-                Text("Recording meetings needs macOS 14 or later.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(Self.explanation(mode))
+                .font(.caption)
+                .foregroundStyle(P.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(P.elevated))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(P.border))
+    }
+
+    private var liveProject: Binding<Int?> {
+        Binding(
+            get: { controller.current?.projectID },
+            set: { controller.updateCurrent(projectID: .some($0)) }
+        )
+    }
+
+    private var liveMode: Binding<MacRecording.Mode> {
+        Binding(
+            get: { controller.current?.mode ?? .group },
+            set: { controller.updateCurrent(mode: $0) }
+        )
+    }
+
+    private var liveAttendees: Binding<String> {
+        Binding(
+            get: { controller.current?.attendees.joined(separator: ", ") ?? "" },
+            set: { controller.updateCurrent(attendees: MeetingRecorderController.names($0)) }
+        )
+    }
+
+    private func commitTitle() {
+        guard controller.current != nil else { return }
+        let trimmed = titleDraft.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty, trimmed != controller.current?.title {
+            controller.updateCurrent(title: trimmed)
         }
     }
 
-    /// Another device is recording: record this meeting here too, so the
-    /// recordings can fill each other's gaps.
-    private func joinBanner(_ session: MeetingLiveSession) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: session.platform == "iphone" ? "iphone" : "laptopcomputer")
-                .font(.title3)
-                .foregroundStyle(.red)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(session.deviceName) is recording “\(session.title)”")
-                    .font(.callout.weight(.semibold))
-                Text("Since \(session.startedAt.formatted(date: .omitted, time: .shortened))\(session.projectName.map { " · \($0)" } ?? ""). Record here too, as the same meeting.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button("Join") {
-                Task { await controller.startRecording(joining: session) }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
+    static func explanation(_ mode: MacRecording.Mode) -> String {
+        switch mode {
+        case .justMe: return "Just you, for dictation or notes to yourself. Agenda won't look for other voices."
+        case .oneOnOne: return "You and one other person."
+        case .group: return "Three or more people. Name them to label the transcript."
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.08)))
     }
 
     // MARK: While recording
 
     private var recording: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Circle()
-                    .fill(controller.recorderState == .recording ? Color.red : Color.secondary)
-                    .frame(width: 10, height: 10)
-                Text(controller.current?.title ?? "Recording")
-                    .font(.headline)
-                Spacer()
-                Text(Self.clock(controller.elapsed))
-                    .font(.system(.title2, design: .monospaced))
+        VStack(spacing: 12) {
+            Button {
+                titleDraft = controller.current?.title ?? ""
+                withAnimation(.easeOut(duration: 0.15)) { editingDetails.toggle() }
+            } label: {
+                Label(detailsSummary, systemImage: editingDetails ? "chevron.up" : "pencil")
+                    .font(.callout)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(P.elevated))
+                    .overlay(Capsule().strokeBorder(P.border))
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(P.accent)
+            .help("Change the title, project or who's talking")
+            if editingDetails {
+                details(live: true)
+            }
+            Text(Self.clock(controller.elapsed))
+                .font(.system(size: 46, weight: .light, design: .rounded).monospacedDigit())
             MeetingWaveform(history: controller.history)
                 .frame(height: 40)
+                .padding(.horizontal, 8)
                 .accessibilityHidden(true)
-            HStack {
-                if controller.recorderState == .recording {
-                    Button { controller.pause() } label: { Label("Pause", systemImage: "pause.fill") }
-                } else {
-                    Button { controller.resume() } label: { Label("Resume", systemImage: "record.circle") }
+            Text(controller.recorderState == .recording ? "Recording" : "Paused")
+                .font(.footnote)
+                .foregroundStyle(controller.recorderState == .recording ? P.muted : P.flagged)
+            HStack(spacing: 24) {
+                roundButton(
+                    symbol: controller.recorderState == .recording ? "pause.fill" : "play.fill",
+                    size: 52,
+                    label: controller.recorderState == .recording ? "Pause" : "Resume"
+                ) {
+                    if controller.recorderState == .recording { controller.pause() } else { controller.resume() }
                 }
-                Button { controller.addBookmark() } label: { Label("Bookmark", systemImage: "bookmark") }
-                    .keyboardShortcut("b", modifiers: .command)
-                Spacer()
                 Button {
+                    commitTitle()
                     controller.updateCurrentNotes(notes)
                     notes = ""
+                    editingDetails = false
                     controller.stopRecording()
                 } label: {
-                    Label("Stop", systemImage: "stop.fill")
+                    Image(systemName: "stop.fill")
+                        .font(.title2)
+                        .foregroundStyle(.white)
+                        .frame(width: 68, height: 68)
+                        .background(Circle().fill(P.blocker))
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .keyboardShortcut(".", modifiers: .command)
+                .help("Stop recording (⌘.)")
+                .accessibilityLabel("Stop recording")
+                ZStack(alignment: .bottom) {
+                    roundButton(symbol: "bookmark.fill", size: 52, label: "Bookmark this moment (⌘B)") {
+                        controller.addBookmark()
+                    }
+                    .keyboardShortcut("b", modifiers: .command)
+                    if let count = controller.current?.bookmarks.count, count > 0 {
+                        Text("\(count)")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(P.accent)
+                            .offset(y: 14)
+                    }
+                }
             }
-            if let count = controller.current?.bookmarks.count, count > 0 {
-                Text("\(count) bookmark\(count == 1 ? "" : "s")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            .padding(.bottom, 6)
             TextField("Notes (optional)", text: $notes, axis: .vertical)
                 .lineLimit(2...5)
                 .textFieldStyle(.roundedBorder)
         }
+        .frame(maxWidth: .infinity)
     }
 
-    // MARK: Recent recordings
+    private func roundButton(symbol: String, size: CGFloat, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(P.accent)
+                .frame(width: size, height: size)
+                .background(Circle().fill(P.elevated))
+                .overlay(Circle().strokeBorder(P.border))
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private var detailsSummary: String {
+        guard let current = controller.current else { return "Details" }
+        var parts = [current.title, current.mode.label]
+        if let project = current.projectName { parts.append(project) }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Recent recordings, your name and voice
+
+    private var more: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { showingMore.toggle() }
+            } label: {
+                HStack {
+                    Text(moreSummary)
+                        .font(.caption)
+                        .foregroundStyle(P.muted)
+                        .lineLimit(1)
+                    Spacer()
+                    Image(systemName: showingMore ? "chevron.up" : "chevron.down")
+                        .font(.caption)
+                        .foregroundStyle(P.faint)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showingMore {
+                recent
+                voice
+            }
+        }
+    }
+
+    private var moreSummary: String {
+        if let busy = controller.recordings.first(where: { $0.state == .processing || $0.state == .recorded }) {
+            return "\(busy.title): \(status(busy))"
+        }
+        if let failed = controller.recordings.first(where: { $0.state == .failed }) {
+            return "\(failed.title) failed: open to retry"
+        }
+        return "Recent recordings, your name and voice"
+    }
 
     private var recent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Recent recordings")
-                .font(.subheadline.weight(.semibold))
-            let shown = controller.recordings.filter { $0.id != controller.current?.id }.prefix(6)
+        VStack(alignment: .leading, spacing: 6) {
+            let shown = controller.recordings.filter { $0.id != controller.current?.id }.prefix(5)
             if shown.isEmpty {
                 Text("Meetings you record here are transcribed on this Mac and filed in Agenda.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(P.muted)
             }
             ForEach(Array(shown)) { recording in
                 HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(recording.title).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(recording.title).font(.callout).lineLimit(1)
                         Text(status(recording))
                             .font(.caption)
-                            .foregroundStyle(recording.state == .failed ? .orange : .secondary)
+                            .foregroundStyle(recording.state == .failed ? P.flagged : P.muted)
                             .lineLimit(2)
                     }
                     Spacer()
@@ -207,12 +373,10 @@ struct MeetingRecorderView: View {
         }
     }
 
-    // MARK: Your voice
-
     private var voice: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Your name")
+                Text("Your name").font(.callout)
                 TextField("Me", text: $controller.ownerName)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 180)
@@ -232,7 +396,7 @@ struct MeetingRecorderView: View {
                 } else {
                     Text("Teach Agenda your voice so your lines are labelled with your name.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(P.muted)
                     Spacer()
                     Button("Record your voice") { Task { await controller.enrollVoice() } }
                         .disabled(controller.recorderState != .idle || controller.speakerModelsInstalled != true)
@@ -241,7 +405,7 @@ struct MeetingRecorderView: View {
             if controller.speakerModelsInstalled == false {
                 Text("Speaker models aren't installed on this Mac, so recordings here are transcribed without separating speakers.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(P.muted)
             }
         }
     }
@@ -257,51 +421,79 @@ struct MeetingRecorderView: View {
     }
 }
 
-enum MeetingRecorderWindow {
-    static let id = "meeting-recorder"
+/// Shows the recorder in a popover under the board's mic button.
+@MainActor
+final class MeetingRecorderPopover: NSObject, NSPopoverDelegate {
+    static let shared = MeetingRecorderPopover()
+    private var popover: NSPopover?
+
+    /// `rect` is the button's frame in the page (CSS pixels from the top
+    /// left of the web view).
+    func toggle(from webView: WKWebView, rect: CGRect) {
+        if let popover, popover.isShown {
+            popover.performClose(nil)
+            return
+        }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+        let host = NSHostingController(rootView: MeetingRecorderView())
+        host.sizingOptions = .preferredContentSize
+        popover.contentViewController = host
+        var anchor = rect
+        if !webView.isFlipped {
+            anchor.origin.y = webView.bounds.height - rect.maxY
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: anchor, of: webView, preferredEdge: .maxY)
+        self.popover = popover
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popover = nil
+    }
 }
 
-/// File ▸ Record a Meeting… (⇧⌘R).
+/// File ▸ Record a Meeting… (⇧⌘R): opens the recorder under the board's
+/// mic button.
 struct RecordMeetingCommand: View {
-    @Environment(\.openWindow) private var openWindow
-
     var body: some View {
         Button("Record a Meeting…") {
-            openWindow(id: MeetingRecorderWindow.id)
+            NotificationCenter.default.post(name: .agendaOpenMeetingRecorder, object: nil)
         }
         .keyboardShortcut("r", modifiers: [.command, .shift])
     }
 }
 
 extension Notification.Name {
-    /// The board's round Record button (static/index.html) asks for the
-    /// recorder window through the web view's `agendaRecordMeeting` bridge.
+    /// ⇧⌘R asks the board to open the recorder from its mic button.
     static let agendaOpenMeetingRecorder = Notification.Name("AgendaOpenMeetingRecorder")
 }
 
-/// `window.webkit.messageHandlers.agendaRecordMeeting`: "open" shows the
-/// recorder window; "state" (sent when the page loads) re-sends whether a
-/// recording is running and whether one elsewhere can be joined, so the
-/// button shows both after a reload too.
+/// `window.webkit.messageHandlers.agendaRecordMeeting`: {"open": rect}
+/// shows the recorder under the button at `rect`; "state" (sent when the
+/// page loads) re-sends whether a recording is running and whether one
+/// elsewhere can be joined, so the button shows both after a reload too.
 final class RecordMeetingBridge: NSObject, WKScriptMessageHandler {
     static let name = "agendaRecordMeeting"
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == Self.name, let body = message.body as? String else { return }
+        guard message.name == Self.name else { return }
+        let body = message.body
         Task { @MainActor in
-            switch body {
-            case "open":
-                NSApp.activate(ignoringOtherApps: true)
-                NotificationCenter.default.post(name: .agendaOpenMeetingRecorder, object: nil)
-            case "state":
-                let controller = MeetingRecorderController.shared
-                let on = controller.recorderState != .idle
-                _ = try? await message.webView?.evaluateJavaScript("window.agendaSetRecording && window.agendaSetRecording(\(on))")
-                let name = controller.joinable.first.map { "\"\($0.deviceName.replacingOccurrences(of: "\"", with: ""))\"" } ?? "null"
-                _ = try? await message.webView?.evaluateJavaScript("window.agendaSetJoinable && window.agendaSetJoinable(\(name))")
-            default:
-                break
+            if let open = (body as? [String: Any])?["open"] as? [String: Any], let webView = message.webView {
+                func number(_ key: String) -> CGFloat { CGFloat((open[key] as? NSNumber)?.doubleValue ?? 0) }
+                let rect = CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
+                MeetingRecorderPopover.shared.toggle(from: webView, rect: rect)
+                return
             }
+            guard (body as? String) == "state" else { return }
+            let controller = MeetingRecorderController.shared
+            let on = controller.recorderState != .idle
+            _ = try? await message.webView?.evaluateJavaScript("window.agendaSetRecording && window.agendaSetRecording(\(on))")
+            let name = controller.joinable.first.map { "\"\($0.deviceName.replacingOccurrences(of: "\"", with: ""))\"" } ?? "null"
+            _ = try? await message.webView?.evaluateJavaScript("window.agendaSetJoinable && window.agendaSetJoinable(\(name))")
         }
     }
 }

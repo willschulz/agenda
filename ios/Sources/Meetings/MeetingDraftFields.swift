@@ -21,6 +21,14 @@ enum MeetingMode: String, CaseIterable, Identifiable {
 
     /// 1 for just me, 2 for a one-on-one; nil lets Agenda work out how
     /// many people spoke.
+    static func from(expectedSpeakers: Int?) -> MeetingMode {
+        switch expectedSpeakers {
+        case 1: return .justMe
+        case 2: return .oneOnOne
+        default: return .group
+        }
+    }
+
     var expectedSpeakers: Int? {
         switch self {
         case .justMe: return 1

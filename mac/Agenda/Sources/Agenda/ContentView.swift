@@ -3,7 +3,6 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var webState: WebViewState
     @EnvironmentObject var serverController: LocalServerController
-    @Environment(\.openWindow) private var openWindow
     @ObservedObject private var recorder = MeetingRecorderController.shared
 
     var body: some View {
@@ -48,7 +47,9 @@ struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .agendaOpenMeetingRecorder)) { _ in
-            openWindow(id: MeetingRecorderWindow.id)
+            // The recorder opens under the board's mic button.
+            NSApp.activate(ignoringOtherApps: true)
+            webState.webView?.evaluateJavaScript("document.getElementById('record-meeting-btn')?.click()")
         }
         .onReceive(recorder.$recorderState) { state in
             webState.webView?.evaluateJavaScript(

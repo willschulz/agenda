@@ -170,7 +170,16 @@ final class MeetingRecorderController: ObservableObject {
                 recording.projectID = project.id
                 recording.projectName = project.name
             }
-            if recording.mode == .justMe { recording.mode = .group }
+            // Who's talking, as set where it started (older versions don't
+            // say: then not "Just me", since another device is in it).
+            if let shared = joining.mode.flatMap(MacRecording.Mode.init(rawValue:)) {
+                recording.mode = shared
+            } else if recording.mode == .justMe {
+                recording.mode = .group
+            }
+            if recording.attendees.isEmpty, recording.mode != .justMe {
+                recording.attendees = joining.attendees ?? []
+            }
         }
         recording.sessionID = joining?.sessionID ?? UUID().uuidString
         do {
@@ -219,6 +228,49 @@ final class MeetingRecorderController: ObservableObject {
         current = recording
         store(recording)
     }
+
+    /// Changes the running recording's details (title, project, who's
+    /// talking, participants); joined devices see the change at the next
+    /// heartbeat, and transcription uses the new values.
+    func updateCurrent(
+        title: String? = nil,
+        projectID: Int?? = nil,
+        mode: MacRecording.Mode? = nil,
+        attendees: [String]? = nil
+    ) {
+        guard var recording = current else { return }
+        if let title {
+            let trimmed = title.trimmingCharacters(in: .whitespaces)
+            recording.title = trimmed.isEmpty ? Self.defaultTitle(for: recording.startedAt) : trimmed
+        }
+        if let projectID {
+            recording.projectID = projectID
+            recording.projectName = projects.first { $0.id == projectID }?.name
+        }
+        if let mode {
+            recording.mode = mode
+            if mode == .justMe { recording.attendees = [] }
+        }
+        if let attendees, recording.mode != .justMe { recording.attendees = attendees }
+        guard recording != current else { return }
+        current = recording
+        store(recording)
+        announce(recording, ended: false)
+    }
+
+    #if DEBUG
+    /// For rendering the recorder in tests: a recording in progress.
+    func debugShowRecording(_ recording: MacRecording, elapsed: TimeInterval, levels: [Double]) {
+        current = recording
+        recorderState = .recording
+        self.elapsed = elapsed
+        levels.forEach { history.push($0) }
+    }
+
+    func debugShowJoinable(_ sessions: [MeetingLiveSession]) {
+        joinable = sessions
+    }
+    #endif
 
     func updateCurrentNotes(_ notes: String) {
         guard var recording = current else { return }
@@ -416,7 +468,9 @@ final class MeetingRecorderController: ObservableObject {
             deviceName: Host.current().localizedName ?? "Mac",
             platform: "mac",
             heartbeatAt: Date(),
-            endedAt: ended ? Date() : nil
+            endedAt: ended ? Date() : nil,
+            mode: recording.mode.rawValue,
+            attendees: recording.attendees
         )
         Task {
             do {

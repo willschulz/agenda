@@ -18,8 +18,8 @@ public enum MeetingCombineLoader {
         for spec in job.recordings {
             let transcript = try readTranscript(URL(fileURLWithPath: spec.transcriptPath))
             var separated = transcript.speakers.count > 1
-            var timed: [MeetingWord] = []
-            if let path = spec.artifactsPath,
+            var timed: [MeetingWord] = transcript.words ?? []
+            if timed.isEmpty, let path = spec.artifactsPath,
                let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
                let artifacts = try? MeetingCloudRecord.decoder().decode(MeetingProcessingArtifacts.self, from: data) {
                 timed = artifacts.words
@@ -28,7 +28,7 @@ public enum MeetingCombineLoader {
             // Without the recognizer's timings (recordings from the iPhone
             // keep turns only), words are spread evenly over their turn;
             // tests show that costs little once the audio lines up.
-            let (words, speakers) = turnWords(transcript.turns, timed: timed)
+            let (words, speakers, exact) = turnWords(transcript.turns, timed: timed)
             var levels: [Float] = []
             if let audio = spec.audioPath {
                 levels = (try? MeetingAudioAligner.levels(fileURL: URL(fileURLWithPath: audio))) ?? []
@@ -42,6 +42,8 @@ public enum MeetingCombineLoader {
                 wordSpeakers: speakers,
                 speakers: transcript.speakers,
                 separated: separated,
+                // Exact if most words kept the recognizer's own times.
+                timed: words.isEmpty || Double(exact) >= 0.8 * Double(words.count),
                 levels: levels,
                 levelRate: MeetingAudioAligner.frameRate
             ))
@@ -88,27 +90,36 @@ public enum MeetingCombineLoader {
     /// Every turn's words with that turn's speaker (so hand corrections of
     /// text and speaker count): the recognizer's timed words where the turn
     /// still says what it heard, else the turn's text spread over the turn.
-    static func turnWords(_ turns: [MeetingTurn], timed: [MeetingWord]) -> ([MeetingWord], [String]) {
+    static func turnWords(_ turns: [MeetingTurn], timed: [MeetingWord]) -> ([MeetingWord], [String], Int) {
+        var exact = 0
         var words: [MeetingWord] = []
         var speakers: [String] = []
-        var used = Set<Int>()
-        for turn in turns {
-            let inTurn = timed.indices.filter { i in
-                let mid = (timed[i].start + timed[i].end) / 2
-                return !used.contains(i) && turn.start - 0.25 <= mid && mid <= turn.end + 0.25
+        // Each recognized word belongs to one turn: the one containing its
+        // middle, else the nearest (so a word on a boundary isn't claimed
+        // by both neighbours).
+        var byTurn = Array(repeating: [Int](), count: turns.count)
+        for (i, word) in timed.enumerated() {
+            let mid = (word.start + word.end) / 2
+            let inside = turns.indices.first { turns[$0].start <= mid && mid <= turns[$0].end }
+            let nearest = turns.indices.min {
+                max(turns[$0].start - mid, mid - turns[$0].end) < max(turns[$1].start - mid, mid - turns[$1].end)
             }
+            if let t = inside ?? nearest { byTurn[t].append(i) }
+        }
+        for (t, turn) in turns.enumerated() {
+            let inTurn = byTurn[t]
             let recognized = MeetingCombiner.token(inTurn.map { timed[$0].text }.joined())
             let these: [MeetingWord]
             if !inTurn.isEmpty && recognized == MeetingCombiner.token(turn.text) {
                 these = inTurn.map { timed[$0] }
-                used.formUnion(inTurn)
+                exact += these.count
             } else {
                 these = estimatedWords([turn])
             }
             words += these
             speakers += Array(repeating: turn.speakerKey, count: these.count)
         }
-        return (words, speakers)
+        return (words, speakers, exact)
     }
 
     static func estimatedWords(_ turns: [MeetingTurn]) -> [MeetingWord] {

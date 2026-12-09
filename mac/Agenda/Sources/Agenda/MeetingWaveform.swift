@@ -1,5 +1,4 @@
 import AgendaMeetingCore
-import AppKit
 import SwiftUI
 
 /// The recorder's scrolling waveform: one bar per level update, newest on
@@ -8,10 +7,9 @@ import SwiftUI
 struct MeetingWaveform: View {
     let history: MeetingLevelHistory
 
-    // Agenda's "running", "flagged" and soft-border colours.
-    private static let running = dynamic(light: 0x0A9999, dark: 0x3BBFBF)
-    private static let loud = dynamic(light: 0xC25A00, dark: 0xE07830)
-    private static let quiet = dynamic(light: 0xEDE9DF, dark: 0x2A2925)
+    private static let running = AgendaMacPalette.running
+    private static let loud = AgendaMacPalette.flagged
+    private static let quiet = AgendaMacPalette.softBorder
 
     var body: some View {
         Canvas { context, size in
@@ -31,19 +29,5 @@ struct MeetingWaveform: View {
                 context.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(color))
             }
         }
-    }
-
-    private static func dynamic(light: Int, dark: Int) -> Color {
-        func color(_ hex: Int) -> NSColor {
-            NSColor(
-                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
-                green: CGFloat((hex >> 8) & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255,
-                alpha: 1
-            )
-        }
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? color(dark) : color(light)
-        })
     }
 }
