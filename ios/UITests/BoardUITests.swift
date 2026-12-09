@@ -207,6 +207,13 @@ final class BoardUITests: XCTestCase {
         XCTAssertTrue(waitForAbsence(app.buttons["settings-done"]))
     }
 
+    func testTopOfMindRowHasNoTitle() {
+        XCTAssertTrue(any("row-header-in_development").waitForExistence(timeout: 5))
+        XCTAssertFalse(any("row-header-top_of_mind").exists)
+        XCTAssertFalse(app.staticTexts["Top of Mind"].exists)
+        shot("rows")
+    }
+
     func testDragOntoLaterParksTodo() {
         let row = app.staticTexts["Write the release notes"]
         let later = app.buttons["later-agenda"]
@@ -256,8 +263,8 @@ final class BoardUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 3))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
         field.typeText(" today")
-        // Dead space: beside the row's title, away from any control.
-        app.staticTexts["Top of Mind"].coordinate(withNormalizedOffset: CGVector(dx: 3, dy: 0.5)).tap()
+        // Dead space: under the first row's short card, away from any control.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.55)).tap()
         XCTAssertTrue(waitForAbsence(app.keyboards.firstMatch))
         XCTAssertFalse(field.exists)
         XCTAssertTrue(app.staticTexts["Write the release notes today"].waitForExistence(timeout: 3))

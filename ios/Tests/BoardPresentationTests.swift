@@ -3,6 +3,18 @@ import XCTest
 @testable import Agenda
 
 final class BoardPresentationTests: XCTestCase {
+    func testBoardCanKeepEmptyRowsLikeTheMac() {
+        let projects = [project("top", category: "top_of_mind", order: 0)]
+        XCTAssertEqual(
+            AgendaBoardPresentation(projects: projects, todos: []).sections.map(\.key),
+            ["top_of_mind"]
+        )
+        let board = AgendaBoardPresentation(projects: projects, todos: [], includeEmptyRows: true)
+        XCTAssertEqual(board.sections.map(\.key), AgendaCategory.allCases.map(\.rawValue))
+        XCTAssertEqual(board.sections.last?.title, "Future Ideas")
+        XCTAssertTrue(board.sections.last?.projects.isEmpty ?? false)
+    }
+
     func testCanonicalCategoryOrderAndProjectOrder() {
         let presentation = AgendaBoardPresentation(
             projects: [

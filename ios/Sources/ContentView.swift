@@ -37,7 +37,8 @@ struct ContentView: View {
             rowDefinitions: sync.store.rowDefinitions,
             now: Date(),
             keepCompletedIDs: sync.store.pendingTodoIDs,
-            completedVisible: TimeInterval(sync.store.settings.retireHours) * 3600
+            completedVisible: TimeInterval(sync.store.settings.retireHours) * 3600,
+            includeEmptyRows: true
         )
 
         ZStack {
