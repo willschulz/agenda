@@ -190,6 +190,27 @@ tracked work that agents can start on. Work in these steps, in order.
    note). Then ask the (b) questions in one batch and launch those once
    answered. Launch nothing without the user's go-ahead; say what (c)
    leaves with the user. Never send messages to other people for the user.
+
+7. Optional: offer a shareable summary page for the other attendees.
+   Only when the meeting had participants besides the user, and only if
+   you can publish a private page the user shares themselves (e.g. a
+   claude-artifacts page). Ask first; publish nothing unasked. The page:
+   - Holds only the approved review: who met and when, a 2-3 sentence
+     summary, next steps with dates, a timeline where the meeting set one,
+     decisions, action items, ideas and open questions. Cite transcript
+     times ("[0:28]") so attendees can check them against the recording.
+   - Action items per owner, with a filter by person and a "copy as
+     checklist" button, so each attendee takes their own list away.
+   - Questions the meeting left for a specific attendee, which they can
+     answer in the page (use the page's own database if the tool offers
+     one); read the answers back to the user later, never act on them
+     unasked.
+   - Leaves out anything personal (family, health, job searches, side
+     conversations), private context from Agenda the attendees didn't
+     hear, and owner guesses the user didn't confirm.
+   It starts private: give the user the link and say who it is meant for.
+   Sharing it and telling attendees stay with the user; never send it, or
+   anything else, to attendees on the user's behalf.
 """
 
 

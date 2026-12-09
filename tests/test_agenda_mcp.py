@@ -191,6 +191,8 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertIn(f"M{mid}", start["workflow"])
         self.assertIn("Fix the transcript before anything else uses it", start["workflow"])
         self.assertIn("Check your premises with the user", start["workflow"])
+        self.assertIn("offer a shareable summary page for the other attendees", start["workflow"])
+        self.assertIn("never send it, or\n   anything else, to attendees", start["workflow"])
 
         other = asyncio.run(main.create_project(main.ProjectCreate(name="Other P", category="side_project")))["id"]
         self.assertIn("Other P", self.ok("tag_meeting", meeting_id=mid, project_id=other))
