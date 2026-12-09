@@ -2737,17 +2737,15 @@
   .usage-tip .tip-row { display: flex; align-items: center; gap: 6px; }
   .usage-tip .tip-row span:nth-child(2) { flex: 1; color: var(--text-muted); }
   .usage-tip .tip-row span:last-child { font-variant-numeric: tabular-nums; }
-  .usage-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
-  .usage-table-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
-  .usage-interval { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .usage-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 14px; }
+  .usage-interval { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; margin-right: 8px; }
   .usage-interval button {
     font: inherit; font-size: 12px; padding: 3px 10px; border: 0; background: transparent;
-    color: var(--text-muted); cursor: pointer;
+    color: var(--text-muted); cursor: pointer; border-radius: 0;
   }
   .usage-interval button + button { border-left: 1px solid var(--border); }
   .usage-interval button:hover { background: var(--bg-hover); color: var(--text); }
   .usage-interval button.on { background: var(--bg-hover); color: var(--text); font-weight: 600; }
-  .usage-interval-label { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .usage-table th { text-align: left; font-weight: 500; font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .04em; padding: 4px 6px; border-bottom: 1px solid var(--border); }
   .usage-table td { padding: 5px 6px; border-bottom: 1px solid var(--border-soft); }
   .usage-table td.num, .usage-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -3299,6 +3297,9 @@
   <div class="usage-head">
     <h2 id="usage-title">AI usage</h2>
     <div class="usage-nav hidden" id="usage-nav" role="group" aria-label="Date range">
+      <div class="usage-interval" id="usage-span" role="group" aria-label="Days shown">
+        <button type="button" data-days="30">30 days</button><button type="button" data-days="90">90 days</button><button type="button" data-days="360">360 days</button>
+      </div>
       <button type="button" id="usage-today" class="hidden">Today</button>
       <button type="button" id="usage-prev" aria-label="Earlier" title="Earlier (← or swipe)">&#x2039;</button>
       <span id="usage-range-label" aria-live="polite"></span>
@@ -8708,7 +8709,7 @@ var usageState = {
   endOffset: 0,       // the Usage panel's window ends this many days before today
   history: null,      // all-time by-project usage, for the scrollable chart
   colors: {},         // project_id -> #rrggbb (only the hue is used)
-  tableDays: null,    // the project table's interval (USAGE_TABLE_DAYS), ending where the chart ends
+  windowDays: null,   // the panel's span in days (USAGE_WINDOW_CHOICES)
 };
 
 function fmtUsd(micros) {
@@ -8820,22 +8821,34 @@ function projectName(pid) {
   return a ? a.name : `Project ${pid}`;
 }
 
-// The panel shows a 60-day window that scrolls back through all recorded
-// history. Each project keeps one hue everywhere (GET /api/usage/colors); the
-// top projects in the visible window are drawn in their hue, the rest grey.
-const USAGE_WINDOW_DAYS = 60;
+// The panel shows a 30-, 90- or 360-day window that scrolls back through all
+// recorded history; the chart, totals, table and unattributed sessions all
+// cover exactly that window. Each project keeps one hue everywhere
+// (GET /api/usage/colors); the top projects in the window are drawn in their
+// hue, the rest grey.
+const USAGE_WINDOW_CHOICES = [30, 90, 360];
 const USAGE_TOP = 10;
-const USAGE_STEP_DAYS = 30;
-// The project table covers a fixed interval ending on the chart's last day,
-// so its percentages mean one thing however far back the chart is scrolled.
-const USAGE_TABLE_DAYS = [30, 90, 360];
 
-function usageTableDays() {
-  if (!USAGE_TABLE_DAYS.includes(usageState.tableDays)) {
-    const saved = Number(localStorage.getItem('agenda.usageTableDays'));
-    usageState.tableDays = USAGE_TABLE_DAYS.includes(saved) ? saved : USAGE_TABLE_DAYS[0];
+function usageWindowDays() {
+  if (!USAGE_WINDOW_CHOICES.includes(usageState.windowDays)) {
+    const saved = Number(localStorage.getItem('agenda.usageWindowDays'));
+    usageState.windowDays = USAGE_WINDOW_CHOICES.includes(saved) ? saved : USAGE_WINDOW_CHOICES[0];
   }
-  return usageState.tableDays;
+  return usageState.windowDays;
+}
+
+/** ‹ › and shift+arrow move half a window. */
+function usageStepDays() { return Math.round(usageWindowDays() / 2); }
+
+/** Switch the window's span, keeping its end day. */
+function usageSetWindowDays(n) {
+  if (!USAGE_WINDOW_CHOICES.includes(n) || n === usageWindowDays()) return;
+  usageState.windowDays = n;
+  localStorage.setItem('agenda.usageWindowDays', String(n));
+  usageState.endOffset = Math.min(usageState.endOffset, usageLatestOffset());
+  usageUpdateNav();
+  usageRenderWindowChart();
+  usageRenderWindowDetails();
 }
 
 /** GET a usage endpoint once per panel render; repeat asks reuse the answer.
@@ -8850,29 +8863,21 @@ function usageGet(path) {
   return cache.get(path);
 }
 
-/** The three requests behind the window's details, for one window end. */
-function usageWindowPaths(endOffset, tableDays) {
-  const keys = usageDayKeys(endOffset);
-  const tz = `tz_offset_minutes=${new Date().getTimezoneOffset()}`;
-  const endDay = keys[keys.length - 1];
-  const range = `since=${keys[0]}&until=${endDay}&${tz}`;
-  const tableKeys = [usageShiftDay(endDay, tableDays - 1), endDay];
+/** The requests behind a window's details. */
+function usageWindowPaths(endOffset, days = usageWindowDays()) {
+  const keys = usageDayKeys(endOffset, days);
+  const range = `since=${keys[0]}&until=${keys[keys.length - 1]}` +
+    `&tz_offset_minutes=${new Date().getTimezoneOffset()}`;
   return {
-    keys, tableKeys,
+    keys,
     window: `/api/usage/by-project?${range}`,
-    table: `/api/usage/by-project?since=${tableKeys[0]}&until=${endDay}&${tz}`,
     unattributed: `/api/usage/unattributed?${range}`,
   };
 }
 
-/** The ISO day `n` days before `day`. */
-function usageShiftDay(day, n) {
-  const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() - n); return localISODate(d);
-}
-
-function usageDayKeys(endOffset) {
+function usageDayKeys(endOffset, days = usageWindowDays()) {
   const keys = [];
-  for (let i = USAGE_WINDOW_DAYS - 1; i >= 0; i--) {
+  for (let i = days - 1; i >= 0; i--) {
     const d = new Date(); d.setDate(d.getDate() - endOffset - i); keys.push(localISODate(d));
   }
   return keys;
@@ -8941,7 +8946,7 @@ function usageLatestOffset() {
   }
   if (!earliest) return 0;
   const span = Math.round((new Date(localISODate(new Date()) + 'T12:00:00') - new Date(earliest + 'T12:00:00')) / 86400000);
-  return Math.max(0, span - (USAGE_WINDOW_DAYS - 1));
+  return Math.max(0, span - (usageWindowDays() - 1));
 }
 
 /** Move the window so it ends `offset` days before today. */
@@ -8964,6 +8969,11 @@ function usageUpdateNav() {
   if (prev) prev.disabled = usageState.endOffset >= usageLatestOffset();
   if (next) next.disabled = usageState.endOffset <= 0;
   if (today) today.classList.toggle('hidden', usageState.endOffset <= 0);
+  for (const b of document.querySelectorAll('#usage-span button')) {
+    const on = Number(b.dataset.days) === usageWindowDays();
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
 }
 
 async function renderUsagePanel() {
@@ -8991,8 +9001,8 @@ async function renderUsagePanel() {
     return;
   }
   // Start the window's own requests now rather than after the history.
-  const early = usageWindowPaths(usageState.endOffset || 0, usageTableDays());
-  [early.window, early.table, early.unattributed].forEach(path => usageGet(path).catch(() => {}));
+  const early = usageWindowPaths(usageState.endOffset || 0);
+  [early.window, early.unattributed].forEach(path => usageGet(path).catch(() => {}));
   try {
     const [history, colors] = await Promise.all([
       usageGet(`/api/usage/by-project?tz_offset_minutes=${new Date().getTimezoneOffset()}`),
@@ -9042,7 +9052,7 @@ function usageOnWheel(e) {
   const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
   if (!dx) return;
   e.preventDefault();
-  const colPx = usageState.parts.chart.getBoundingClientRect().width * 0.92 / USAGE_WINDOW_DAYS;
+  const colPx = usageState.parts.chart.getBoundingClientRect().width * 0.92 / usageWindowDays();
   usageState.wheelAcc = (usageState.wheelAcc || 0) + dx;
   const days = Math.trunc(usageState.wheelAcc / Math.max(colPx, 1));
   if (!days) return;
@@ -9105,15 +9115,12 @@ function usageHighlight(key) {
 async function usageRenderWindowDetails() {
   const p = usageState.parts;
   if (!p) return;
-  const tableDays = usageTableDays();
-  const paths = usageWindowPaths(usageState.endOffset, tableDays);
-  const { keys, tableKeys } = paths;
+  const paths = usageWindowPaths(usageState.endOffset);
+  const { keys } = paths;
   const seq = (usageState.windowSeq = (usageState.windowSeq || 0) + 1);
-  let current, interval, unattributed;
+  let current, unattributed;
   try {
-    [current, interval, unattributed] = await Promise.all([
-      usageGet(paths.window), usageGet(paths.table), usageGet(paths.unattributed),
-    ]);
+    [current, unattributed] = await Promise.all([usageGet(paths.window), usageGet(paths.unattributed)]);
   } catch {
     if (seq === usageState.windowSeq) p.table.replaceChildren(el('div', { class: 'usage-empty' }, ['Could not load usage.']));
     return;
@@ -9158,40 +9165,17 @@ async function usageRenderWindowDetails() {
   ]));
   p.summary.replaceChildren(...summary);
 
-  // Project table over a fixed interval (30/90/360 days) ending on the
-  // chart's last day. Hovering a row highlights that project's bars.
-  const tableTotal = interval.totals.estimate_micros;
-  const tableBilling = interval.billing || { configured: false };
-  const rows = (interval.projects || []).filter(r => r.estimate_micros > 0 || r.unpriced_events > 0);
-  const tableSrc = interval.by_source || {};
-  const tableSources = Object.keys(tableSrc).length > 1 ? Object.keys(tableSrc) : [];
-  const table = [el('div', { class: 'usage-table-head' }, [
-    el('div', { class: 'usage-interval', role: 'group', 'aria-label': 'Table interval' }, USAGE_TABLE_DAYS.map(n =>
-      el('button', {
-        type: 'button', class: n === tableDays ? 'on' : '', 'aria-pressed': String(n === tableDays),
-        onclick: (e) => {
-          if (n === usageState.tableDays) return;
-          for (const b of e.currentTarget.parentNode.children) {
-            b.classList.toggle('on', b === e.currentTarget);
-            b.setAttribute('aria-pressed', String(b === e.currentTarget));
-          }
-          usageState.tableDays = n;
-          localStorage.setItem('agenda.usageTableDays', String(n));
-          usageRenderWindowDetails();
-        },
-      }, [`${n} days`]))),
-    el('span', { class: 'usage-interval-label' }, [
-      `${usageRangeText(tableKeys)} · ` + (tableBilling.configured
-        ? `${fmtUsd(tableBilling.billed_micros)} actually paid`
-        : `${fmtUsd(tableTotal)} at API list prices`),
-    ]),
-  ])];
+  // Table view over the same window (also the accessible equivalent of the
+  // chart). Hovering a row highlights that project's bars.
+  const rows = (current.projects || []).filter(r => r.estimate_micros > 0 || r.unpriced_events > 0);
+  const tableSources = Object.keys(srcTotals).length > 1 ? Object.keys(srcTotals) : [];
+  const table = [];
   if (rows.length) {
     table.push(el('table', { class: 'usage-table' }, [
       el('thead', {}, [el('tr', {}, [
         el('th', {}, ['Project']), el('th', { class: 'num' }, ['Share']),
         ...tableSources.map(src => el('th', { class: 'num' }, [sourceLabel(src)])),
-        ...(tableBilling.configured ? [el('th', { class: 'num' }, ['Actual cost'])] : []),
+        ...(billing.configured ? [el('th', { class: 'num' }, ['Actual cost'])] : []),
         el('th', { class: 'num' }, ['API estimate']), el('th', { class: 'num' }, ['Output tokens']),
       ])]),
       el('tbody', {}, rows.map(r => {
@@ -9212,19 +9196,19 @@ async function usageRenderWindowDetails() {
           ...tableSources.map(src => el('td', { class: 'num' }, [
             r.by_source && r.by_source[src] ? fmtShare(r.by_source[src].share_bp) : '–',
           ])),
-          ...(tableBilling.configured ? [el('td', { class: 'num' }, [fmtUsd(r.allocated_micros)])] : []),
+          ...(billing.configured ? [el('td', { class: 'num' }, [fmtUsd(r.allocated_micros)])] : []),
           el('td', { class: 'num' }, [fmtUsd(r.estimate_micros)]),
           el('td', { class: 'num' }, [r.output_tokens.toLocaleString()]),
         ]);
       })),
     ]));
-    const m = interval.by_method;
-    const pct = k => tableTotal ? `${Math.round(100 * m[k].estimate_micros / tableTotal)}%` : '0%';
+    const m = current.by_method;
+    const pct = k => total ? `${Math.round(100 * m[k].estimate_micros / total)}%` : '0%';
     table.push(el('div', { class: 'usage-methods' }, [
       `Attributed by agent todo markers ${pct('todo')} · working folder ${pct('cwd')} · manual ${pct('manual')} · unattributed ${pct('unattributed')}`,
     ]));
   } else {
-    table.push(el('div', { class: 'usage-empty' }, [`No usage recorded in these ${tableDays} days.`]));
+    table.push(el('div', { class: 'usage-empty' }, ['No usage recorded in this range.']));
   }
   p.table.replaceChildren(...table);
 
@@ -9257,9 +9241,11 @@ async function usageRenderWindowDetails() {
   }
   p.sessions.replaceChildren(...out);
 
-  // Preload the other intervals, so the switch answers at once.
-  for (const n of USAGE_TABLE_DAYS) {
-    if (n !== tableDays) usageGet(usageWindowPaths(usageState.endOffset, n).table).catch(() => {});
+  // Preload the other spans, so the switch answers at once.
+  for (const n of USAGE_WINDOW_CHOICES) {
+    if (n === usageWindowDays()) continue;
+    const other = usageWindowPaths(usageState.endOffset, n);
+    [other.window, other.unattributed].forEach(path => usageGet(path).catch(() => {}));
   }
 }
 
@@ -9348,7 +9334,7 @@ function buildUsageChart(dayKeys, win, valueOf) {
     svg.appendChild(t);
   }
   const band = innerW / dayKeys.length;
-  const barW = Math.max(2, Math.min(18, band * 0.68));
+  const barW = band >= 4 ? Math.min(18, band * 0.68) : band * 0.85;
   const tip = el('div', { class: 'usage-tip hidden' });
   const nameOf = k => k === 'none' ? 'Unattributed' : projectName(k);
 
@@ -9377,9 +9363,15 @@ function buildUsageChart(dayKeys, win, valueOf) {
         : svgEl('rect', { ...attrs, x, y: y1, width: barW, height: h }));
     });
     const [, mm, dd] = day.split('-');
-    if (Number(dd) === 1 || Number(dd) === 15) {
+    const d = Number(dd);
+    // Label density follows the span: every few days, twice a month, monthly.
+    const labelled = dayKeys.length <= 31 ? (d === 1 || d % 5 === 0) && d !== 30
+      : dayKeys.length <= 92 ? d === 1 || d === 15 : d === 1;
+    if (labelled) {
       const t = svgEl('text', { class: 'axis-label', x: padL + i * band + band / 2, y: H - 6, 'text-anchor': 'middle' });
-      t.textContent = `${Number(mm)}/${Number(dd)}`;
+      t.textContent = dayKeys.length > 92
+        ? new Date(day + 'T12:00:00').toLocaleDateString(undefined, { month: 'short' })
+        : `${Number(mm)}/${d}`;
       svg.appendChild(t);
     }
     // Hit target: the whole day column, wider than the bar.
@@ -9414,13 +9406,16 @@ function buildUsageChart(dayKeys, win, valueOf) {
 document.getElementById('usage-btn')?.addEventListener('click', openUsageModal);
 document.getElementById('usage-close')?.addEventListener('click', () => usageModal.close());
 usageModal.addEventListener('click', (e) => { if (e.target === usageModal) usageModal.close(); });
-document.getElementById('usage-prev')?.addEventListener('click', () => usageMoveTo(usageState.endOffset + USAGE_STEP_DAYS));
-document.getElementById('usage-next')?.addEventListener('click', () => usageMoveTo(usageState.endOffset - USAGE_STEP_DAYS));
+document.getElementById('usage-prev')?.addEventListener('click', () => usageMoveTo(usageState.endOffset + usageStepDays()));
+document.getElementById('usage-next')?.addEventListener('click', () => usageMoveTo(usageState.endOffset - usageStepDays()));
+for (const b of document.querySelectorAll('#usage-span button')) {
+  b.addEventListener('click', () => usageSetWindowDays(Number(b.dataset.days)));
+}
 document.getElementById('usage-today')?.addEventListener('click', () => usageMoveTo(0));
 usageModal.addEventListener('keydown', (e) => {
   if (e.target.closest('input, select, textarea')) return;
-  if (e.key === 'ArrowLeft') { e.preventDefault(); usageMoveTo(usageState.endOffset + (e.shiftKey ? USAGE_STEP_DAYS : 1)); }
-  if (e.key === 'ArrowRight') { e.preventDefault(); usageMoveTo(usageState.endOffset - (e.shiftKey ? USAGE_STEP_DAYS : 1)); }
+  if (e.key === 'ArrowLeft') { e.preventDefault(); usageMoveTo(usageState.endOffset + (e.shiftKey ? usageStepDays() : 1)); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); usageMoveTo(usageState.endOffset - (e.shiftKey ? usageStepDays() : 1)); }
 });
 
 // ---- Todo modal cost line -----------------------------------------------------

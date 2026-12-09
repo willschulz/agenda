@@ -146,14 +146,12 @@ same hue look the same in the chart. The colors are local, like the rest of
 the ledger, so other tools on this Mac can share them, for example to tint
 a terminal window by the project it is working on.
 
-The panel shows 60 days at a time. Swipe sideways on the chart, use the
-arrow buttons, or press ← and → to move back through all recorded history.
-The ten projects with the most usage in view are drawn in their colors; the
+The panel shows 30, 90 or 360 days at a time (your choice, remembered).
+Swipe sideways on the chart, use the arrow buttons, or press ← and → to move
+back through all recorded history. The totals, the project table and the
+unattributed sessions always cover exactly the days the chart shows. The
+ten projects with the most usage in view are drawn in their colors; the
 rest are grey. Hovering a project in the table highlights its bars.
-
-The project table below the chart covers 30, 90 or 360 days (your choice,
-remembered) ending on the chart's last day, and names its dates, so its
-percentages stay unambiguous wherever the chart is scrolled.
 
 ## Sending from another machine
 
