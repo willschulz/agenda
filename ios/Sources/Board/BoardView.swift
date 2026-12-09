@@ -144,7 +144,23 @@ struct AgendaBoardView: View {
         )
     }
 
+    /// The screen's side safe areas (landscape: the camera and the home
+    /// indicator's side). The board runs under them, so it fills the screen,
+    /// and its rows start and end clear of them.
+    @State private var side = AgendaBoardSideInsets()
+
     var body: some View {
+        GeometryReader { outer in
+            boardBody
+                .ignoresSafeArea(.container, edges: [.bottom, .horizontal])
+                .onAppear { side = AgendaBoardSideInsets(outer.safeAreaInsets) }
+                .onChange(of: outer.safeAreaInsets) { _, insets in
+                    side = AgendaBoardSideInsets(insets)
+                }
+        }
+    }
+
+    private var boardBody: some View {
         GeometryReader { geometry in
             let scale = boardScale(zoom)
             ScrollView(.vertical) {
@@ -181,11 +197,12 @@ struct AgendaBoardView: View {
             .scrollDisabled(isPinching)
             .scrollClipDisabled()
             .environment(\.agendaBoardScale, scale)
+            .environment(\.agendaBoardSideInsets, side)
             .coordinateSpace(.named("agenda-board-viewport"))
             .contentShape(Rectangle())
             .onAppear {
                 configurePinch()
-                viewportWidth = geometry.size.width
+                viewportWidth = geometry.size.width - side.total
                 #if DEBUG
                 // Screenshots of a pinch in progress: hold the live preview
                 // at this scale, around the middle of the screen.
@@ -204,7 +221,8 @@ struct AgendaBoardView: View {
                 }
                 #endif
             }
-            .onChange(of: geometry.size.width) { _, width in viewportWidth = width }
+            .onChange(of: geometry.size.width) { _, width in viewportWidth = width - side.total }
+            .onChange(of: side) { _, side in viewportWidth = geometry.size.width - side.total }
             .overlay(alignment: .bottom) {
                 if showZoomPill || isPinching {
                     AgendaZoomPill(live: live, zoom: zoom, clamp: clamp) {
@@ -232,7 +250,6 @@ struct AgendaBoardView: View {
             }
         }
         .clipped()
-        .ignoresSafeArea(.container, edges: .bottom)
         .accessibilityIdentifier("agenda-board")
     }
 
@@ -344,7 +361,9 @@ struct AgendaBoardView: View {
                 row.layoutIfNeeded()
                 let maxX = max(0, row.contentSize.width - row.bounds.width)
                 let x = AgendaCardSnap.nearest(
-                    to: oldX * ratio - shift.x,
+                    // The side inset doesn't scale with the zoom, as the
+                    // preview's did.
+                    to: oldX * ratio - shift.x - (ratio - 1) * side.leading,
                     step: step,
                     maxX: maxX
                 )
@@ -390,7 +409,7 @@ struct AgendaBoardView: View {
         let ratio = target / zoom
         guard ratio > 1.001 else { return }
         let finalOrigin = CGPoint(
-            x: boardScale(target).s(AgendaBoardRow.margin),
+            x: side.leading + boardScale(target).s(AgendaBoardRow.margin),
             y: min(max(frame.minY, 12), 140)
         )
         let anchor = CGPoint(
@@ -586,6 +605,7 @@ struct AgendaBoardRow: View {
     static let margin: CGFloat = 18
 
     @Environment(\.agendaBoardScale) private var scale
+    @Environment(\.agendaBoardSideInsets) private var side
     let section: AgendaBoardSection
     let registry: AgendaScrollRegistry
     /// Card index and its frame in the board's viewport.
@@ -601,7 +621,8 @@ struct AgendaBoardRow: View {
                     .font(scale.font(12).monospacedDigit())
                     .foregroundStyle(AgendaPalette.faint)
             }
-            .padding(.horizontal, scale.s(Self.margin))
+            .padding(.leading, side.leading + scale.s(Self.margin))
+            .padding(.trailing, side.trailing + scale.s(Self.margin))
             .accessibilityAddTraits(.isHeader)
 
             ScrollView(.horizontal) {
@@ -629,7 +650,8 @@ struct AgendaBoardRow: View {
                             }
                     }
                 }
-                .padding(.horizontal, scale.s(Self.margin))
+                .padding(.leading, side.leading + scale.s(Self.margin))
+                .padding(.trailing, side.trailing + scale.s(Self.margin))
                 .padding(.vertical, scale.s(4))
                 .background(
                     AgendaScrollProbe { registry.registerRow(section.key, $0) }

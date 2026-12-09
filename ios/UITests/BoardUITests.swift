@@ -125,6 +125,34 @@ final class BoardUITests: XCTestCase {
         XCTAssertEqual(next.frame.minX, card.minX, accuracy: 2)
     }
 
+    /// In landscape the board runs under the side safe areas: rows reach the
+    /// screen's far edge (a swipe that starts there scrolls the row), while
+    /// the first card still rests clear of the camera.
+    func testLandscapeBoardFillsTheScreen() {
+        app.terminate()
+        app.launchArguments += ["-AgendaPreviewBulk", "1"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        sleep(2)
+        shot("landscape")
+        let window = app.windows.firstMatch
+        let screen = window.frame
+        XCTAssertGreaterThan(screen.width, screen.height)
+        let card = app.otherElements["card-Agenda"]
+        let before = card.frame
+        XCTAssertGreaterThan(before.minX, 50)
+
+        let y = (before.minY + 60) / screen.height
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: (screen.width - 20) / screen.width, dy: y))
+        let left = window.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: y))
+        edge.press(forDuration: 0.05, thenDragTo: left)
+        sleep(1)
+        shot("landscape-swiped")
+        XCTAssertLessThan(card.frame.minX, before.minX - 100)
+    }
+
     func testDragOntoLaterParksTodo() {
         let row = app.staticTexts["Write the release notes"]
         let later = app.buttons["later-agenda"]
