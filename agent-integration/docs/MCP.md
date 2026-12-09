@@ -33,8 +33,9 @@ reuse a todo. The MCP server makes the mechanical parts hard to get wrong:
 | `search_todos` | no | Keyword search, optionally including completed todos |
 | `start_work` | yes | Mark a todo `running` before the first change |
 | `add_note` | yes | Append a lab note to a todo or project |
-| `create_todo` | yes | New todo: top of list, child (`parent_id`), or directly below another (`follows_todo_id`); `owner` names someone else who is responsible (it goes in the card's `Others…` section) |
-| `create_review_card` | yes | Needs-review handoff for decisions only the user can make |
+| `create_todo` | yes | New todo: top of list, child (`parent_id`), or directly below another (`follows_todo_id`); `owner` names someone else who is responsible (it goes in the card's `Others…` section); optional `brief` |
+| `create_review_card` | yes | Needs-review handoff for decisions only the user can make; optional `brief` |
+| `set_brief` | yes | Set, replace, or remove a todo's brief (markdown pinned atop its dialog) |
 | `close_out` | yes | Note plus clear `running`, or rollup plus complete |
 | `park_in_later` | yes | Park a top-level todo in `Later…` with the user's approval |
 | `update_project_context` | yes | Append northstars or paths the user approved (quoted) |

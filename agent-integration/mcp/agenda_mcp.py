@@ -61,6 +61,10 @@ Agenda is the user's local project tracker. Workflow:
   created for their request once the work is verified.
 - Use create_review_card only when a decision or judgment is left that only
   the user can make, never for checks you can run yourself.
+- When a todo needs the user to open something (an artifact, doc, render),
+  give it a brief: a few lines of markdown pinned atop its dialog, with each
+  link on its own list line so it shows as a button. Say what to open and
+  what to decide; no status history (that goes in notes).
 - A todo flagged touched was worked on before (in progress or running for
   20 s or more) and left unfinished, with nobody on it now: a candidate to
   pick up. list_projects gives each project's touched todos.
@@ -472,6 +476,8 @@ class Agenda:
             if t.get("parent_id") == todo_id and not t.get("completed")
         ]
         detail = _brief(todo)
+        if todo.get("brief"):
+            detail["brief"] = todo["brief"]
         detail.update({
             "paths": todo.get("paths", []),
             "notes": _notes(notes, notes_limit),
@@ -558,6 +564,7 @@ class Agenda:
         follows_todo_id: Optional[int] = None,
         start_work: bool = False,
         owner: str = "",
+        brief: str = "",
     ) -> Any:
         title = self._check_title(title)
         owner = " ".join((owner or "").split())
@@ -585,6 +592,8 @@ class Agenda:
         }
         if owner:
             body["owner"] = owner
+        if (brief or "").strip():
+            body["brief"] = brief.strip()
         if parent_id is not None:
             body["parent_id"] = parent_id
         created = self.client.request("POST", "/api/todos", body)
@@ -625,6 +634,7 @@ class Agenda:
         decisions: str = "",
         your_check: str = "",
         paths: Optional[List[str]] = None,
+        brief: str = "",
     ) -> Any:
         title = self._check_title(title)
         board = self._board()
@@ -645,11 +655,22 @@ class Agenda:
             "notes": _agent_notes(notes),
             "paths": list(paths or []) + [f"todo #{todo_id}"],
         }
+        if (brief or "").strip():
+            body["brief"] = brief.strip()
         if parent_id is not None:
             body["parent_id"] = parent_id
         created = self.client.request("POST", "/api/todos", body)
         where = f"top child of #{todo_id}" if parent_id is not None else "top of the project's main list"
         return f"Created needs-review todo #{created['id']} ({where}). Leave #{todo_id} open."
+
+    def set_brief(self, todo_id: int, brief: str = "") -> Any:
+        board = self._board()
+        self._locate(board, todo_id)
+        text = (brief or "").strip()
+        self.client.request("PATCH", f"/api/todos/{todo_id}", {"brief": text})
+        if not text:
+            return f"Removed the brief from todo {todo_id}."
+        return f"Todo {todo_id}'s brief is set; it shows atop its dialog."
 
     def close_out(
         self,
@@ -1068,6 +1089,11 @@ TOOLS: List[Dict[str, Any]] = [
                     "todo with an owner goes in the project's Others section, which reminds the "
                     "user what to expect from other people. Omit for the user's own work."
                 ),
+                "brief": _str(
+                    "Optional markdown pinned atop the todo's dialog for the user: what to open "
+                    "and what to decide, in a few lines. Put each link on its own list line "
+                    "(- [Open the draft](https://...)) to show it as a button. Raw HTML is not shown."
+                ),
             },
             "required": ["project_id", "title"],
         },
@@ -1090,8 +1116,30 @@ TOOLS: List[Dict[str, Any]] = [
                 "decisions": _str("Each unendorsed choice made, and why it matters."),
                 "your_check": _str("Short list for the user: only things only they can settle."),
                 "paths": _strs("Touched files and artifacts."),
+                "brief": _str(
+                    "Optional markdown pinned atop the todo's dialog for the user: what to open "
+                    "and what to decide, in a few lines. Put each link on its own list line "
+                    "(- [Open the draft](https://...)) to show it as a button. Raw HTML is not shown."
+                ),
             },
             "required": ["todo_id", "title", "substance"],
+        },
+        "annotations": WRITE,
+    },
+    {
+        "name": "set_brief",
+        "description": (
+            "Set or replace a todo's brief: short markdown pinned atop its dialog, for todos "
+            "where the user has to open something or decide something. Each link on its own "
+            "list line shows as a button. An empty brief removes it. Replaces, never appends."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "todo_id": _int("Todo id."),
+                "brief": _str("The markdown, at most 4000 characters; empty or omitted removes it."),
+            },
+            "required": ["todo_id"],
         },
         "annotations": WRITE,
     },

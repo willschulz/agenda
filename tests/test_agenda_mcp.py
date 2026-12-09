@@ -105,6 +105,27 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertFalse(any("Send robustness tables" in line for line in project["open_todos"]))
         self.assertTrue(any("My own task" in line for line in project["open_todos"]))
 
+    # -- briefs -------------------------------------------------------------
+
+    def test_briefs_on_create_review_card_and_set_brief(self):
+        text = self.ok("create_todo", project_id=self.pid, title="Pick a design",
+                       brief="- [Open the page](https://example.com/p)")
+        tid = int(text.split("#")[1].split()[0])
+        self.assertEqual(self.todo(tid)["brief"], "- [Open the page](https://example.com/p)")
+        self.assertEqual(self.ok("get_todo", todo_id=tid)["todo"]["brief"],
+                         "- [Open the page](https://example.com/p)")
+
+        text = self.ok("create_review_card", todo_id=tid, title="Review the page", substance="Built it",
+                       brief="Check the colours.")
+        rid = int(text.split("#")[1].split()[0])
+        self.assertEqual(self.todo(rid)["brief"], "Check the colours.")
+
+        self.assertIn("is set", self.ok("set_brief", todo_id=rid, brief="  New brief "))
+        self.assertEqual(self.todo(rid)["brief"], "New brief")
+        self.assertIn("Removed", self.ok("set_brief", todo_id=rid, brief=""))
+        self.assertEqual(self.todo(rid)["brief"], "")
+        self.assertNotIn("brief", self.ok("get_todo", todo_id=rid)["todo"])
+
     # -- protocol -----------------------------------------------------------
 
     def test_initialize_negotiates_version_and_sends_instructions(self):

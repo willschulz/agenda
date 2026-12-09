@@ -61,7 +61,10 @@ registered session uses Closeout like any other.
    propose a needs-review todo with `awaiting_review: true` and
    `for_later: false` as the top child of the original todo. If the original is
    parked in `Later…`, put review at the top of the project main list instead.
-   Include concrete verification steps and paths to the artifacts.
+   Include concrete verification steps and paths to the artifacts. When the
+   user has to open something to review it (an artifact, doc, or render), give
+   the todo a `brief`: a few lines of markdown saying what to open and what to
+   decide, each link on its own list line so it shows as a button.
 3. Propose five approval-gated buckets: follow-up todos, completion,
    project-context updates, reprioritization, and documentation updates.
    Exception: a todo the agent created for a direct request can be completed

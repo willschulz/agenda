@@ -63,6 +63,12 @@ final class AgendaSyncCoreTests: XCTestCase {
             try decode("\"for_later\": false, \"owner\": \"Alex\"").owner,
             "Alex"
         )
+        // Older Macs send no brief: nothing pinned atop the todo.
+        XCTAssertEqual(try decode("\"for_later\": false").brief, "")
+        XCTAssertEqual(
+            try decode("\"for_later\": false, \"brief\": \"Open the doc\"").brief,
+            "Open the doc"
+        )
     }
 
     func testCloudRecordRoundTrip() throws {

@@ -85,6 +85,9 @@ public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
     /// Someone other than the user who is responsible ("" = the user). A
     /// root todo with an owner shows in its project's Others section.
     public let owner: String
+    /// Short markdown pinned atop the todo's dialog ("" = none): what to
+    /// open and what to decide, written by an agent or the user.
+    public let brief: String
     public let createdAt: String
     public let updatedAt: String
 
@@ -103,7 +106,7 @@ public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
         case displayOrder = "display_order"
         case completed
         case completedAt = "completed_at"
-        case notes, effort, deadline, owner
+        case notes, effort, deadline, owner, brief
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -133,6 +136,7 @@ public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
         effort = try values.decodeIfPresent(Int.self, forKey: .effort)
         deadline = try values.decodeIfPresent(String.self, forKey: .deadline)
         owner = try values.decodeIfPresent(String.self, forKey: .owner) ?? ""
+        brief = try values.decodeIfPresent(String.self, forKey: .brief) ?? ""
         createdAt = try values.decode(String.self, forKey: .createdAt)
         updatedAt = try values.decode(String.self, forKey: .updatedAt)
     }

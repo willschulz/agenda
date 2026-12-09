@@ -232,6 +232,7 @@ todos (
   is_blocker, for_later,           -- for_later is human-owned Later parking
   in_progress, running, awaiting_review, flagged, display_order,
   owner,                           -- '' = the user; else who else is responsible (Others…)
+  brief,                           -- '' or short markdown pinned atop the todo dialog
   completed, completed_at,
   effort,                          -- optional integer effort weight
   notes,                           -- JSON array of {ts,author,text} lab-note entries (newest first)
