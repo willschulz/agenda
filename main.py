@@ -20,14 +20,16 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import uuid
 import zlib
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Callable, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -81,6 +83,60 @@ def _notify_change() -> None:
     old = _board_event
     _board_event = asyncio.Event()  # fresh event for the next wait cycle
     old.set()                        # wake all current waiters
+
+
+# Uvicorn's graceful shutdown (on SIGTERM, Ctrl-C, or a --reload restart) waits
+# for every open response to finish before it runs the lifespan shutdown. An
+# SSE stream never finishes on its own, so one open board tab used to hang the
+# server in "Waiting for connections to close" forever. When a stop signal
+# arrives, _begin_shutdown() ends every stream; browsers reconnect by themselves.
+_shutting_down: bool = False
+
+
+def _begin_shutdown() -> None:
+    """Make every SSE stream return so graceful shutdown can complete."""
+    global _shutting_down
+    _shutting_down = True
+    _board_event.set()  # wake current waiters; they see _shutting_down and return
+
+
+_SHUTDOWN_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+
+
+def _install_shutdown_signal_hook(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
+    """Chain a handler in front of the server's own SIGINT/SIGTERM handlers.
+
+    Lifespan startup runs after uvicorn has installed its handlers, so ours
+    wraps uvicorn's: it schedules _begin_shutdown() on the event loop, then
+    hands the signal on unchanged (uvicorn still sees a second Ctrl-C as a
+    force quit). Returns a function that puts the previous handlers back.
+    Signal handlers can only be set from the main thread; elsewhere (test
+    clients run the app in a worker thread) this is a no-op.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    previous: dict[int, Any] = {}
+
+    def handler(signum: int, frame) -> None:
+        with suppress(RuntimeError):  # loop already closed
+            loop.call_soon_threadsafe(_begin_shutdown)
+        prev = previous.get(signum)
+        if callable(prev):
+            prev(signum, frame)
+        elif prev == signal.SIG_DFL:
+            signal.signal(signum, signal.SIG_DFL)
+            signal.raise_signal(signum)
+
+    for sig in _SHUTDOWN_SIGNALS:
+        previous[sig] = signal.getsignal(sig)
+        signal.signal(sig, handler)
+
+    def restore() -> None:
+        for sig, prev in previous.items():
+            if signal.getsignal(sig) is handler and prev is not None:
+                signal.signal(sig, prev)
+
+    return restore
 
 
 # ---------------------------------------------------------------------------
@@ -755,7 +811,9 @@ class SyncMutationApply(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _local_ai_availability
+    global _local_ai_availability, _shutting_down
+    _shutting_down = False
+    restore_signal_handlers = _install_shutdown_signal_hook(asyncio.get_running_loop())
     db.init_schema()
     _local_ai_availability = await _probe_local_ai()
     log.info("local AI title availability: %s", _local_ai_availability)
@@ -820,6 +878,7 @@ async def lifespan(app: FastAPI):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        restore_signal_handlers()
 
 
 app = FastAPI(title="Agenda", lifespan=lifespan)
@@ -914,14 +973,14 @@ async def board_events(request: Request):
     """
     async def generator():
         yield f"data: {_board_version}\n\n"
-        while True:
+        while not _shutting_down:
             ev = _board_event
             try:
                 await asyncio.wait_for(asyncio.shield(ev.wait()), timeout=25.0)
             except asyncio.TimeoutError:
                 yield ": keepalive\n\n"
                 continue
-            if await request.is_disconnected():
+            if _shutting_down or await request.is_disconnected():
                 return
             yield f"data: {_board_version}\n\n"
 
