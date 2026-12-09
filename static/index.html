@@ -498,6 +498,8 @@
   #record-meeting-btn.recording:hover { color: #d43c2f; }
   #record-meeting-btn.recording svg rect { fill: currentColor; }
   /* Another device is recording a meeting this Mac can join. */
+  /* .btn-icon's display would otherwise override the hidden attribute. */
+  .btn-icon[hidden] { display: none; }
   #record-meeting-btn { position: relative; }
   #record-meeting-btn.joinable::after {
     content: ''; position: absolute; top: 1px; right: 1px;
