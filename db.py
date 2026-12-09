@@ -1013,8 +1013,120 @@ def init_schema() -> None:
     _migrate_add_onboarding_flag(conn)
     _migrate_add_points_enabled(conn)
     _migrate_add_board_sort(conn)
+    _migrate_add_todo_touched(conn)
     meeting_store.migrate(conn)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+# A todo is "touched" once it has been in progress (Will's flag) or running
+# (an agent's flag) for at least this long. Shorter spells are mis-taps.
+TOUCH_MIN_SECONDS = 20
+
+_SQL_NOW = "strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now')"
+
+
+def _migrate_add_todo_touched(conn: sqlite3.Connection) -> None:
+    """Record which todos were worked on, so unfinished ones stand out.
+
+    active_since: when the todo last became in progress or running (NULL
+    while neither). touched_at: the first time such a spell lasted at least
+    TOUCH_MIN_SECONDS. Triggers maintain both, so every write path (the API,
+    sync from the iPhone, agent tools) behaves the same. Neither column is
+    part of the sync record or bumps sync_revision; touched_at stays set
+    when a todo is reopened.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
+    added = "touched_at" not in cols
+    if "active_since" not in cols:
+        conn.execute("ALTER TABLE todos ADD COLUMN active_since TEXT")
+    if added:
+        conn.execute("ALTER TABLE todos ADD COLUMN touched_at TEXT")
+    conn.executescript(f"""
+        DROP TRIGGER IF EXISTS todos_active_since_after_insert;
+        CREATE TRIGGER todos_active_since_after_insert
+        AFTER INSERT ON todos
+        WHEN (NEW.in_progress OR NEW.running) AND NEW.active_since IS NULL
+        BEGIN
+            UPDATE todos SET active_since = {_SQL_NOW} WHERE id = NEW.id;
+        END;
+
+        DROP TRIGGER IF EXISTS todos_active_since_after_start;
+        CREATE TRIGGER todos_active_since_after_start
+        AFTER UPDATE OF in_progress, running ON todos
+        WHEN (NEW.in_progress OR NEW.running)
+             AND NOT (OLD.in_progress OR OLD.running)
+        BEGIN
+            UPDATE todos SET active_since = {_SQL_NOW} WHERE id = NEW.id;
+        END;
+
+        DROP TRIGGER IF EXISTS todos_touched_after_stop;
+        CREATE TRIGGER todos_touched_after_stop
+        AFTER UPDATE OF in_progress, running ON todos
+        WHEN NOT (NEW.in_progress OR NEW.running)
+             AND (OLD.in_progress OR OLD.running)
+        BEGIN
+            UPDATE todos
+            SET touched_at = CASE
+                    WHEN touched_at IS NULL AND active_since IS NOT NULL
+                         AND (julianday('now') - julianday(active_since)) * 86400
+                             >= {TOUCH_MIN_SECONDS}
+                    THEN {_SQL_NOW}
+                    ELSE touched_at
+                END,
+                active_since = NULL
+            WHERE id = NEW.id;
+        END;
+    """)
+    if not added:
+        return
+    # One-time backfill. Todos active now start their clock at migration time
+    # (no earlier record exists). Todos an agent marked running in the past
+    # are touched as of their first running marker in the usage ledger.
+    conn.execute(
+        f"UPDATE todos SET active_since = {_SQL_NOW} "
+        "WHERE (in_progress = 1 OR running = 1) AND active_since IS NULL"
+    )
+    has_markers = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_markers'"
+    ).fetchone()
+    if has_markers:
+        conn.execute("""
+            UPDATE todos
+            SET touched_at = (
+                SELECT substr(MIN(m.ts), 1, 19) || '+00:00'
+                FROM usage_markers m
+                WHERE m.todo_id = todos.id AND m.kind = 'running'
+            )
+            WHERE touched_at IS NULL
+              AND running = 0 AND in_progress = 0
+              AND EXISTS (
+                SELECT 1 FROM usage_markers m
+                WHERE m.todo_id = todos.id AND m.kind = 'running'
+              )
+        """)
+
+
+def todo_is_touched(todo: dict, now: "datetime | None" = None) -> bool:
+    """True once a todo has been worked on for TOUCH_MIN_SECONDS or more.
+
+    A todo still in progress or running counts once its current spell has
+    lasted that long, before the stop trigger writes touched_at.
+    """
+    if todo.get("touched_at"):
+        return True
+    since = todo.get("active_since")
+    if not since or not (todo.get("in_progress") or todo.get("running")):
+        return False
+    from datetime import datetime, timezone
+
+    try:
+        started = datetime.fromisoformat(str(since))
+    except ValueError:
+        return False
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return (now - started).total_seconds() >= TOUCH_MIN_SECONDS
 
 
 def _migrate_add_quota_tables(conn: sqlite3.Connection) -> None:

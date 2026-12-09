@@ -291,6 +291,21 @@ class AgendaMcpTests(unittest.TestCase):
         listed = {p["id"]: p for p in self.ok("list_projects")["projects"]}
         self.assertEqual(listed[self.pid]["running_todos"], [tid])
 
+    def test_touched_flag_marks_unfinished_idle_work(self):
+        tid = self.make("Half done")
+        fresh = self.make("Untouched")
+        self.ok("start_work", todo_id=tid)
+        db.get_conn().execute(
+            "UPDATE todos SET active_since = '2026-01-01T00:00:00+00:00' WHERE id = ?",
+            (tid,))
+        # Still running: touched, but not a pickup candidate yet.
+        self.assertNotIn("touched", self.ok("get_todo", todo_id=tid)["todo"].get("flags", []))
+        self.ok("close_out", todo_id=tid, note="Stopping partway.")
+        self.assertIn("touched", self.ok("get_todo", todo_id=tid)["todo"]["flags"])
+        self.assertNotIn("touched", self.ok("get_todo", todo_id=fresh)["todo"].get("flags", []))
+        listed = {p["id"]: p for p in self.ok("list_projects")["projects"]}
+        self.assertEqual(listed[self.pid]["touched_todos"], [tid])
+
     # -- writes -------------------------------------------------------------
 
     def test_start_work_sets_running_only(self):

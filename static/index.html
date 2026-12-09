@@ -1567,6 +1567,22 @@
     border-color: var(--inprogress-color);
     background: color-mix(in srgb, var(--inprogress-color) 85%, transparent);
   }
+  /* ---- Touched (worked on before, left unfinished, nobody on it now) ----
+     Quieter cousin of running: dashed teal edge, half-filled check ring. */
+  .todo.touched:not(.awaiting-review) {
+    border-left: 3px dashed color-mix(in srgb, var(--running-bar) 65%, transparent);
+    padding-left: 11px;
+  }
+  .todo.touched:not(.awaiting-review):not(.flagged) > .todo-check {
+    border-color: var(--running-color);
+    background: linear-gradient(90deg,
+      color-mix(in srgb, var(--running-color) 55%, transparent) 50%,
+      transparent 50%);
+  }
+  .todo.touched:not(.awaiting-review):not(.flagged) > .todo-check:hover {
+    border-color: var(--inprogress-color);
+    background: color-mix(in srgb, var(--inprogress-color) 85%, transparent);
+  }
   /* ---- Status picker pop-up ---- */
   #status-picker-backdrop {
     position: fixed;
@@ -6490,6 +6506,7 @@ function renderTodoNode(node, group, card) {
       t.running && !t.in_progress && !t.completed ? 'running' : '',
       t.awaiting_review && !t.running && !t.in_progress && !t.completed ? 'awaiting-review' : '',
       t.flagged && !t.running && !t.in_progress && !t.completed ? 'flagged' : '',
+      t.touched && !t.running && !t.in_progress && !t.completed ? 'touched' : '',
       t.completed ? 'completed' : '',
       hasCtx ? 'has-context' : '',
       t.deadline ? 'has-deadline' : '',
@@ -6504,6 +6521,8 @@ function renderTodoNode(node, group, card) {
   const checkTitle = t.completed   ? 'Mark incomplete'
                    : t.in_progress ? 'Mark complete'
                    : t.flagged     ? 'Mark as in progress (long-press to unflag)'
+                   : t.touched && !t.running
+                                   ? 'Worked on before, not finished. Mark as in progress (long-press to flag)'
                    :                 'Mark as in progress (long-press to flag)';
   const check = el('input', {
     class: 'todo-check',

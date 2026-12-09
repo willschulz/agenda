@@ -60,6 +60,9 @@ Agenda is the user's local project tracker. Workflow:
   created for their request once the work is verified.
 - Use create_review_card only when a decision or judgment is left that only
   the user can make, never for checks you can run yourself.
+- A todo flagged touched was worked on before (in progress or running for
+  20 s or more) and left unfinished, with nobody on it now: a candidate to
+  pick up. list_projects gives each project's touched todos.
 - in_progress is the user's flag; there is no tool to change it. Later... is
   the user's parking area; park_in_later needs their explicit approval.
 - Meetings: transcripts live in Agenda, tagged with projects. To answer what
@@ -253,7 +256,19 @@ def _flags(todo: Dict[str, Any]) -> List[str]:
     for key in ("running", "in_progress", "awaiting_review", "flagged", "is_blocker", "for_later"):
         if todo.get(key):
             names.append(key)
+    if _left_unfinished(todo):
+        names.append("touched")
     return names
+
+
+def _left_unfinished(todo: Dict[str, Any]) -> bool:
+    """Worked on before (touched), not finished, and nobody is on it now."""
+    return bool(
+        todo.get("touched")
+        and not todo.get("completed")
+        and not todo.get("running")
+        and not todo.get("in_progress")
+    )
 
 
 def _brief(todo: Dict[str, Any]) -> Dict[str, Any]:
@@ -337,6 +352,7 @@ class Agenda:
                     "row": labels.get(key, key),
                     "open_todos": len(open_todos),
                     "running_todos": [t["id"] for t in open_todos if t.get("running")],
+                    "touched_todos": [t["id"] for t in open_todos if _left_unfinished(t)],
                 })
         return {"projects": out}
 
@@ -904,7 +920,7 @@ WRITE = {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False
 TOOLS: List[Dict[str, Any]] = [
     {
         "name": "list_projects",
-        "description": "List active projects with their board row, open-todo count and running todos.",
+        "description": "List active projects with their board row, open-todo count, running todos, and touched todos (worked on before, not finished, nobody on them now: candidates to pick up).",
         "inputSchema": {"type": "object", "properties": {}},
         "annotations": READ_ONLY,
     },
