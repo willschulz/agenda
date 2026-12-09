@@ -611,24 +611,43 @@ struct AgendaBoardRow: View {
     /// Card index and its frame in the board's viewport.
     let zoomIntoCard: (Int, CGRect) -> Void
 
+    /// An empty row's place for cards, like the Mac's dashed card (new
+    /// projects are made on the Mac).
+    private var emptyCard: some View {
+        Text("No projects yet")
+            .font(scale.font(13))
+            .foregroundStyle(AgendaPalette.faint)
+            .frame(width: scale.cardWidth, height: scale.s(88))
+            .overlay {
+                RoundedRectangle(cornerRadius: scale.s(12), style: .continuous)
+                    .strokeBorder(AgendaPalette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+            .accessibilityIdentifier("row-empty-\(section.key)")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: scale.s(10)) {
-            HStack(alignment: .firstTextBaseline, spacing: scale.s(10)) {
-                Text(section.title)
-                    .font(scale.font(17, weight: .semibold, design: .serif))
-                    .foregroundStyle(AgendaPalette.text)
-                Text(section.projects.count == 1 ? "1 project" : "\(section.projects.count) projects")
-                    .font(scale.font(12).monospacedDigit())
-                    .foregroundStyle(AgendaPalette.faint)
+            // Top of Mind is the board's unnamed first row, as on the Mac.
+            if section.key != AgendaCategory.topOfMind.rawValue {
+                HStack(alignment: .firstTextBaseline, spacing: scale.s(10)) {
+                    Text(section.title)
+                        .font(scale.font(17, weight: .semibold, design: .serif))
+                        .foregroundStyle(AgendaPalette.text)
+                    Text(section.projects.count == 1 ? "1 project" : "\(section.projects.count) projects")
+                        .font(scale.font(12).monospacedDigit())
+                        .foregroundStyle(AgendaPalette.faint)
+                }
+                .padding(.leading, side.leading + scale.s(Self.margin))
+                .padding(.trailing, side.trailing + scale.s(Self.margin))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("row-header-\(section.key)")
             }
-            .padding(.leading, side.leading + scale.s(Self.margin))
-            .padding(.trailing, side.trailing + scale.s(Self.margin))
-            .accessibilityAddTraits(.isHeader)
 
             ScrollView(.horizontal) {
                 // Eager, so every card is measured and the row is as tall as
                 // its tallest card.
                 HStack(alignment: .top, spacing: scale.s(AgendaBoardScale.cardGap)) {
+                    if section.projects.isEmpty { emptyCard }
                     ForEach(Array(section.projects.enumerated()), id: \.element.id) { index, card in
                         AgendaProjectCardView(card: card)
                             .allowsHitTesting(scale.isInteractive)

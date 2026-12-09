@@ -258,7 +258,8 @@ struct AgendaBoardPresentation: Hashable {
         rowDefinitions: [AgendaRowDefinition]? = nil,
         now: Date? = nil,
         keepCompletedIDs: Set<String> = [],
-        completedVisible: TimeInterval = AgendaBoardPresentation.completedVisibleInterval
+        completedVisible: TimeInterval = AgendaBoardPresentation.completedVisibleInterval,
+        includeEmptyRows: Bool = false
     ) {
 #if DEBUG
         let signpostID = OSSignpostID(log: agendaPresentationLog)
@@ -323,7 +324,8 @@ struct AgendaBoardPresentation: Hashable {
                         $1.project.name
                     ) == .orderedAscending
                 }
-            guard !categoryProjects.isEmpty else { return nil }
+            // The board shows every row, empty ones too, as the Mac does.
+            guard includeEmptyRows || !categoryProjects.isEmpty else { return nil }
             return AgendaBoardSection(
                 key: row.key,
                 title: row.title,
