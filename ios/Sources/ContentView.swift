@@ -58,9 +58,14 @@ struct ContentView: View {
                 AgendaSyncBanner(status: sync.status, error: sync.store.lastError)
                     .padding(.horizontal, 18)
             }
-            .background(AgendaPalette.background)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
+            // The bar's background and rule run under the side safe areas,
+            // edge to edge like the board below it.
+            .background(alignment: .bottom) {
+                ZStack(alignment: .bottom) {
+                    AgendaPalette.background
+                    Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
+                }
+                .ignoresSafeArea(.container, edges: .horizontal)
             }
         }
         .overlay(alignment: .bottom) {

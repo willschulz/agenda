@@ -50,7 +50,31 @@ private struct AgendaBoardScaleKey: EnvironmentKey {
     static let defaultValue = AgendaBoardScale()
 }
 
+/// The screen's leading and trailing safe areas, which the board runs under.
+struct AgendaBoardSideInsets: Equatable {
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
+
+    init() {}
+
+    init(_ insets: EdgeInsets) {
+        leading = insets.leading
+        trailing = insets.trailing
+    }
+
+    var total: CGFloat { leading + trailing }
+}
+
+private struct AgendaBoardSideInsetsKey: EnvironmentKey {
+    static let defaultValue = AgendaBoardSideInsets()
+}
+
 extension EnvironmentValues {
+    var agendaBoardSideInsets: AgendaBoardSideInsets {
+        get { self[AgendaBoardSideInsetsKey.self] }
+        set { self[AgendaBoardSideInsetsKey.self] = newValue }
+    }
+
     var agendaBoardScale: AgendaBoardScale {
         get { self[AgendaBoardScaleKey.self] }
         set { self[AgendaBoardScaleKey.self] = newValue }
