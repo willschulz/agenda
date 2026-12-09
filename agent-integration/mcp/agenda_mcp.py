@@ -81,6 +81,12 @@ tracked work that agents can start on. Work in these steps, in order.
    - get_meeting(M{meeting_id}); keep calling with transcript_offset until
      there is no transcript_next_offset. Read notes, chat and screens (text
      read from shared screens, "[h:mm:ss] screen: ...") too.
+   - bookmarks are moments the user flagged while recording (on this
+     recording's clock), often with no label: something on screen to look
+     at, a decision, a point to come back to. Read the transcript around
+     each one and work out why it was set. When a video of the meeting
+     exists (e.g. a Zoom recording of a screen share), offer to pull a
+     frame at each bookmark; ask the user if you can't tell why it is there.
    - If it has a "combined" transcript, the meeting was recorded on several
      of the user's devices and Agenda has already lined the recordings up
      and settled what one of them heard clearly. When transcript_is_combined
@@ -806,6 +812,9 @@ class Agenda:
                 }
             if m.get("corrections_applied"):
                 out["corrections_applied"] = m["corrections_applied"]
+            if m.get("bookmarks"):
+                # Moments the user flagged while recording ({at, seconds, label}).
+                out["bookmarks"] = m["bookmarks"]
             if m.get("screens"):
                 out["screens"] = m["screens"]
             video = m.get("video") or {}
@@ -1139,7 +1148,8 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "name": "get_meeting",
         "description": (
-            "One meeting in full: participants, project tags and suggestions, review, notes, chat "
+            "One meeting in full: participants, project tags and suggestions, review, notes, chat, "
+            "bookmarks the user set while recording, "
             "and the transcript ('[h:mm:ss] Speaker: text' lines). Long transcripts come in pages: "
             "call again with transcript_offset = transcript_next_offset until it's absent."
         ),

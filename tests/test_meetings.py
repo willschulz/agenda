@@ -176,9 +176,11 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         stable = self.conn.execute(
             "SELECT stable_uuid FROM projects WHERE id = ?", (project["id"],)
         ).fetchone()["stable_uuid"]
+        transcript = _transcript()
+        transcript["bookmarks"] = [{"id": "b1", "label": "Screen share", "time": 75.0}]
         body = main.MeetingImport(
             meeting_id="mac-1", project_id=project["id"], source="mac", revision=1,
-            markdown="# Weekly sync", transcript=_transcript(),
+            markdown="# Weekly sync", transcript=transcript,
         )
         with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
             result = await main.import_meeting(body)
@@ -186,6 +188,7 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["project_id"], project["id"])
         meeting = await main.get_meeting(result["meeting_id"])
         self.assertEqual(meeting["source"], "mac")
+        self.assertEqual(meeting["bookmarks"], [{"seconds": 75.0, "at": "[0:01:15]", "label": "Screen share"}])
         self.assertEqual([p["project_id"] for p in meeting["projects"]], [project["id"]])
         # meeting.json keeps the stable id, so a backfill finds the project.
         meta = json.loads((Path(result["folder"]) / "meeting.json").read_text())

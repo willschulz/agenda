@@ -157,6 +157,31 @@ def _clock(seconds: float) -> str:
     return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
 
+def bookmarks(folder: str | None) -> list[dict[str, Any]]:
+    """Moments the user bookmarked while recording, read from the folder's
+    meeting.json: ``{"seconds", "at" ("[h:mm:ss]"), "label"}`` in time order."""
+    if not folder:
+        return []
+    try:
+        meta = json.loads((Path(folder) / MEETING_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for b in (meta.get("bookmarks") if isinstance(meta, dict) else None) or []:
+        if not isinstance(b, dict):
+            continue
+        try:
+            seconds = float(b.get("time"))
+        except (TypeError, ValueError):
+            continue
+        out.append({
+            "seconds": round(seconds, 1),
+            "at": f"[{_clock(seconds)}]",
+            "label": str(b.get("label") or "").strip(),
+        })
+    return sorted(out, key=lambda b: b["seconds"])
+
+
 def store_fields(transcript: dict[str, Any], folder: str, files: list[str]) -> dict[str, Any]:
     """The meeting_store fields for a meeting recorded on the iPhone or Mac."""
     labels: dict[str, str] = {}

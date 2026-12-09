@@ -224,6 +224,34 @@ class AgendaMcpTests(unittest.TestCase):
         # Leave no unreviewed meeting behind for the other tests.
         self.ok("record_meeting_review", meeting_id=mid, summary="Checked.")
 
+    def test_get_meeting_returns_bookmarks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(f"{folder}/meeting.json", "w") as f:
+                json.dump({"bookmarks": [
+                    {"id": "b2", "label": "  ", "time": 1805.0528},
+                    {"id": "b1", "label": "Budget slide", "time": 65.4},
+                    {"id": "bad", "label": "x", "time": "soon"},
+                ]}, f)
+            conn = db.get_conn()
+            mid = meeting_store.create(
+                conn, title="Sync", started_at="2026-12-08T14:00:00-05:00", source="iphone",
+                duration_seconds=1900, transcript="[0:00:01] Alex: hello.", folder=folder,
+            )
+            got = self.ok("get_meeting", meeting_id=mid)
+            self.assertEqual(got["bookmarks"], [
+                {"seconds": 65.4, "at": "[0:01:05]", "label": "Budget slide"},
+                {"seconds": 1805.1, "at": "[0:30:05]", "label": ""},
+            ])
+            # Later pages carry only the transcript.
+            self.assertNotIn("bookmarks", self.ok("get_meeting", meeting_id=mid, transcript_offset=5))
+            self.assertIn("bookmarks are moments the user flagged",
+                          self.ok("start_meeting_review", meeting_id=mid)["workflow"])
+            self.ok("record_meeting_review", meeting_id=mid, summary="Checked.")
+        # No meeting.json (e.g. a Zoom import): no bookmarks key.
+        mid = self._meeting("[0:00:01] Alex: hi.")
+        self.assertNotIn("bookmarks", self.ok("get_meeting", meeting_id=mid))
+        self.ok("record_meeting_review", meeting_id=mid, summary="Checked.")
+
     def test_correct_meeting_transcript_parses_and_reports(self):
         mid = self._meeting("[0:00:01] Alex: Jordyn has the compost tee data.")
         text = self.ok("correct_meeting_transcript", meeting_id=mid,
