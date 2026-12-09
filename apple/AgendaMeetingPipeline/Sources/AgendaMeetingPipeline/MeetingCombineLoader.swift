@@ -48,32 +48,69 @@ public enum MeetingCombineLoader {
                 levelRate: MeetingAudioAligner.frameRate
             ))
         }
-        // Offsets against the earliest recording.
+        // Offsets against the earliest recording, stretch by stretch (a
+        // recording paused part way sits later after the pause).
         let origin = inputs.map(\.startedAt).min() ?? Date()
         let refIndex = inputs.indices.min { inputs[$0].startedAt < inputs[$1].startedAt } ?? 0
+        let refStart = inputs.isEmpty ? 0 : inputs[refIndex].startedAt.timeIntervalSince(origin)
         var offsets: [Double?] = []
         var sources: [String] = []
+        var segments: [[MeetingTimeline.Segment]?] = []
         for (i, input) in inputs.enumerated() {
             let clock = input.startedAt.timeIntervalSince(origin)
             if i == refIndex {
                 offsets.append(clock)
                 sources.append("reference")
+                segments.append(nil)
                 continue
             }
             if let found = MeetingAudioAligner.offset(
                 reference: inputs[refIndex].levels,
                 other: input.levels,
-                prior: clock - inputs[refIndex].startedAt.timeIntervalSince(origin)
-            ), found.score >= 0.25 {
-                offsets.append(found.seconds + inputs[refIndex].startedAt.timeIntervalSince(origin))
+                prior: clock - refStart
+            ), found.score >= MeetingTimeline.minimumScore {
+                offsets.append(found.seconds + refStart)
                 sources.append("audio")
+                let pieces = MeetingTimeline.segments(
+                    reference: inputs[refIndex].levels, other: input.levels,
+                    rate: MeetingAudioAligner.frameRate,
+                    offset: MeetingTimeline.Offset(seconds: found.seconds, score: found.score)
+                )
+                segments.append(pieces.count > 1 ? pieces : nil)
+                if abs(found.seconds - (clock - refStart)) > 15 {
+                    warnings.append(String(
+                        format: "%@: its clock was %.0f s off; lined up by sound.",
+                        input.device, abs(found.seconds - (clock - refStart))
+                    ))
+                }
+            } else if let (j, found) = inputs.indices.lazy.compactMap({ j -> (Int, MeetingAudioAligner.Offset)? in
+                // With three or more recordings, one may not overlap the
+                // first at all (a long recording spanning two shorter
+                // ones): line it up with one already lined up instead.
+                guard j < i, j != refIndex, sources[j] == "audio", offsets[j] != nil,
+                      let found = MeetingAudioAligner.offset(
+                          reference: inputs[j].levels, other: input.levels,
+                          prior: clock - inputs[j].startedAt.timeIntervalSince(origin)
+                      ), found.score >= MeetingTimeline.minimumScore else { return nil }
+                return (j, found)
+            }).first {
+                offsets.append(found.seconds + (offsets[j] ?? 0))
+                sources.append("audio")
+                segments.append(nil)
             } else {
                 offsets.append(clock)
                 sources.append("clock")
+                segments.append(nil)
                 if !input.levels.isEmpty {
                     warnings.append("\(input.device): the audio didn't match the others clearly, so its timing comes from the clock.")
                 }
             }
+        }
+        if segments.contains(where: { $0 != nil }) {
+            let placed = MeetingTimeline.place(inputs, reference: refIndex, offsets: offsets, segments: segments)
+            inputs = placed.inputs
+            offsets = placed.offsets
+            warnings += placed.notes
         }
         return Loaded(inputs: inputs, offsets: offsets, offsetSources: sources, warnings: warnings)
     }

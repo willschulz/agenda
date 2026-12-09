@@ -676,7 +676,7 @@ def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
 # ---------------------------------------------------------------------------
 
 # Bump when the combining itself improves, so stored results are redone.
-COMBINE_VERSION = 2
+COMBINE_VERSION = 3
 
 # Recordings Agenda made itself, with a meeting.json the helper can read.
 DEVICE_SOURCES = {"iphone": "iPhone", "mac": "Mac"}
