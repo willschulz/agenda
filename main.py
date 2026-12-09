@@ -2829,8 +2829,34 @@ def _prepend_project_note(conn, project_id: int, text: str) -> None:
     )
 
 
+def _drop_repeated_lines(summary: str) -> str:
+    """The on-device model, decoding greedily, can loop on one bullet until
+    it runs out of tokens: keep each line once, and drop the cut-off line
+    such a loop ends on."""
+    def key(line: str) -> str:
+        return line.strip().lstrip("-*• ").strip().lower()
+
+    seen: set[str] = set()
+    out: list[str] = []
+    for line in summary.splitlines():
+        if key(line) and key(line) in seen:
+            continue
+        seen.add(key(line))
+        out.append(line)
+    if len(out) < len(summary.splitlines()) and out and key(out[-1]):
+        last = key(out[-1])
+        if any(k != last and k.startswith(last) for k in seen):
+            out.pop()
+    return "\n".join(out).strip()
+
+
 async def _summarize_text(material: str, context: str) -> tuple[Optional[str], Optional[str]]:
     """(summary, reason it's missing). Apple's on-device model only."""
+    summary, reason = await _summarize_text_raw(material, context)
+    return (_drop_repeated_lines(summary) if summary else summary), reason
+
+
+async def _summarize_text_raw(material: str, context: str) -> tuple[Optional[str], Optional[str]]:
     if _local_ai_availability.get("status") != "available":
         return None, "Apple Intelligence isn't available on this Mac"
     if not material.strip():

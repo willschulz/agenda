@@ -786,7 +786,10 @@ class Agenda:
         if summary:
             out["summary"] = summary
             if not m.get("summary"):
-                out["summary_source"] = "on-device model, unreviewed"
+                out["summary_source"] = (
+                    "on-device model, unreviewed: a gist only; it can misstate who does what, "
+                    "so take owners and commitments from the transcript"
+                )
         for key in ("decisions", "action_items", "ideas", "open_questions"):
             if m.get(key):
                 out[key] = m[key]
