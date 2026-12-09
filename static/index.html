@@ -388,22 +388,6 @@
     font-size: 12px;
     color: var(--text-faint);
   }
-  #ip-effort-meter {
-    font-size: 12px;
-    color: var(--text-faint);
-    white-space: nowrap;
-    flex-shrink: 0;
-    padding: 3px 7px;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    transition: color .2s, border-color .2s, background .2s;
-  }
-  #ip-effort-meter.at-limit {
-    color: var(--flagged-color);
-    border-color: var(--flagged-bar);
-    background: var(--flagged-bg);
-    font-weight: 600;
-  }
   /* ---- Settings pane ---- */
   #settings-pane {
     position: fixed;
@@ -3076,7 +3060,6 @@
     <div id="title">Agenda</div>
     <div id="heatmap"></div>
     <span id="status"></span>
-    <span id="ip-effort-meter" title="In-progress effort points / limit"></span>
     <button id="pulse-btn" class="btn-icon" type="button"
             aria-label="Agenda Pulse" title="Agenda Pulse">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -3207,11 +3190,6 @@
     <label for="setting-retire-hours">Hide completed todos after (hours)</label>
     <input type="number" id="setting-retire-hours" min="1" max="720" step="1" />
     <p class="settings-hint">Completed todos disappear from the list after this many hours. Default is 24.</p>
-  </div>
-  <div class="settings-group" style="margin-top:20px">
-    <label for="setting-ip-limit" data-points-label="In-progress effort limit (pts)" data-tasks-label="In-progress limit (tasks)">In-progress effort limit (pts)</label>
-    <input type="number" id="setting-ip-limit" min="1" max="200" step="1" />
-    <p class="settings-hint" data-points-label="Total effort points allowed in-progress at once. Unpointed todos don't count. Default is 13." data-tasks-label="How many tasks can be in progress at once. Tasks with sub-items don't count; their sub-items do.">Total effort points allowed in-progress at once. Unpointed todos don't count. Default is 13.</p>
   </div>
   <div class="settings-group" style="margin-top:20px">
     <label for="setting-usage-enabled">AI usage tracking</label>
@@ -3462,7 +3440,7 @@ const EFFORT_VALUES = [1, 2, 3, 5, 8, 13];
 
 // Server-synced settings cache. Populated by reload(); used by loadSettings().
 // theme is deliberately excluded — it stays localStorage-only (device-specific).
-let _serverSettings = { daily_goal: 10, vel_goal: 1, retire_hours: 24, ip_effort_limit: 100 };
+let _serverSettings = { daily_goal: 10, vel_goal: 1, retire_hours: 24 };
 
 // Assigned by the settings-pane IIFE; called by reload() when server settings change.
 let _syncSettingsPaneInputs = null;
@@ -3482,12 +3460,11 @@ function saveSettings(s) {
   } catch {
     localStorage.setItem('agenda.settings', JSON.stringify({ theme: s.theme || 'auto' }));
   }
-  // Sync the 4 server settings: update cache immediately, then PATCH in background.
+  // Sync the server settings: update cache immediately, then PATCH in background.
   const patch = {
     daily_goal: s.daily_goal,
     vel_goal: s.vel_goal,
     retire_hours: s.retire_hours,
-    ip_effort_limit: s.ip_effort_limit,
     points_enabled: s.points_enabled !== false,
   };
   _serverSettings = { ..._serverSettings, ...patch };
@@ -3524,48 +3501,7 @@ function todoHasChildren(todoId) {
   return false;
 }
 
-/** What marking a todo in progress adds to the in-progress load. */
-function inProgressWeight(t) {
-  if (pointsOn()) return t.effort || 0;
-  return todoHasChildren(t.id) ? 0 : 1;
-}
-
 function getRetireMs() { return loadSettings().retire_hours * 60 * 60 * 1000; }
-
-/** Sum effort for all in-progress (and not completed) todos across all projects.
- * Super-items (todos that have children) are skipped — their progress is
- * reflected through leaf aggregation instead.
- */
-function getInProgressEffort() {
-  // Build the set of IDs that are parents (super-items)
-  const parentIds = new Set();
-  for (const projs of Object.values(state.projects))
-    for (const p of projs)
-      for (const t of (p.todos || []))
-        if (t.parent_id != null) parentIds.add(t.parent_id);
-  let total = 0;
-  for (const projs of Object.values(state.projects)) {
-    for (const p of projs) {
-      for (const t of (p.todos || [])) {
-        if (parentIds.has(t.id)) continue; // skip super-items
-        if (!t.in_progress || t.completed) continue;
-        total += pointsOn() ? (t.effort || 0) : 1;
-      }
-    }
-  }
-  return total;
-}
-
-/** Update the in-progress effort meter in the topbar. */
-function updateIpEffortMeter() {
-  const el2 = document.getElementById('ip-effort-meter');
-  if (!el2) return;
-  const limit = loadSettings().ip_effort_limit;
-  const current = getInProgressEffort();
-  el2.textContent = `${current}/${limit} ${pointUnit()}`;
-  el2.title = pointsOn() ? 'In-progress effort points / limit' : 'Tasks in progress / limit';
-  el2.classList.toggle('at-limit', current >= limit);
-}
 
 /**
  * Patch the progress ring CSS vars on all ancestor super-items of todo without
@@ -4732,7 +4668,6 @@ async function loadPulse(mode = state.insights.mode, refresh = false) {
 }
 
 function render() {
-  updateIpEffortMeter();
   if (state.completedView) {
     renderCompletedView();
     return;
@@ -6328,7 +6263,6 @@ async function applyTodoStatus(todo, node, group, card, row, optimistic, request
   } else {
     render();
   }
-  updateIpEffortMeter();
   try {
     const result = await request();
     const latest = _findStateTodo(todo.id) || todo;
@@ -6488,13 +6422,6 @@ function renderTodoNode(node, group, card) {
         if (key === 'open') {
           patch = { in_progress: false, running: false, awaiting_review: false, flagged: false, is_blocker: false };
         } else if (key === 'in_progress') {
-          const limit = loadSettings().ip_effort_limit;
-          const current = getInProgressEffort();
-          const adding = inProgressWeight(t);
-          if (adding > 0 && current + adding > limit) {
-            toast(`In-progress limit reached (${current}/${limit} ${pointUnit()}). Complete something first.`);
-            return;
-          }
           patch = { in_progress: true, running: false, awaiting_review: false, flagged: false };
         } else if (key === 'running') {
           patch = { running: true, in_progress: false, awaiting_review: false };
@@ -6550,14 +6477,7 @@ function renderTodoNode(node, group, card) {
         };
         request = () => api('POST', `/api/todos/${t.id}/complete`);
       } else {
-        // open or flagged → mark in-progress (with effort limit check)
-        const limit = loadSettings().ip_effort_limit;
-        const current = getInProgressEffort();
-        const adding = inProgressWeight(t);
-        if (adding > 0 && current + adding > limit) {
-          toast(`In-progress limit reached (${current}/${limit} ${pointUnit()}). Complete something first.`);
-          return;
-        }
+        // open or flagged → mark in-progress
         optimistic = { in_progress: true, running: false, awaiting_review: false, flagged: false };
         request = () => api('PATCH', `/api/todos/${t.id}`, optimistic);
       }
@@ -8127,8 +8047,7 @@ async function _reloadOnce() {
     }
     renderHeatmap();
     scheduleProactiveRecap();
-    updateIpEffortMeter();
-    if (_hasPendingLLM()) _schedulePendingPoll();
+      if (_hasPendingLLM()) _schedulePendingPoll();
     refreshStaleTodoNotes();
   } catch (err) {
     setStatus('offline');
@@ -8611,7 +8530,6 @@ function scrollToCompletedTodo(todo, project) {
   const goalInput   = document.getElementById('setting-daily-goal');
   const velInput    = document.getElementById('setting-vel-goal');
   const retireInput = document.getElementById('setting-retire-hours');
-  const ipLimitInput = document.getElementById('setting-ip-limit');
   const pointsToggle = document.getElementById('setting-points-enabled');
   pointsToggle.addEventListener('change', async () => {
     const enabled = pointsToggle.checked;
@@ -8661,7 +8579,6 @@ function scrollToCompletedTodo(todo, project) {
     goalInput.value    = s.daily_goal;
     velInput.value     = s.vel_goal;
     retireInput.value  = s.retire_hours;
-    ipLimitInput.value = s.ip_effort_limit;
     applyTheme(s.theme); // sync button highlights to current saved state
     applyPointsLabels();
     applyBoardSortButtons();
@@ -8708,15 +8625,6 @@ function scrollToCompletedTodo(todo, project) {
     render();
   });
 
-  ipLimitInput.addEventListener('change', () => {
-    const v = Math.max(1, Math.min(200, parseInt(ipLimitInput.value, 10) || 13));
-    ipLimitInput.value = v;
-    const s = loadSettings();
-    s.ip_effort_limit = v;
-    saveSettings(s);
-    updateIpEffortMeter();
-  });
-
   themeBtns.forEach(b => b.addEventListener('click', () => {
     const theme = b.dataset.themeBtn;
     const s = loadSettings();
@@ -8732,7 +8640,6 @@ function scrollToCompletedTodo(todo, project) {
     goalInput.value    = s.daily_goal;
     velInput.value     = s.vel_goal;
     retireInput.value  = s.retire_hours;
-    ipLimitInput.value = s.ip_effort_limit;
     applyPointsLabels();
     applyBoardSortButtons();
   };
@@ -8742,7 +8649,6 @@ function scrollToCompletedTodo(todo, project) {
   applyTheme(_bootSettings.theme);
   velInput.value     = _bootSettings.vel_goal;
   retireInput.value  = _bootSettings.retire_hours;
-  ipLimitInput.value = _bootSettings.ip_effort_limit;
 })();
 
 // ---------------------------------------------------------------------------

@@ -45,17 +45,17 @@ class SyncSettingsTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_board_order_carries_the_settings(self):
-        db.patch_settings({"vel_goal": 2.5, "retire_hours": 48, "ip_effort_limit": 20,
+        db.patch_settings({"vel_goal": 2.5, "retire_hours": 48,
                            "board_sort": "manual", "daily_goal": 6})
         payload = asyncio.run(main.sync_board_order())
         self.assertEqual(payload["daily_goal"], 6)
         self.assertEqual(payload["settings"], {
-            "vel_goal": 2.5, "retire_hours": 48, "ip_effort_limit": 20, "board_sort": "manual",
+            "vel_goal": 2.5, "retire_hours": 48, "board_sort": "manual",
         })
 
     def test_phone_changes_each_setting(self):
         changes = {"daily_goal": 12, "vel_goal": 1.5, "retire_hours": 72,
-                   "ip_effort_limit": 30, "points_enabled": False, "board_sort": "manual"}
+                   "points_enabled": False, "board_sort": "manual"}
         for i, (name, value) in enumerate(changes.items()):
             self.assertEqual(apply(setting_mutation(f"m{i}", name, value))["outcome"], "accept")
         settings = db.get_settings()
@@ -74,6 +74,7 @@ class SyncSettingsTests(unittest.TestCase):
         before = db.get_settings()
         for mutation in (
             setting_mutation("m1", "onboarding_pending", True),   # not phone-settable
+            setting_mutation("m8", "ip_effort_limit", 20),         # retired setting
             setting_mutation("m2", "daily_goal", 0),               # out of range
             setting_mutation("m3", "daily_goal", 2.5),             # not whole
             setting_mutation("m4", "points_enabled", 1),           # not a boolean

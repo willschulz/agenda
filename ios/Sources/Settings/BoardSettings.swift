@@ -42,7 +42,6 @@ enum AgendaBoardSettingName {
     static let dailyGoal = "daily_goal"
     static let velGoal = "vel_goal"
     static let retireHours = "retire_hours"
-    static let ipEffortLimit = "ip_effort_limit"
     static let pointsEnabled = "points_enabled"
     static let boardSort = "board_sort"
 }
@@ -54,7 +53,6 @@ struct AgendaEffectiveSettings: Hashable {
     var dailyGoal = 10
     var velGoal = 1.0
     var retireHours = 24
-    var ipEffortLimit = 13
     var boardSort = "activity"
     /// False until a Mac snapshot carrying the full settings arrives.
     var fromMac = false
@@ -68,7 +66,6 @@ struct AgendaEffectiveSettings: Hashable {
             if let settings = snapshot.settings {
                 velGoal = settings.velGoal
                 retireHours = settings.retireHours
-                ipEffortLimit = settings.ipEffortLimit
                 boardSort = settings.boardSort
                 fromMac = true
             }
@@ -82,7 +79,6 @@ struct AgendaEffectiveSettings: Hashable {
         case (AgendaBoardSettingName.dailyGoal, .int(let v)): dailyGoal = v
         case (AgendaBoardSettingName.velGoal, .double(let v)): velGoal = v
         case (AgendaBoardSettingName.retireHours, .int(let v)): retireHours = v
-        case (AgendaBoardSettingName.ipEffortLimit, .int(let v)): ipEffortLimit = v
         case (AgendaBoardSettingName.boardSort, .text(let v)): boardSort = v
         default: break
         }
@@ -95,7 +91,6 @@ struct AgendaEffectiveSettings: Hashable {
         case AgendaBoardSettingName.dailyGoal: return .int(settings.dailyGoal)
         case AgendaBoardSettingName.velGoal: return .double(settings.velGoal)
         case AgendaBoardSettingName.retireHours: return .int(settings.retireHours)
-        case AgendaBoardSettingName.ipEffortLimit: return .int(settings.ipEffortLimit)
         case AgendaBoardSettingName.boardSort: return .text(settings.boardSort)
         default: return nil
         }
@@ -108,7 +103,6 @@ struct AgendaEffectiveSettings: Hashable {
         case AgendaBoardSettingName.dailyGoal: return snapshot.dailyGoal.map(AgendaSettingValue.int)
         case AgendaBoardSettingName.velGoal: return snapshot.settings.map { .double($0.velGoal) }
         case AgendaBoardSettingName.retireHours: return snapshot.settings.map { .int($0.retireHours) }
-        case AgendaBoardSettingName.ipEffortLimit: return snapshot.settings.map { .int($0.ipEffortLimit) }
         case AgendaBoardSettingName.boardSort: return snapshot.settings.map { .text($0.boardSort) }
         default: return nil
         }

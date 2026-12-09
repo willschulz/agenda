@@ -80,17 +80,6 @@ struct AgendaSettingsView: View {
                     id: "setting-retire-hours"
                 )
             }
-            described(points
-                ? "Effort points allowed in progress at once. Unpointed todos don't count."
-                : "How many tasks can be in progress at once.") {
-                stepper(
-                    "In-progress limit",
-                    unit: points ? "pts" : "tasks",
-                    name: AgendaBoardSettingName.ipEffortLimit,
-                    current: settings.ipEffortLimit, range: 1...200,
-                    id: "setting-ip-limit"
-                )
-            }
             described("By activity puts the projects you've worked on most recently first; manually keeps the order you drag cards into.") {
                 Picker("Order projects", selection: Binding(
                     get: { textValue(AgendaBoardSettingName.boardSort, settings.boardSort) },

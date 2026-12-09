@@ -202,7 +202,6 @@ SETTING_RULES: dict[str, Any] = {
     "daily_goal": (int, 1, 50),
     "vel_goal": (float, 0.1, 20.0),
     "retire_hours": (int, 1, 720),
-    "ip_effort_limit": (int, 1, 200),
     "points_enabled": (bool, None, None),
     "board_sort": (str, ("activity", "manual"), None),
 }

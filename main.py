@@ -1150,7 +1150,6 @@ def _sync_progress_fields(conn) -> dict[str, Any]:
         "settings": {
             "vel_goal": float(settings["vel_goal"]),
             "retire_hours": int(settings["retire_hours"]),
-            "ip_effort_limit": int(settings["ip_effort_limit"]),
             "board_sort": settings["board_sort"],
         },
     }
@@ -2119,7 +2118,6 @@ class SettingsUpdate(BaseModel):
     daily_goal: Optional[int] = Field(default=None, ge=1, le=50)
     vel_goal: Optional[float] = Field(default=None, ge=0.1, le=20.0)
     retire_hours: Optional[int] = Field(default=None, ge=1, le=720)
-    ip_effort_limit: Optional[int] = Field(default=None, ge=1, le=200)
     points_enabled: Optional[bool] = None
     board_sort: Optional[Literal["activity", "manual"]] = None
 
