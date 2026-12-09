@@ -288,6 +288,26 @@ class AttributionTests(unittest.TestCase):
         self.assertEqual(by_pid, {3: 40000, 2: 20000, None: 20000})
         self.assertEqual(res["by_method"]["todo"]["events"], 2)
 
+    def test_lead_window_splits_events_grouped_on_one_day(self):
+        # Same session, folder, day and model: summed together in SQL, but
+        # the 30-minute lead window before the first marker splits them.
+        self._ingest(
+            [self._ev("a", "2026-10-11T15:00:00Z"),   # 2 h before -> unattributed
+             self._ev("b", "2026-10-11T15:30:00Z"),   # 1.5 h before -> unattributed
+             self._ev("c", "2026-10-11T16:50:00Z"),   # 20 min before -> todo 20
+             self._ev("d", "2026-10-11T17:30:00Z"),   # after -> todo 20
+             self._ev("e", "2026-10-11T17:40:00Z")],  # after -> todo 20
+            markers=[{"session_id": "s1", "ts": "2026-10-11T17:10:00Z", "todo_id": 20, "kind": "running"}],
+        )
+        by_pid, res = self._projects()
+        self.assertEqual(by_pid, {3: 60000, None: 40000})
+        self.assertEqual(res["by_method"]["todo"]["events"], 3)
+        [s] = usage_ledger.unattributed_sessions(conn=self.conn, pricing=PRICING)
+        self.assertEqual((s["first_ts"], s["last_ts"], s["events"]),
+                         ("2026-10-11T15:00:00Z", "2026-10-11T15:30:00Z", 2))
+        todo = usage_ledger.for_todo(20, conn=self.conn, pricing=PRICING)
+        self.assertEqual((todo["events"], todo["last_used"]), (3, "2026-10-11T17:40:00Z"))
+
     def test_shares_split_by_source_and_sum_with_unattributed(self):
         self._ingest([self._ev("a", "2026-10-01T09:00:00Z", "s1", "/work/app")])
         usage_ledger.ingest({
