@@ -39,11 +39,13 @@ struct MeetingsHomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                JoinRecordingSections(link: library.link) { session in
-                    Task { await start(joining: session) }
-                }
                 Section {
-                    recordHero
+                    MeetingRecordHero(
+                        link: library.link,
+                        summary: summary,
+                        record: { Task { await start() } },
+                        join: { session in Task { await start(joining: session) } }
+                    )
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
                 }
@@ -162,47 +164,6 @@ struct MeetingsHomeView: View {
         .tint(AgendaPalette.accent)
     }
 
-    private var recordHero: some View {
-        VStack(spacing: 12) {
-            Button {
-                Task { await start() }
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(AgendaPalette.blocker.opacity(0.14))
-                        .frame(width: 150, height: 150)
-                    Circle()
-                        .fill(AgendaPalette.blocker)
-                        .frame(width: 116, height: 116)
-                        .shadow(color: AgendaPalette.blocker.opacity(0.35), radius: 12, y: 4)
-                    VStack(spacing: 4) {
-                        Image(systemName: "mic.fill")
-                            .font(.system(size: 34, weight: .semibold))
-                        Text("Record")
-                            .font(.headline)
-                    }
-                    .foregroundStyle(.white)
-                }
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Record a meeting")
-            .accessibilityIdentifier("record-meeting")
-            Text(summary)
-                .font(.subheadline)
-                .foregroundStyle(AgendaPalette.muted)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .padding(.horizontal, 24)
-                .accessibilityIdentifier("record-summary")
-            Text("Ask before recording.")
-                .font(.caption)
-                .foregroundStyle(AgendaPalette.faint)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-    }
-
     private var modeExplanation: String {
         switch draft.mode {
         case .justMe:
@@ -250,8 +211,16 @@ struct MeetingsHomeView: View {
                sync.store.projects.contains(where: { $0.id == stable }) {
                 draft.projectID = stable
             }
-            // Other people are in it, so not "Just me".
-            if draft.mode == .justMe { draft.select(.group) }
+            // Who's talking, as set where it started (older versions don't
+            // say: then not "Just me", since another device is in it).
+            if let shared = session.mode.flatMap(MeetingMode.init(rawValue:)) {
+                draft.select(shared)
+            } else if draft.mode == .justMe {
+                draft.select(.group)
+            }
+            if draft.attendees.isEmpty, draft.mode != .justMe {
+                draft.attendees = session.attendees ?? []
+            }
         }
         MeetingProjectPicker.remember(draft.projectID)
         let (meeting, url) = library.beginRecording(
@@ -688,36 +657,81 @@ struct RecordingView: View {
 
 /// "Your Mac is recording 'Weekly sync' · Join": shown while another of the
 /// user's devices records, so this iPhone can record the same meeting.
-struct JoinRecordingSections: View {
+/// The big button at the top of Meetings: Record, or, while another of
+/// your devices is recording a meeting, Join (recording it here too, as
+/// the same meeting). Recording separately stays possible, but small.
+struct MeetingRecordHero: View {
     @ObservedObject var link: MeetingDeviceLink
+    let summary: String
+    let record: () -> Void
     let join: (MeetingLiveSession) -> Void
 
     var body: some View {
-        ForEach(link.joinable) { session in
-            Section {
-                Button {
-                    join(session)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: session.platform == "mac" ? "laptopcomputer" : "iphone")
-                            .font(.title2)
-                            .foregroundStyle(AgendaPalette.blocker)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(session.deviceName) is recording “\(session.title)”")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(AgendaPalette.text)
-                            Text("Since \(session.startedAt.formatted(date: .omitted, time: .shortened)). Record here too, as the same meeting.")
-                                .font(.footnote)
-                                .foregroundStyle(AgendaPalette.muted)
-                        }
-                        Spacer()
-                        Text("Join")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AgendaPalette.blocker)
-                    }
+        VStack(spacing: 12) {
+            if let session = link.joinable.first {
+                bigButton(
+                    symbol: session.platform == "mac" ? "laptopcomputer" : "iphone",
+                    title: "Join",
+                    label: "Join the recording on \(session.deviceName)",
+                    identifier: "join-recording"
+                ) { join(session) }
+                Text("\(session.deviceName) is recording “\(session.title)” since \(session.startedAt.formatted(date: .omitted, time: .shortened)). Join to record it here too, as the same meeting.")
+                    .font(.subheadline)
+                    .foregroundStyle(AgendaPalette.muted)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .accessibilityIdentifier("join-summary")
+                ForEach(link.joinable.dropFirst()) { other in
+                    Button("Join \(other.deviceName)’s recording instead") { join(other) }
+                        .font(.footnote)
+                        .foregroundStyle(AgendaPalette.accent)
                 }
-                .accessibilityIdentifier("join-recording")
+                Button("Record separately", action: record)
+                    .font(.footnote)
+                    .foregroundStyle(AgendaPalette.faint)
+                    .accessibilityIdentifier("record-meeting")
+            } else {
+                bigButton(symbol: "mic.fill", title: "Record", label: "Record a meeting", identifier: "record-meeting", action: record)
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(AgendaPalette.muted)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 24)
+                    .accessibilityIdentifier("record-summary")
+                Text("Ask before recording.")
+                    .font(.caption)
+                    .foregroundStyle(AgendaPalette.faint)
             }
         }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .buttonStyle(.plain)
+    }
+
+    private func bigButton(
+        symbol: String, title: String, label: String, identifier: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(AgendaPalette.blocker.opacity(0.14))
+                    .frame(width: 150, height: 150)
+                Circle()
+                    .fill(AgendaPalette.blocker)
+                    .frame(width: 116, height: 116)
+                    .shadow(color: AgendaPalette.blocker.opacity(0.35), radius: 12, y: 4)
+                VStack(spacing: 4) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 34, weight: .semibold))
+                    Text(title)
+                        .font(.headline)
+                }
+                .foregroundStyle(.white)
+            }
+            .contentShape(Circle())
+        }
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 }

@@ -48,7 +48,9 @@ final class MeetingDeviceLink: ObservableObject {
             startedAt: meeting.startedAt,
             deviceID: deviceID,
             deviceName: UIDevice.current.name,
-            platform: "iphone"
+            platform: "iphone",
+            mode: MeetingMode.from(expectedSpeakers: meeting.expectedSpeakers).rawValue,
+            attendees: meeting.attendees
         )
         announced = entry
         joinable = []

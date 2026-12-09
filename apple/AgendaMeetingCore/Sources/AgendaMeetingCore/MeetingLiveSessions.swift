@@ -18,6 +18,12 @@ public struct MeetingLiveSession: Codable, Hashable, Sendable, Identifiable {
     public var platform: String
     public var heartbeatAt: Date
     public var endedAt: Date?
+    /// Who's talking, as set where the recording started: "justMe",
+    /// "oneOnOne" or "group". A device joining uses the same. Nil from
+    /// versions before it was shared.
+    public var mode: String?
+    /// The participants named where the recording started.
+    public var attendees: [String]?
 
     public var id: String { "\(sessionID)/\(deviceID)" }
 
@@ -31,7 +37,9 @@ public struct MeetingLiveSession: Codable, Hashable, Sendable, Identifiable {
         deviceName: String,
         platform: String,
         heartbeatAt: Date? = nil,
-        endedAt: Date? = nil
+        endedAt: Date? = nil,
+        mode: String? = nil,
+        attendees: [String]? = nil
     ) {
         self.sessionID = sessionID
         self.title = title
@@ -43,6 +51,8 @@ public struct MeetingLiveSession: Codable, Hashable, Sendable, Identifiable {
         self.platform = platform
         self.heartbeatAt = heartbeatAt ?? startedAt
         self.endedAt = endedAt
+        self.mode = mode
+        self.attendees = attendees
     }
 }
 

@@ -32,6 +32,9 @@ public struct MeetingCombineInput: Sendable {
     /// Whether the speakers came from real speaker separation (more trust
     /// than a single "Unknown speaker").
     public var separated: Bool
+    /// Whether word times are the recognizer's own (false: estimated by
+    /// spreading each turn's words over the turn, so off by seconds).
+    public var timed: Bool
     /// Level envelope in dB, `levelRate` frames a second, on this
     /// recording's own timeline.
     public var levels: [Float]
@@ -45,6 +48,7 @@ public struct MeetingCombineInput: Sendable {
         wordSpeakers: [String],
         speakers: [MeetingSpeaker],
         separated: Bool,
+        timed: Bool = true,
         levels: [Float] = [],
         levelRate: Double = 100
     ) {
@@ -55,6 +59,7 @@ public struct MeetingCombineInput: Sendable {
         self.wordSpeakers = wordSpeakers
         self.speakers = speakers
         self.separated = separated
+        self.timed = timed
         self.levels = levels
         self.levelRate = levelRate
     }
@@ -154,6 +159,9 @@ public struct MeetingCombined: Codable, Hashable, Sendable {
     public var speakers: [MeetingCombinedSpeaker]
     public var turns: [MeetingTurn]
     public var passages: [MeetingPassage]
+    /// Each turn's text with open passages written as
+    /// ⟦device: reading | device: reading⟧ (same order as `turns`).
+    public var markedText: [String]?
     /// Share of the primary recording's words another recording confirmed
     /// (where another was recording).
     public var agreement: Double
@@ -163,8 +171,11 @@ public struct MeetingCombined: Codable, Hashable, Sendable {
 }
 
 public enum MeetingCombiner {
-    /// Words further apart than this (after the offset) never match.
+    /// Words further apart than this (after the offset) never match, when
+    /// both recordings have the recognizer's word times...
     static let matchWindow = 1.5
+    /// ...and when either has only estimated times.
+    static let looseMatchWindow = 8.0
     /// One recording must be this much clearer to be believed outright.
     static let clarityMargin = 6.0
 
@@ -191,10 +202,12 @@ public enum MeetingCombiner {
             if i < offsets.count, let o = offsets[i] { return o }
             return inputs[i].startedAt.timeIntervalSince(origin)
         }
-        // Primary: separated speakers first, then the most words.
-        let primary = inputs.indices.max { a, b in
-            (inputs[a].separated ? 1 : 0, inputs[a].words.count) < (inputs[b].separated ? 1 : 0, inputs[b].words.count)
-        }!
+        // Primary: separated speakers first, then exact word times, then
+        // the most words.
+        func rank(_ i: Int) -> (Int, Int, Int) {
+            (inputs[i].separated ? 1 : 0, inputs[i].timed ? 1 : 0, inputs[i].words.count)
+        }
+        let primary = inputs.indices.max { rank($0) < rank($1) }!
         let p = inputs[primary]
         let pTimes = p.words.map { (($0.start + $0.end) / 2) + offset[primary] }
 
@@ -211,14 +224,41 @@ public enum MeetingCombiner {
         var votes: [Int: [String: [String: Int]]] = [:]
         var alignments: [Int: [(Int?, Int?)]] = [:]
 
+        // The primary's speech, from its first word to its last: what
+        // another recording heard outside it (before the primary started
+        // recording, or while it was still starting up) is just that one's.
+        // (Turn boundaries are exact even where word times are estimated,
+        // so this span is good; the other's word times may not be.)
+        let pSpan = (
+            p.words.first.map { $0.start + offset[primary] } ?? offset[primary],
+            p.words.last.map { $0.end + offset[primary] } ?? offset[primary] + p.duration
+        )
+        // Per other recording: indices of its words inside the primary's
+        // span (aligned) and before / after it (only it was recording).
+        var inside: [Int: [Int]] = [:]
+        var before: [Int: [Int]] = [:]
+        var after: [Int: [Int]] = [:]
+
         for other in inputs.indices where other != primary {
             let o = inputs[other]
-            let oTimes = o.words.map { (($0.start + $0.end) / 2) + offset[other] }
+            let oMid = o.words.map { (($0.start + $0.end) / 2) + offset[other] }
             let span = (offset[other], offset[other] + o.duration)
             for (i, t) in pTimes.enumerated() where t >= span.0 && t <= span.1 {
                 covered[i] = true
             }
-            let pairs = align(pTimes: pTimes, pWords: p.words, oTimes: oTimes, oWords: o.words)
+            let slack = o.timed ? 0.3 : looseMatchWindow
+            inside[other] = o.words.indices.filter { oMid[$0] >= pSpan.0 - slack && oMid[$0] <= pSpan.1 + slack }
+            before[other] = o.words.indices.filter { oMid[$0] < pSpan.0 - slack }
+            after[other] = o.words.indices.filter { oMid[$0] > pSpan.1 + slack }
+            let kept = inside[other]!
+            let window = p.timed && o.timed ? matchWindow : looseMatchWindow
+            let local = align(
+                pTimes: pTimes, pWords: p.words,
+                oTimes: kept.map { oMid[$0] }, oWords: kept.map { o.words[$0] },
+                window: window
+            )
+            // Back to the other recording's own word indices.
+            let pairs = local.map { ($0.0, $0.1.map { kept[$0] }) }
             alignments[other] = pairs
             for (pi, oi) in pairs {
                 guard let pi, let oi else { continue }
@@ -239,6 +279,20 @@ public enum MeetingCombiner {
                 }
             }
             mapping[other] = best.mapValues(\.0)
+        }
+        func otherWord(_ other: Int, _ oi: Int) -> (word: MeetingWord, speaker: String, from: Int) {
+            let o = inputs[other]
+            var w = o.words[oi]
+            w.start += offset[other]
+            w.end += offset[other]
+            let key = mapping[other]?[o.wordSpeakers[oi]] ?? "\(o.recordingID):\(o.wordSpeakers[oi])"
+            return (w, key, other)
+        }
+        // What only another recording heard, before the primary started or
+        // after it stopped, is simply its words.
+        for other in inputs.indices where other != primary {
+            inserts[-1, default: []] += (before[other] ?? []).map { otherWord(other, $0) }
+            inserts[p.words.count - 1, default: []] += (after[other] ?? []).map { otherWord(other, $0) }
         }
 
         // Who sits nearest which device: per primary speaker, each
@@ -267,71 +321,101 @@ public enum MeetingCombiner {
             }
         }
 
-        // Disputed runs, recording by recording.
+        // Primary words inside an open passage -> its id (for markup).
+        var openAt: [Int: String] = [:]
+
+        // Disputed runs, recording by recording, in alignment order.
         for other in inputs.indices where other != primary {
             let o = inputs[other]
             guard let pairs = alignments[other] else { continue }
-            var runs: [[(Int?, Int?)]] = []
-            var current: [(Int?, Int?)] = []
-            var matchedSince = 0
-            for pair in pairs {
-                let same: Bool
+            func same(_ pair: (Int?, Int?)) -> Bool {
                 if let pi = pair.0, let oi = pair.1 {
-                    same = token(p.words[pi].text) == token(o.words[oi].text)
+                    return token(p.words[pi].text) == token(o.words[oi].text)
                 } else if let pi = pair.0 {
                     // Primary-only word: no dispute where the other device
                     // wasn't recording, or for filler.
-                    same = !covered[pi] || fillers.contains(token(p.words[pi].text))
+                    return !covered[pi] || fillers.contains(token(p.words[pi].text))
                 } else if let oi = pair.1 {
-                    same = fillers.contains(token(o.words[oi].text))
-                } else {
-                    same = true
+                    return fillers.contains(token(o.words[oi].text))
                 }
-                if same {
-                    matchedSince += 1
-                    // One matching word between two disputes joins them.
-                    if matchedSince >= 2, !current.isEmpty {
-                        runs.append(current.filter { !isMatch($0, p, o) })
-                        current = []
-                    } else if !current.isEmpty {
-                        current.append(pair)
-                    }
-                } else {
-                    matchedSince = 0
-                    current.append(pair)
-                }
+                return true
             }
-            if !current.isEmpty { runs.append(current.filter { !isMatch($0, p, o) }) }
-            // A pause splits a run: what only one device heard stays apart
-            // from where both heard something different.
             func time(_ pair: (Int?, Int?)) -> Double {
                 if let pi = pair.0 { return pTimes[pi] }
                 if let oi = pair.1 { return (o.words[oi].start + o.words[oi].end) / 2 + offset[other] }
                 return 0
             }
-            runs = runs.flatMap { run -> [[(Int?, Int?)]] in
-                var pieces: [[(Int?, Int?)]] = []
-                var piece: [(Int?, Int?)] = []
-                var sorted = run
-                sorted.sort { time($0) < time($1) }
-                for pair in sorted {
-                    if let last = piece.last, time(pair) - time(last) > 0.8 {
-                        pieces.append(piece)
-                        piece = []
+            // Runs of positions in `pairs`; one matching word between two
+            // disputes joins them, two end the run.
+            var runs: [[Int]] = []
+            var current: [Int] = []
+            var matchedSince = 0
+            for (k, pair) in pairs.enumerated() {
+                if same(pair) {
+                    matchedSince += 1
+                    if matchedSince >= 2, !current.isEmpty {
+                        runs.append(current)
+                        current = []
+                    } else if !current.isEmpty {
+                        current.append(k)
                     }
-                    piece.append(pair)
+                } else {
+                    matchedSince = 0
+                    current.append(k)
                 }
-                if !piece.isEmpty { pieces.append(piece) }
+            }
+            if !current.isEmpty { runs.append(current) }
+            runs = runs.map { $0.filter { !isMatch(pairs[$0], p, o) } }.filter { !$0.isEmpty }
+            // Three or more words in a row that only one recording heard are
+            // their own passage, apart from any disagreement next to them.
+            runs = runs.flatMap { run -> [[Int]] in
+                func side(_ k: Int) -> Int { pairs[k].0 == nil ? 2 : (pairs[k].1 == nil ? 1 : 0) }
+                var pieces: [[Int]] = []
+                var rest: [Int] = []
+                var i = 0
+                while i < run.count {
+                    var j = i
+                    while j + 1 < run.count, side(run[j + 1]) == side(run[i]), side(run[i]) != 0 { j += 1 }
+                    if side(run[i]) != 0, j - i + 1 >= 3 {
+                        if !rest.isEmpty { pieces.append(rest); rest = [] }
+                        pieces.append(Array(run[i...j]))
+                    } else {
+                        rest += run[i...j]
+                    }
+                    i = j + 1
+                }
+                if !rest.isEmpty { pieces.append(rest) }
                 return pieces
             }
+            // With exact times on both sides, a pause splits a run: what only
+            // one device heard stays apart from where both heard something
+            // different. (Estimated times are too rough for this.)
+            if p.timed && o.timed {
+                runs = runs.flatMap { run -> [[Int]] in
+                    var pieces: [[Int]] = []
+                    var piece: [Int] = []
+                    for k in run {
+                        if let last = piece.last, abs(time(pairs[k]) - time(pairs[last])) > 0.8 {
+                            pieces.append(piece)
+                            piece = []
+                        }
+                        piece.append(k)
+                    }
+                    if !piece.isEmpty { pieces.append(piece) }
+                    return pieces
+                }
+            }
 
-            for run in runs where !run.isEmpty {
-                let pIdx = run.compactMap(\.0)
-                let oIdx = run.compactMap(\.1)
+            for run in runs {
+                // The whole stretch, matching words inside it included, so a
+                // replacement keeps the other recording's word order.
+                let stretch = pairs[run.first!...run.last!]
+                let pIdx = stretch.compactMap(\.0)
+                let oIdx = stretch.compactMap(\.1)
                 let pText = joined(pIdx.map { p.words[$0] })
                 let oText = joined(oIdx.map { o.words[$0] })
                 if token(pText) == token(oText) { continue }
-                let times = pIdx.map { pTimes[$0] } + oIdx.map { (o.words[$0].start + o.words[$0].end) / 2 + offset[other] }
+                let times = run.map { time(pairs[$0]) }
                 let start = (pIdx.map { p.words[$0].start + offset[primary] } + oIdx.map { o.words[$0].start + offset[other] }).min() ?? times.min() ?? 0
                 let end = (pIdx.map { p.words[$0].end + offset[primary] } + oIdx.map { o.words[$0].end + offset[other] }).max() ?? times.max() ?? start
                 let pClarity = clarity(p, start - offset[primary], end - offset[primary])
@@ -369,28 +453,25 @@ public enum MeetingCombiner {
                     id: id, start: start, end: end, speakerKey: speaker,
                     readings: readings, chosen: chosen, status: status, reason: reason
                 ))
+                if status == .open {
+                    pIdx.forEach { if openAt[$0] == nil { openAt[$0] = id } }
+                }
                 // Apply: when another device's reading wins, its words
-                // replace the primary's, with their own times and speakers.
+                // replace the primary's, in the place the alignment put them.
                 if chosen != pText {
                     pIdx.forEach { dropped.insert($0) }
-                    let at = (pTimes.lastIndex { $0 <= start + 0.01 } ?? -1)
-                    let words = oIdx.map { oi -> (word: MeetingWord, speaker: String, from: Int) in
-                        var w = o.words[oi]
-                        w.start += offset[other]
-                        w.end += offset[other]
-                        let key = mapping[other]?[o.wordSpeakers[oi]] ?? "\(o.recordingID):\(o.wordSpeakers[oi])"
-                        return (w, key, other)
-                    }
-                    inserts[at, default: []].append(contentsOf: words)
+                    let anchor = pairs[..<run[0]].last(where: { $0.0 != nil })?.0 ?? -1
+                    inserts[anchor, default: []] += oIdx.map { otherWord(other, $0) }
                 }
             }
         }
 
-        // Combined words in order, with speakers on the primary's keys.
-        var combined: [(word: MeetingWord, speaker: String)] = []
+        // Combined words in order, with speakers on the primary's keys and
+        // the open passage each primary word belongs to.
+        var combined: [(word: MeetingWord, speaker: String, open: String?)] = []
         func emitInserts(_ key: Int) {
-            for item in (inserts[key] ?? []).sorted(by: { $0.word.start < $1.word.start }) {
-                combined.append((item.word, item.speaker))
+            for item in inserts[key] ?? [] {
+                combined.append((item.word, item.speaker, nil))
             }
         }
         emitInserts(-1)
@@ -399,16 +480,24 @@ public enum MeetingCombiner {
                 var w = word
                 w.start += offset[primary]
                 w.end += offset[primary]
-                combined.append((w, p.wordSpeakers[i]))
+                combined.append((w, p.wordSpeakers[i], openAt[i]))
             }
             emitInserts(i)
+        }
+
+        // The other way round: which of each other recording's speakers
+        // most of a primary speaker's words belong to. Two primary speakers
+        // can share one there (the primary split one person in two).
+        var reverse: [Int: [String: String]] = [:]
+        for (other, table) in votes {
+            reverse[other] = table.compactMapValues { row in row.max { $0.value < $1.value }?.key }
         }
 
         // Speakers: the primary's, plus any the others found that it didn't.
         var speakers: [MeetingCombinedSpeaker] = p.speakers.map { s in
             var keys = [p.recordingID: s.key]
-            for (other, map) in mapping {
-                if let oKey = map.first(where: { $0.value == s.key })?.key {
+            for other in inputs.indices where other != primary {
+                if let oKey = reverse[other]?[s.key] ?? mapping[other]?.first(where: { $0.value == s.key })?.key {
                     keys[inputs[other].recordingID] = oKey
                 }
             }
@@ -454,7 +543,32 @@ public enum MeetingCombiner {
             }
         }
 
-        let turns = makeTurns(combined)
+        // One person can appear as two speakers (a recording split them):
+        // owners with the same name are one person.
+        var sameAs: [String: String] = [:]
+        for speaker in speakers where speaker.isOwner {
+            if let first = speakers.first(where: { $0.isOwner && $0.label == speaker.label }), first.key != speaker.key {
+                sameAs[speaker.key] = first.key
+            }
+        }
+        if !sameAs.isEmpty {
+            combined = combined.map { ($0.word, sameAs[$0.speaker] ?? $0.speaker, $0.open) }
+            for index in speakers.indices {
+                guard let target = sameAs[speakers[index].key],
+                      let into = speakers.firstIndex(where: { $0.key == target }) else { continue }
+                speakers[into].keysByRecording.merge(speakers[index].keysByRecording) { a, _ in a }
+            }
+            passages = passages.map { var x = $0; x.speakerKey = sameAs[x.speakerKey] ?? x.speakerKey; return x }
+        }
+
+        // Open passages written inline as ⟦device: reading | ...⟧.
+        var markup: [String: String] = [:]
+        for passage in passages where passage.status == .open {
+            markup[passage.id] = "⟦" + passage.readings
+                .map { "\($0.device): \($0.text.isEmpty ? "…" : $0.text)" }
+                .joined(separator: " | ") + "⟧"
+        }
+        let (turns, markedText) = makeTurns(combined, markup: markup)
         let used = Set(turns.map(\.speakerKey))
         speakers.removeAll { !used.contains($0.key) }
 
@@ -480,6 +594,7 @@ public enum MeetingCombiner {
             speakers: speakers,
             turns: turns,
             passages: passages.sorted { $0.start < $1.start },
+            markedText: markedText,
             agreement: agreement,
             warnings: warnings
         )
@@ -493,7 +608,8 @@ public enum MeetingCombiner {
     /// an hour-long meeting stays cheap.
     static func align(
         pTimes: [Double], pWords: [MeetingWord],
-        oTimes: [Double], oWords: [MeetingWord]
+        oTimes: [Double], oWords: [MeetingWord],
+        window: Double = matchWindow
     ) -> [(Int?, Int?)] {
         let n = pWords.count, m = oWords.count
         if n == 0 { return (0..<m).map { (nil, $0) } }
@@ -501,7 +617,7 @@ public enum MeetingCombiner {
         let pTok = pWords.map { token($0.text) }
         let oTok = oWords.map { token($0.text) }
         // Band: for primary row i, other columns whose time is near.
-        let reach = matchWindow * 2
+        let reach = window * 2
         var lo = [Int](repeating: 0, count: n + 1)
         var hi = [Int](repeating: 0, count: n + 1)
         var a = 0, b = 0
@@ -523,8 +639,11 @@ public enum MeetingCombiner {
         hi[n] = m
         let gap = 1.0
         func sub(_ i: Int, _ j: Int) -> Double {
-            if abs(pTimes[i] - oTimes[j]) > matchWindow { return 3 }
-            return pTok[i] == oTok[j] ? 0 : 1.2
+            let apart = abs(pTimes[i] - oTimes[j])
+            if apart > window { return 3 }
+            // Different words are one mishearing only when close in time;
+            // further apart, each is more likely heard by one side only.
+            return pTok[i] == oTok[j] ? 0 : min(3, 1.2 + 0.25 * apart)
         }
         // cost[i][j - lo[i]] for j in lo[i]...hi[i]
         var cost: [[Double]] = []
@@ -600,10 +719,17 @@ public enum MeetingCombiner {
     }
 
     /// Consecutive words by one speaker become a turn; a pause of 2 s or
-    /// more starts a new one.
-    static func makeTurns(_ words: [(word: MeetingWord, speaker: String)]) -> [MeetingTurn] {
+    /// more starts a new one. Also returns each turn's text with open
+    /// passages replaced by their `markup`.
+    static func makeTurns(
+        _ words: [(word: MeetingWord, speaker: String, open: String?)],
+        markup: [String: String] = [:]
+    ) -> ([MeetingTurn], [String]) {
         var turns: [MeetingTurn] = []
+        var marked: [String] = []
         var text = ""
+        var markedLine = ""
+        var lastOpen: String?
         var key: String?
         var start = 0.0, end = 0.0
         func flush() {
@@ -612,22 +738,34 @@ public enum MeetingCombiner {
                     id: "c\(turns.count + 1)", speakerKey: key, start: start, end: end,
                     text: text.trimmingCharacters(in: .whitespaces)
                 ))
+                marked.append(markedLine.trimmingCharacters(in: .whitespaces))
             }
             text = ""
+            markedLine = ""
+            lastOpen = nil
+        }
+        func append(_ piece: String, to line: inout String) {
+            line += line.isEmpty ? piece.trimmingCharacters(in: .whitespaces) : piece
         }
         // Already in spoken order; re-sorting by start time would
         // interleave two recognizers' slightly different timings.
-        for (word, speaker) in words {
-            if speaker != key || word.start - end >= 2 {
+        for item in words {
+            if item.speaker != key || item.word.start - end >= 2 {
                 flush()
-                key = speaker
-                start = word.start
+                key = item.speaker
+                start = item.word.start
             }
-            text += text.isEmpty ? word.text.trimmingCharacters(in: .whitespaces) : word.text
-            end = max(end, word.end)
+            append(item.word.text, to: &text)
+            if let open = item.open, let mark = markup[open] {
+                if open != lastOpen { append(" " + mark, to: &markedLine) }
+            } else {
+                append(item.word.text, to: &markedLine)
+            }
+            lastOpen = item.open
+            end = max(end, item.word.end)
         }
         flush()
-        return turns
+        return (turns, marked)
     }
 }
 
@@ -636,9 +774,18 @@ public enum MeetingCombiner {
 public enum MeetingCombinedMarkdown {
     public static func render(_ combined: MeetingCombined) -> String {
         var lines: [String] = ["# \(combined.title) (combined)", ""]
+        let first = combined.recordings.map(\.offsetSeconds).min() ?? 0
         let devices = combined.recordings.map { r in
-            let shift = r.primary ? "primary" : String(format: "%+.2f s by %@", r.offsetSeconds - (combined.recordings.first(where: \.primary)?.offsetSeconds ?? 0), r.offsetSource)
-            return "\(r.device) (\(r.words) words, \(shift))"
+            var parts = ["\(r.words) words"]
+            let late = r.offsetSeconds - first
+            if late >= 0.01 {
+                let how = r.offsetSource == "audio" ? "lined up by sound" : "lined up by clock"
+                parts.append(String(format: "started %.1f s later, %@", late, how))
+            } else {
+                parts.append("started first")
+            }
+            if r.primary { parts.append("main") }
+            return "\(r.device) (\(parts.joined(separator: ", ")))"
         }
         lines.append("- **Recordings:** " + devices.joined(separator: "; "))
         let settled = combined.passages.filter { $0.status == .settled }.count
@@ -651,16 +798,8 @@ public enum MeetingCombinedMarkdown {
         for warning in combined.warnings { lines.append("> ⚠️ \(warning)") }
         lines += ["", "## Transcript", ""]
         let labels = Dictionary(uniqueKeysWithValues: combined.speakers.map { ($0.key, $0.label) })
-        for turn in combined.turns {
-            var text = turn.text
-            for passage in combined.openPassages where passage.start >= turn.start - 0.05 && passage.start <= turn.end + 0.05 {
-                let options = passage.readings.map { "\($0.device): \($0.text.isEmpty ? "…" : $0.text)" }.joined(separator: " | ")
-                if let range = text.range(of: passage.chosen), !passage.chosen.isEmpty {
-                    text.replaceSubrange(range, with: "⟦\(options)⟧")
-                } else {
-                    text += " ⟦\(options)⟧"
-                }
-            }
+        for (index, turn) in combined.turns.enumerated() {
+            let text = combined.markedText.flatMap { index < $0.count ? $0[index] : nil } ?? turn.text
             let clock = String(format: "%02d:%02d", Int(turn.start) / 60, Int(turn.start) % 60)
             lines.append("**[\(clock)] \(labels[turn.speakerKey] ?? "Speaker"):** \(text)")
             lines.append("")

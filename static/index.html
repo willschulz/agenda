@@ -4295,7 +4295,11 @@ async function renderMeetingsList() {
   const bridge = window.webkit?.messageHandlers?.agendaRecordMeeting;
   if (!window.agendaCanRecordMeetings || !bridge) return;
   btn.hidden = false;
-  btn.addEventListener('click', () => bridge.postMessage('open'));
+  // The Mac shows its recorder in a popover under this button.
+  btn.addEventListener('click', () => {
+    const r = btn.getBoundingClientRect();
+    bridge.postMessage({ open: { x: r.left, y: r.top, width: r.width, height: r.height } });
+  });
   let recording = false;
   let joinFrom = null;
   const update = () => {

@@ -518,6 +518,9 @@ def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
 # Combined recordings (one meeting recorded on several devices)
 # ---------------------------------------------------------------------------
 
+# Bump when the combining itself improves, so stored results are redone.
+COMBINE_VERSION = 2
+
 # Recordings Agenda made itself, with a meeting.json the helper can read.
 DEVICE_SOURCES = {"iphone": "iPhone", "mac": "Mac"}
 
@@ -560,7 +563,7 @@ def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         members = [m for m in members if files[m]]
         if len(members) < 2:
             continue
-        stamp = hashlib.sha1()
+        stamp = hashlib.sha1(f"v{COMBINE_VERSION};".encode())
         recordings = []
         counts: Counter = Counter()
         for m in members:
