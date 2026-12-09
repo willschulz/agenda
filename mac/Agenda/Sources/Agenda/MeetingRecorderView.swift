@@ -13,6 +13,7 @@ struct MeetingRecorderView: View {
     @State private var editingDetails = false
     @State private var showingMore = false
     @State private var titleDraft = ""
+    @State private var copiedReview: Int?
     @FocusState private var titleFocused: Bool
 
     private typealias P = AgendaMacPalette
@@ -38,7 +39,10 @@ struct MeetingRecorderView: View {
         .background(P.background)
         .foregroundStyle(P.text)
         .task { await controller.refreshProjects() }
-        .onAppear { controller.watchForOtherDevices(true) }
+        .onAppear {
+            controller.watchForOtherDevices(true)
+            Task { await controller.refreshReviews() }
+        }
         .onDisappear {
             controller.watchForOtherDevices(false)
             commitTitle()
@@ -320,6 +324,10 @@ struct MeetingRecorderView: View {
     private var more: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
+            if !controller.toReview.isEmpty {
+                toReview
+                Divider()
+            }
             if let busy = controller.recordings.first(where: { $0.id != controller.current?.id && ($0.state == .processing || $0.state == .recorded || $0.state == .failed) }) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(busy.title): \(status(busy))")
@@ -338,7 +346,7 @@ struct MeetingRecorderView: View {
                 Button {
                     MeetingRecorderPopover.shared.openMeetingsList()
                 } label: {
-                    Label("Meetings", systemImage: "text.bubble")
+                    Label("Past Meetings", systemImage: "text.bubble")
                         .font(.callout)
                 }
                 .buttonStyle(.plain)
@@ -361,6 +369,66 @@ struct MeetingRecorderView: View {
                 }
             }
         }
+    }
+
+    /// Meetings that haven't had their post-meeting review: each with a
+    /// button that copies the prompt that starts it in an agent.
+    private var toReview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("To review")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(P.faint)
+                .textCase(.uppercase)
+                .help("Meetings whose transcript hasn't been checked and turned into todos and lab notes yet")
+            ForEach(controller.toReview.prefix(5)) { meeting in
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(meeting.title).font(.callout).lineLimit(1)
+                        Text(Self.reviewDetail(meeting))
+                            .font(.caption)
+                            .foregroundStyle(P.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(meeting.prompt, forType: .string)
+                        copiedReview = meeting.id
+                        Task {
+                            try? await Task.sleep(nanoseconds: 2_000_000_000)
+                            if copiedReview == meeting.id { copiedReview = nil }
+                        }
+                    } label: {
+                        Text(copiedReview == meeting.id ? "Copied ✓" : "Copy prompt")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(P.elevated))
+                            .overlay(Capsule().strokeBorder(P.border))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(P.accent)
+                    .fixedSize()
+                    .help("Copy a prompt that has an agent review this meeting: fix the transcript, ask you about anything unclear, and file todos and lab notes in the right projects")
+                }
+            }
+            if controller.toReview.count > 5 {
+                Text("and \(controller.toReview.count - 5) more in Past Meetings")
+                    .font(.caption)
+                    .foregroundStyle(P.faint)
+            }
+        }
+    }
+
+    static func reviewDetail(_ meeting: MeetingRecorderController.PendingReview) -> String {
+        var parts: [String] = []
+        if let date = meeting.startedAt {
+            parts.append(Calendar.current.isDateInToday(date)
+                ? date.formatted(date: .omitted, time: .shortened)
+                : date.formatted(.dateTime.month(.abbreviated).day()))
+        }
+        if !meeting.sources.isEmpty { parts.append(meeting.sources.joined(separator: " + ")) }
+        return parts.joined(separator: " · ")
     }
 
     private func status(_ recording: MacRecording) -> String {
@@ -505,6 +573,7 @@ final class RecordMeetingBridge: NSObject, WKScriptMessageHandler {
             _ = try? await message.webView?.evaluateJavaScript("window.agendaSetRecording && window.agendaSetRecording(\(on))")
             let name = controller.joinable.first.map { "\"\($0.deviceName.replacingOccurrences(of: "\"", with: ""))\"" } ?? "null"
             _ = try? await message.webView?.evaluateJavaScript("window.agendaSetJoinable && window.agendaSetJoinable(\(name))")
+            _ = try? await message.webView?.evaluateJavaScript("window.agendaSetReviewCount && window.agendaSetReviewCount(\(controller.toReview.count))")
         }
     }
 }

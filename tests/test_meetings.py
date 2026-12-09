@@ -213,6 +213,32 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await main.get_meeting(ids[1]))["overlaps"], [ids[0]])
         self.assertEqual((await main.get_meeting(ids[2]))["overlaps"], [])
 
+    async def test_meetings_to_review_list_each_meeting_once_with_a_prompt(self):
+        ids = []
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            for external, source, started in (
+                ("p-1", "iphone", "2026-03-04T15:30:00Z"),
+                ("m-1", "mac", "2026-03-04T15:30:05Z"),
+                ("p-2", "iphone", "2026-03-05T09:00:00Z"),
+            ):
+                result = await main.import_meeting(main.MeetingImport(
+                    meeting_id=external, source=source, revision=1, markdown="# x",
+                    transcript=_transcript(title=f"Sync {external}", started=started),
+                ))
+                ids.append(result["meeting_id"])
+            await self._drain()
+        pending = (await main.pending_meeting_reviews())["meetings"]
+        self.assertEqual([p["meeting_ids"] for p in pending], [[ids[2]], sorted(ids[:2])])
+        self.assertEqual(pending[1]["sources"], ["iPhone", "Mac"])
+        prompt = pending[0]["prompt"]
+        self.assertIn(f"M{ids[2]}", prompt)
+        self.assertIn(f"start_meeting_review with meeting_id {ids[2]}", prompt)
+
+        # Reviewing one recording reviews the meeting.
+        await main.update_meeting(ids[1], main.MeetingReview(review_status="reviewed"))
+        pending = (await main.pending_meeting_reviews())["meetings"]
+        self.assertEqual([p["meeting_ids"] for p in pending], [[ids[2]]])
+
     async def test_recordings_of_one_meeting_are_combined_once(self):
         phone = _transcript(title="Weekly sync")
         mac = _transcript(title="Weekly sync", started="2026-03-04T15:30:05Z")

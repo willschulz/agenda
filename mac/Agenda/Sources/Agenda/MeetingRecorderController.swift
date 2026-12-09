@@ -20,6 +20,19 @@ final class MeetingRecorderController: ObservableObject {
         case paused
     }
 
+    /// A meeting waiting for its post-meeting review, with the prompt that
+    /// starts the review in an agent (GET /api/meeting-reviews/pending).
+    struct PendingReview: Identifiable, Equatable {
+        var id: Int
+        var title: String
+        var startedAt: Date?
+        var sources: [String]
+        var prompt: String
+    }
+
+    @Published private(set) var toReview: [PendingReview] = []
+    private var reviewTimer: Timer?
+
     struct ProjectChoice: Identifiable, Hashable {
         var id: Int
         var name: String
@@ -108,12 +121,40 @@ final class MeetingRecorderController: ObservableObject {
         }
         startQueue()
         combines.configure(localAPI: localAPI)
+        Task { await refreshReviews() }
+        reviewTimer?.invalidate()
+        // Also catches meetings filed another way (a dropped Zoom folder).
+        reviewTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.refreshReviews() }
+        }
+    }
+
+    /// Meetings waiting for their post-meeting review.
+    func refreshReviews() async {
+        guard let localAPI,
+              let (data, _) = try? await URLSession.shared.data(from: localAPI.appendingPathComponent("api/meeting-reviews/pending")),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let meetings = object["meetings"] as? [[String: Any]]
+        else { return }
+        let dates = ISO8601DateFormatter()
+        let pending = meetings.compactMap { m -> PendingReview? in
+            guard let id = m["meeting_id"] as? Int, let prompt = m["prompt"] as? String else { return nil }
+            return PendingReview(
+                id: id,
+                title: m["title"] as? String ?? "Untitled meeting",
+                startedAt: (m["started_at"] as? String).flatMap { dates.date(from: $0) },
+                sources: m["sources"] as? [String] ?? [],
+                prompt: prompt
+            )
+        }
+        if pending != toReview { toReview = pending }
     }
 
     /// Combines recordings of one meeting made on several devices, if any
     /// are waiting.
     func checkCombines() {
         combines.check()
+        Task { await refreshReviews() }
     }
 
     // MARK: Projects
@@ -267,6 +308,10 @@ final class MeetingRecorderController: ObservableObject {
         levels.forEach { history.push($0) }
     }
 
+    func debugShowReviews(_ pending: [PendingReview]) {
+        toReview = pending
+    }
+
     func debugShowJoinable(_ sessions: [MeetingLiveSession]) {
         joinable = sessions
     }
@@ -382,7 +427,7 @@ final class MeetingRecorderController: ObservableObject {
             try? FileManager.default.removeItem(at: wav)
             try? FileManager.default.removeItem(at: compressed)
             // Another device may have recorded this meeting too.
-            combines.check()
+            checkCombines()
         } catch {
             recording.state = .failed
             recording.problem = error.localizedDescription

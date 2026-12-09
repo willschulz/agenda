@@ -497,10 +497,18 @@
   #record-meeting-btn.recording,
   #record-meeting-btn.recording:hover { color: #d43c2f; }
   #record-meeting-btn.recording svg rect { fill: currentColor; }
-  /* Another device is recording a meeting this Mac can join. */
   /* .btn-icon's display would otherwise override the hidden attribute. */
   .btn-icon[hidden] { display: none; }
   #record-meeting-btn { position: relative; }
+  /* Meetings waiting for their post-meeting review. */
+  #record-meeting-btn[data-review]::before {
+    content: attr(data-review); position: absolute; bottom: -3px; right: -3px;
+    min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;
+    border-radius: 8px; border: 2px solid var(--bg);
+    background: var(--accent); color: var(--bg);
+    font: 600 9px/12px -apple-system, system-ui, sans-serif; text-align: center;
+  }
+  /* Another device is recording a meeting this Mac can join. */
   #record-meeting-btn.joinable::after {
     content: ''; position: absolute; top: 1px; right: 1px;
     width: 9px; height: 9px; border-radius: 50%;
@@ -4306,17 +4314,23 @@ async function renderMeetingsList() {
   });
   let recording = false;
   let joinFrom = null;
+  let toReview = 0;
   const update = () => {
+    if (toReview > 0) btn.dataset.review = toReview > 9 ? '9+' : String(toReview);
+    else delete btn.dataset.review;
     btn.classList.toggle('recording', recording);
     btn.classList.toggle('joinable', !recording && !!joinFrom);
     const label = recording ? 'Recording: show the recorder'
       : joinFrom ? `Recording on ${joinFrom}: click to join`
       : 'Record a meeting (⇧⌘R)';
-    btn.title = label;
-    btn.setAttribute('aria-label', label);
+    const waiting = toReview > 0
+      ? ` · ${toReview} meeting${toReview === 1 ? '' : 's'} to review` : '';
+    btn.title = label + waiting;
+    btn.setAttribute('aria-label', label + waiting);
   };
   window.agendaSetRecording = (on) => { recording = !!on; update(); };
   window.agendaSetJoinable = (name) => { joinFrom = name || null; update(); };
+  window.agendaSetReviewCount = (n) => { toReview = Number(n) || 0; update(); };
   bridge.postMessage('state');
 })();
 
