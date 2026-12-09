@@ -257,7 +257,8 @@ struct AgendaBoardPresentation: Hashable {
         boardOrderRows: [String: [String]] = [:],
         rowDefinitions: [AgendaRowDefinition]? = nil,
         now: Date? = nil,
-        keepCompletedIDs: Set<String> = []
+        keepCompletedIDs: Set<String> = [],
+        completedVisible: TimeInterval = AgendaBoardPresentation.completedVisibleInterval
     ) {
 #if DEBUG
         let signpostID = OSSignpostID(log: agendaPresentationLog)
@@ -282,7 +283,7 @@ struct AgendaBoardPresentation: Hashable {
         let shown = todos.filter {
             !$0.completed
                 || keepCompletedIDs.contains($0.id)
-                || Self.recentlyCompleted($0, now: now)
+                || Self.recentlyCompleted($0, now: now, visibleFor: completedVisible)
         }
         let todosByProject = Dictionary(grouping: shown) { $0.projectID }
         let cards = projects.map { project in
@@ -331,18 +332,22 @@ struct AgendaBoardPresentation: Hashable {
         }
     }
 
-    /// How long a completed todo stays on the board, struck through (the
-    /// Mac's default retire time).
+    /// How long a completed todo stays on the board, struck through, until
+    /// the Mac's setting arrives (the Mac's default retire time).
     static let completedVisibleInterval: TimeInterval = 24 * 60 * 60
 
-    static func recentlyCompleted(_ todo: TodoViewValue, now: Date?) -> Bool {
+    static func recentlyCompleted(
+        _ todo: TodoViewValue,
+        now: Date?,
+        visibleFor: TimeInterval = completedVisibleInterval
+    ) -> Bool {
         guard
             todo.completed,
             let now,
             let raw = todo.completedAt,
             let date = parseTimestamp(raw)
         else { return false }
-        return now.timeIntervalSince(date) < completedVisibleInterval
+        return now.timeIntervalSince(date) < visibleFor
     }
 
     static func parseTimestamp(_ raw: String) -> Date? {

@@ -27,6 +27,7 @@ struct ContentView: View {
     @State private var meetingProjectID: String?
     @State private var showingSearch = false
     @State private var showingUsage = false
+    @State private var showingSettings = false
 
     var body: some View {
         let presentation = AgendaBoardPresentation(
@@ -35,7 +36,8 @@ struct ContentView: View {
             boardOrderRows: sync.store.boardOrderRows,
             rowDefinitions: sync.store.rowDefinitions,
             now: Date(),
-            keepCompletedIDs: sync.store.pendingTodoIDs
+            keepCompletedIDs: sync.store.pendingTodoIDs,
+            completedVisible: TimeInterval(sync.store.settings.retireHours) * 3600
         )
 
         ZStack {
@@ -60,6 +62,8 @@ struct ContentView: View {
                     showingSearch = true
                 }, showUsage: {
                     showingUsage = true
+                }, showSettings: {
+                    showingSettings = true
                 })
                 AgendaSyncBanner(status: sync.status, error: sync.store.lastError)
                     .padding(.horizontal, 18)
@@ -130,6 +134,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showingUsage) {
             AgendaUsagePanel(summary: sync.store.usageSummary)
+        }
+        .sheet(isPresented: $showingSettings) {
+            AgendaSettingsView()
         }
         .alert(
             deleteTitle,
@@ -233,11 +240,12 @@ struct AgendaTopBar: View {
     let showMeetings: () -> Void
     var showSearch: () -> Void = {}
     var showUsage: () -> Void = {}
+    var showSettings: () -> Void = {}
 
     @State private var expanded = false
 
     private enum Item: Int, CaseIterable, Identifiable {
-        case record, search, usage
+        case record, search, usage, settings
         var id: Int { rawValue }
     }
 
@@ -275,13 +283,17 @@ struct AgendaTopBar: View {
                 }
             }
         }
-        .padding(.leading, expanded ? 30 : 0)
+        .padding(.leading, expanded ? 64 : 0)
         .background {
             if expanded {
                 LinearGradient(
                     stops: [
+                        // A long, eased fade: the dots dissolve well before
+                        // the first button rather than running up against it.
                         .init(color: AgendaPalette.background.opacity(0), location: 0),
-                        .init(color: AgendaPalette.background, location: 0.12),
+                        .init(color: AgendaPalette.background.opacity(0.55), location: 0.12),
+                        .init(color: AgendaPalette.background.opacity(0.9), location: 0.2),
+                        .init(color: AgendaPalette.background, location: 0.26),
                     ],
                     startPoint: .leading, endPoint: .trailing
                 )
@@ -313,6 +325,12 @@ struct AgendaTopBar: View {
             }
             .accessibilityLabel("AI usage")
             .accessibilityIdentifier("open-usage")
+        case .settings:
+            Button { collapse(); showSettings() } label: {
+                Image(systemName: "gearshape").agendaRoundButton()
+            }
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("open-settings")
         }
     }
 

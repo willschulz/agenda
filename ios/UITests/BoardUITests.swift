@@ -160,7 +160,7 @@ final class BoardUITests: XCTestCase {
         shot("header-closed")
         more.tap()
         shot("header-opening")
-        for id in ["open-meetings", "open-search", "open-usage"] {
+        for id in ["open-meetings", "open-search", "open-usage", "open-settings"] {
             XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 2), id)
         }
         sleep(1)
@@ -177,6 +177,34 @@ final class BoardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["open-search"].waitForExistence(timeout: 2))
         more.tap()
         XCTAssertTrue(waitForAbsence(app.buttons["open-search"]))
+    }
+
+    func testSettingsPaneChangesTheMacsSettings() {
+        app.buttons["agenda-options"].tap()
+        XCTAssertTrue(app.buttons["open-settings"].waitForExistence(timeout: 2))
+        app.buttons["open-settings"].tap()
+        sleep(1)
+        shot("settings")
+        XCTAssertTrue(shows("8 pts"))
+        XCTAssertTrue(shows("1.5 pts/day"))
+        // Stepping shows at once and goes to the Mac when it pauses.
+        app.buttons["setting-daily-goal-Increment"].tap()
+        app.buttons["setting-daily-goal-Increment"].tap()
+        XCTAssertTrue(shows("10 pts"))
+        XCTAssertTrue(shows("Sending to the Mac…"))
+        // The retire time steps through useful values rather than by the hour.
+        app.buttons["setting-retire-hours-Increment"].tap()
+        XCTAssertTrue(shows("36 hours"))
+        // Points off: the labels count tasks.
+        app.switches["setting-points-enabled"].switches.firstMatch.tap()
+        XCTAssertTrue(shows("Daily goal"))
+        XCTAssertTrue(shows("10 tasks"))
+        shot("settings-changed")
+        app.swipeUp()
+        XCTAssertTrue(shows("On the Mac") || shows("ON THE MAC"))
+        shot("settings-mac")
+        app.buttons["settings-done"].tap()
+        XCTAssertTrue(waitForAbsence(app.buttons["settings-done"]))
     }
 
     func testDragOntoLaterParksTodo() {
@@ -331,6 +359,14 @@ final class BoardUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Whether anything on screen reads `text`, in its label or its value
+    /// (a stepper's or switch's text merges into one element).
+    private func shows(_ text: String, timeout: TimeInterval = 3) -> Bool {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text))
+            .firstMatch.waitForExistence(timeout: timeout)
+    }
 
     private func waitForAbsence(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
         let predicate = NSPredicate(format: "exists == false")

@@ -261,6 +261,20 @@
         "entity_kind": "day"
       },
       "expected": "06b1dcda8a7c5b29a70448401a451e0cdfcec419e185c92b53dad5460cc5835e"
+    },
+    {
+      "name": "setting mutations carry their entity kind",
+      "mutation": {
+        "schema_version": 2,
+        "mutation_id": "m-setting",
+        "device_id": "phone-a",
+        "entity_id": "daily_goal",
+        "operation": "scalar_edit",
+        "base_revision": 0,
+        "proposed_payload": "{\"value\":12}",
+        "entity_kind": "setting"
+      },
+      "expected": "15098c9e922b73975f71e847e2ee5acf68b6e4713fc308ec178fff0eb52eec41"
     }
   ],
   "result_cases": [

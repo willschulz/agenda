@@ -30,7 +30,10 @@ enum AgendaPreviewData {
                 rows: [:],
                 dailyGoal: 8,
                 dayOverrides: [holiday],
-                runningTodoIDs: ["paper-3"]
+                runningTodoIDs: ["paper-3"],
+                settings: AgendaBoardSettings(
+                    velGoal: 1.5, retireHours: 24, ipEffortLimit: 13, boardSort: "activity"
+                )
             ))
             AgendaUsagePreviewData.seed(store)
         } catch {

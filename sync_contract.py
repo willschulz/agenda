@@ -38,6 +38,9 @@ class EntityKind(str, Enum):
     # A calendar day's workday/holiday override (entity_id: "YYYY-MM-DD").
     # Not a board entity: no revisions, last write wins.
     DAY = "day"
+    # One of the Mac's board settings (entity_id: its name, e.g. "daily_goal").
+    # Not a board entity: no revisions, last write wins.
+    SETTING = "setting"
 
 
 class PriorMutation(str, Enum):

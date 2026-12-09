@@ -362,6 +362,33 @@ public struct AgendaRowDefinition: Codable, Hashable, Sendable {
     }
 }
 
+/// The Mac's other board settings, for the phone's settings pane. The daily
+/// goal and points switch travel in their own snapshot fields.
+public struct AgendaBoardSettings: Codable, Hashable, Sendable {
+    /// Points (or tasks) a day that earns a fully green velocity pill.
+    public let velGoal: Double
+    /// Hours a completed todo stays on the board.
+    public let retireHours: Int
+    /// Effort allowed in progress at once.
+    public let ipEffortLimit: Int
+    /// "activity" or "manual": how projects are ordered in each row.
+    public let boardSort: String
+
+    public init(velGoal: Double, retireHours: Int, ipEffortLimit: Int, boardSort: String) {
+        self.velGoal = velGoal
+        self.retireHours = retireHours
+        self.ipEffortLimit = ipEffortLimit
+        self.boardSort = boardSort
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case velGoal = "vel_goal"
+        case retireHours = "retire_hours"
+        case ipEffortLimit = "ip_effort_limit"
+        case boardSort = "board_sort"
+    }
+}
+
 public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     public let schemaVersion: Int
     public let generatedAt: String
@@ -382,6 +409,8 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     /// Open todos an agent is working on right now. Carried here, not on
     /// the todos, so starting or stopping never changes a todo's revision.
     public let runningTodoIDs: [String]?
+    /// The rest of the board settings. Optional: older snapshots omit it.
+    public let settings: AgendaBoardSettings?
 
     public init(
         schemaVersion: Int = agendaContractSchemaVersion,
@@ -391,7 +420,8 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         pointsEnabled: Bool? = nil,
         dailyGoal: Int? = nil,
         dayOverrides: [String]? = nil,
-        runningTodoIDs: [String]? = nil
+        runningTodoIDs: [String]? = nil,
+        settings: AgendaBoardSettings? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -401,6 +431,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         self.dailyGoal = dailyGoal
         self.dayOverrides = dayOverrides
         self.runningTodoIDs = runningTodoIDs
+        self.settings = settings
     }
 
     /// Whether two snapshots say the same thing (ignoring when each was
@@ -412,6 +443,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
             && dailyGoal == other.dailyGoal
             && dayOverrides == other.dayOverrides
             && runningTodoIDs == other.runningTodoIDs
+            && settings == other.settings
     }
 
     enum CodingKeys: String, CodingKey {
@@ -423,6 +455,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         case dailyGoal = "daily_goal"
         case dayOverrides = "day_overrides"
         case runningTodoIDs = "running_todo_ids"
+        case settings
     }
 }
 
