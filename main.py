@@ -2356,11 +2356,41 @@ async def usage_for_todo(todo_id: int):
 @app.get("/api/usage/unattributed")
 async def usage_unattributed(
     since: Optional[str] = Query(default=None, pattern=_ISO_DATE),
+    until: Optional[str] = Query(default=None, pattern=_ISO_DATE),
     tz_offset_minutes: int = Query(default=0, ge=-900, le=900),
 ):
     """Sessions no rule could attribute, for manual assignment."""
     return {"sessions": await asyncio.to_thread(
-        usage_ledger.unattributed_sessions, since, tz_offset_minutes)}
+        usage_ledger.unattributed_sessions, since, tz_offset_minutes, until=until)}
+
+
+class UsageColor(BaseModel):
+    color: str = Field(pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+@app.get("/api/usage/colors")
+async def usage_colors():
+    """Each project's chart color (#rrggbb); new projects get a free hue."""
+    colors = await asyncio.to_thread(usage_ledger.project_colors)
+    return {"colors": {str(pid): c for pid, c in colors.items()}}
+
+
+@app.put("/api/usage/colors/{project_id}")
+async def set_usage_color(project_id: int, payload: UsageColor):
+    """Set a project's color. Only its hue is used; lightness follows the theme."""
+    if db.get_conn().execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
+        raise HTTPException(404, "project not found")
+    usage_ledger.set_project_color(project_id, payload.color)
+    _notify_change()
+    return {"project_id": project_id, "color": payload.color.lower()}
+
+
+@app.delete("/api/usage/colors/{project_id}")
+async def clear_usage_color(project_id: int):
+    """Forget a project's color; the next read assigns a free hue."""
+    usage_ledger.set_project_color(project_id, None)
+    _notify_change()
+    return {"project_id": project_id}
 
 
 @app.put("/api/usage/sessions/{source}/{session_id}/assignment")
