@@ -24,6 +24,8 @@ final class MeetingRecorderController: ObservableObject {
     /// starts the review in an agent (GET /api/meeting-reviews/pending).
     struct PendingReview: Identifiable, Equatable {
         var id: Int
+        /// Every recording of this meeting (trashed together).
+        var meetingIDs: [Int] = []
         var title: String
         var startedAt: Date?
         var sources: [String]
@@ -129,6 +131,32 @@ final class MeetingRecorderController: ObservableObject {
         }
     }
 
+    /// Moves every recording of a meeting to Agenda's trash (restorable
+    /// for 30 days from Past Meetings ▸ Trash, or with `restore`).
+    func trash(_ meeting: PendingReview) async -> Bool {
+        let ok = await post(meeting.meetingIDs, action: "trash")
+        await refreshReviews()
+        return ok
+    }
+
+    func restore(_ meeting: PendingReview) async {
+        _ = await post(meeting.meetingIDs, action: "restore")
+        await refreshReviews()
+    }
+
+    private func post(_ ids: [Int], action: String) async -> Bool {
+        guard let localAPI else { return false }
+        var ok = true
+        for id in ids {
+            var request = URLRequest(url: localAPI.appendingPathComponent("api/meetings/\(id)/\(action)"))
+            request.httpMethod = "POST"
+            let status = (try? await URLSession.shared.data(for: request))
+                .flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
+            ok = ok && status == 200
+        }
+        return ok
+    }
+
     /// Meetings waiting for their post-meeting review.
     func refreshReviews() async {
         guard let localAPI,
@@ -141,6 +169,7 @@ final class MeetingRecorderController: ObservableObject {
             guard let id = m["meeting_id"] as? Int, let prompt = m["prompt"] as? String else { return nil }
             return PendingReview(
                 id: id,
+                meetingIDs: (m["meeting_ids"] as? [Int]) ?? [id],
                 title: m["title"] as? String ?? "Untitled meeting",
                 startedAt: (m["started_at"] as? String).flatMap { dates.date(from: $0) },
                 sources: m["sources"] as? [String] ?? [],

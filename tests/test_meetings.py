@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from datetime import datetime, timedelta, timezone
 import tempfile
 import unittest
 from pathlib import Path
@@ -212,6 +213,38 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["overlaps"], [ids[1]])
         self.assertEqual((await main.get_meeting(ids[1]))["overlaps"], [ids[0]])
         self.assertEqual((await main.get_meeting(ids[2]))["overlaps"], [])
+
+    async def test_trashed_meetings_are_hidden_restorable_and_removed_after_30_days(self):
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            result = await main.import_meeting(main.MeetingImport(
+                meeting_id="p-9", source="iphone", revision=1, markdown="# x",
+                transcript=_transcript(title="Pocket recording"),
+            ))
+            await self._drain()
+        mid = result["meeting_id"]
+        folder = Path((await main.get_meeting(mid))["folder"])
+        self.assertTrue(folder.is_dir())
+
+        await main.trash_meeting(mid)
+        self.assertEqual((await main.list_meetings())["meetings"], [])
+        self.assertEqual((await main.pending_meeting_reviews())["meetings"], [])
+        trash = (await main.meeting_trash())["meetings"]
+        self.assertEqual([t["id"] for t in trash], [mid])
+        self.assertEqual(trash[0]["days_left"], 30)
+
+        await main.restore_meeting(mid)
+        self.assertEqual([m["id"] for m in (await main.list_meetings())["meetings"]], [mid])
+        self.assertEqual((await main.meeting_trash())["meetings"], [])
+
+        await main.trash_meeting(mid)
+        bin_dir = Path(self.temp.name) / "Trash"
+        with mock.patch.dict(os.environ, {"AGENDA_TRASH_DIR": str(bin_dir)}):
+            self.assertEqual(main.purge_trashed_meetings(), 0)
+            later = datetime.now(timezone.utc) + timedelta(days=31)
+            self.assertEqual(main.purge_trashed_meetings(now=later), 1)
+        self.assertFalse(folder.exists())
+        self.assertTrue((bin_dir / folder.name).is_dir())
+        self.assertEqual((await main.meeting_trash())["meetings"], [])
 
     async def test_meetings_to_review_list_each_meeting_once_with_a_prompt(self):
         ids = []

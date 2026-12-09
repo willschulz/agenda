@@ -254,3 +254,9 @@ The prompt only names the meeting and points at `start_meeting_review`, so
 it always follows the current review steps. Recordings of one meeting (on
 several devices, or with Zoom's files) are listed once, and the meeting
 leaves the list when the agent marks it reviewed.
+
+A test or accidental recording can go straight to the trash: the trash
+button beside Copy prompt (with Undo), or Move to Trash in the meeting's
+window on the board. Trashed meetings are hidden everywhere and can be
+restored for 30 days from the Trash section at the bottom of Past Meetings.
+After that Agenda removes them and moves their folders to the macOS Trash.

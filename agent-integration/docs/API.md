@@ -17,7 +17,10 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `GET` | `/api/meeting-reviews/pending?limit=` | Meetings waiting for their post-meeting review, newest first, each once (recordings of one meeting grouped), with `prompt`: the text that starts the review in an agent |
 | `GET` | `/api/meetings/<id>` | One meeting: transcript, notes, chat, files, tags, suggestions, review |
 | `PATCH` | `/api/meetings/<id>` | Title, or the review: `summary`, `discussed`, `decisions`, `ideas`, `action_items`, `open_questions`, `review_status` (`new`/`reviewed`; applies to every recording of the same session) |
-| `DELETE` | `/api/meetings/<id>` | Remove a meeting from Agenda (its files stay on disk) |
+| `POST` | `/api/meetings/<id>/trash` | Move a meeting to Agenda's trash: hidden from every list, restorable for 30 days, then removed and its folder moved to the macOS Trash |
+| `POST` | `/api/meetings/<id>/restore` | Take a meeting back out of the trash |
+| `GET` | `/api/meeting-trash` | Meetings in the trash, each with `days_left` and `removed_after` |
+| `DELETE` | `/api/meetings/<id>` | Remove a meeting from Agenda now (its files stay on disk) |
 | `PUT` | `/api/meetings/<id>/projects/<project_id>` | Tag with a project (`{"status": "tagged"}`) or dismiss a suggestion (`"dismissed"`) |
 | `DELETE` | `/api/meetings/<id>/projects/<project_id>` | Remove a tag (not suggested again) |
 | `POST` | `/api/meetings/<id>/suggestions` | Recompute the ranked project guesses |
