@@ -22,6 +22,15 @@ public enum MeetingAligner {
         /// to the next one unless the previous segment is closer by more
         /// than this (seconds).
         public var turnStartBias: Double
+        /// A speaker change in mid-sentence is moved to the sentence end
+        /// when the new speaker's first words up to it (at most this many)
+        /// still sit in the previous speaker's segment.
+        public var sentenceSnapWords: Int
+        /// ... and are said within this long (seconds).
+        public var sentenceSnapSeconds: Double
+        /// "In the previous speaker's segment" includes starting at most
+        /// this long after it ends (seconds).
+        public var sentenceSnapTolerance: Double
 
         public init(
             nearestSegmentTolerance: Double = 1.0,
@@ -29,7 +38,10 @@ public enum MeetingAligner {
             maxTurnSeconds: Double = 120,
             minInterjectionSeconds: Double = 0.35,
             longWordSeconds: Double = 0.8,
-            turnStartBias: Double = 0.6
+            turnStartBias: Double = 0.6,
+            sentenceSnapWords: Int = 3,
+            sentenceSnapSeconds: Double = 2.0,
+            sentenceSnapTolerance: Double = 0.5
         ) {
             self.nearestSegmentTolerance = nearestSegmentTolerance
             self.paragraphPause = paragraphPause
@@ -37,6 +49,9 @@ public enum MeetingAligner {
             self.minInterjectionSeconds = minInterjectionSeconds
             self.longWordSeconds = longWordSeconds
             self.turnStartBias = turnStartBias
+            self.sentenceSnapWords = sentenceSnapWords
+            self.sentenceSnapSeconds = sentenceSnapSeconds
+            self.sentenceSnapTolerance = sentenceSnapTolerance
         }
 
         public static let standard = Options()
@@ -161,6 +176,12 @@ public enum MeetingAligner {
             speakers: speakers,
             minSeconds: options.minInterjectionSeconds
         )
+        speakers = snapToSentenceEnds(
+            words: ordered,
+            speakers: speakers,
+            segments: segments,
+            options: options
+        )
         var turns: [MeetingTurn] = []
         var currentWords: [MeetingWord] = []
         var currentSpeaker: String?
@@ -252,6 +273,62 @@ public enum MeetingAligner {
                 for index in run.start..<run.end {
                     result[index] = before
                 }
+            }
+        }
+        return result
+    }
+
+    /// Moves a speaker change that falls in mid-sentence to the end of
+    /// that sentence, when the diarizer can't tell them apart there.
+    ///
+    /// Diarizer segment edges drift a word or two against the recognizer's
+    /// timings, most often where speakers overlap or a sentence trails off
+    /// ("...going to post | it online." with "it online." given to the
+    /// next speaker). When the previous word doesn't end a sentence, and
+    /// the next speaker's first few words reach a sentence end while still
+    /// inside (or just after) one of the previous speaker's segments, those
+    /// words go back to the previous speaker.
+    static func snapToSentenceEnds(
+        words: [MeetingWord],
+        speakers: [String],
+        segments: [MeetingSpeakerSegment],
+        options: Options
+    ) -> [String] {
+        guard words.count >= 2, !segments.isEmpty, options.sentenceSnapWords > 0 else { return speakers }
+        var result = speakers
+        func heldBy(_ speaker: String, _ word: MeetingWord) -> Bool {
+            segments.contains { segment in
+                guard segment.speakerKey == speaker else { return false }
+                let overlaps = segment.start < word.end && segment.end > word.start
+                let justAfter = word.start >= segment.end
+                    && word.start - segment.end <= options.sentenceSnapTolerance
+                return overlaps || justAfter
+            }
+        }
+        var index = 1
+        while index < words.count {
+            let previous = result[index - 1]
+            let next = result[index]
+            guard previous != next, !endsSentence(words[index - 1].text) else {
+                index += 1
+                continue
+            }
+            var end: Int?
+            var probe = index
+            while probe < words.count, probe - index < options.sentenceSnapWords, result[probe] == next {
+                if endsSentence(words[probe].text) {
+                    end = probe
+                    break
+                }
+                probe += 1
+            }
+            if let end,
+               words[end].end - words[index].start <= options.sentenceSnapSeconds,
+               (index...end).allSatisfy({ heldBy(previous, words[$0]) }) {
+                for k in index...end { result[k] = previous }
+                index = end + 1
+            } else {
+                index += 1
             }
         }
         return result
