@@ -151,6 +151,10 @@ arrow buttons, or press ← and → to move back through all recorded history.
 The ten projects with the most usage in view are drawn in their colors; the
 rest are grey. Hovering a project in the table highlights its bars.
 
+The project table below the chart covers 30, 90 or 360 days (your choice,
+remembered) ending on the chart's last day, and names its dates, so its
+percentages stay unambiguous wherever the chart is scrolled.
+
 ## Sending from another machine
 
 `usage_collect.py` (standard-library Python 3, inside the app bundle at

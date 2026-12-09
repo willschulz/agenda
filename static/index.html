@@ -2730,7 +2730,17 @@
   .usage-tip .tip-row { display: flex; align-items: center; gap: 6px; }
   .usage-tip .tip-row span:nth-child(2) { flex: 1; color: var(--text-muted); }
   .usage-tip .tip-row span:last-child { font-variant-numeric: tabular-nums; }
-  .usage-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 14px; }
+  .usage-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  .usage-table-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+  .usage-interval { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .usage-interval button {
+    font: inherit; font-size: 12px; padding: 3px 10px; border: 0; background: transparent;
+    color: var(--text-muted); cursor: pointer;
+  }
+  .usage-interval button + button { border-left: 1px solid var(--border); }
+  .usage-interval button:hover { background: var(--bg-hover); color: var(--text); }
+  .usage-interval button.on { background: var(--bg-hover); color: var(--text); font-weight: 600; }
+  .usage-interval-label { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .usage-table th { text-align: left; font-weight: 500; font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: .04em; padding: 4px 6px; border-bottom: 1px solid var(--border); }
   .usage-table td { padding: 5px 6px; border-bottom: 1px solid var(--border-soft); }
   .usage-table td.num, .usage-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -8684,6 +8694,7 @@ var usageState = {
   endOffset: 0,       // the Usage panel's window ends this many days before today
   history: null,      // all-time by-project usage, for the scrollable chart
   colors: {},         // project_id -> #rrggbb (only the hue is used)
+  tableDays: null,    // the project table's interval (USAGE_TABLE_DAYS), ending where the chart ends
 };
 
 function fmtUsd(micros) {
@@ -8801,6 +8812,22 @@ function projectName(pid) {
 const USAGE_WINDOW_DAYS = 60;
 const USAGE_TOP = 10;
 const USAGE_STEP_DAYS = 30;
+// The project table covers a fixed interval ending on the chart's last day,
+// so its percentages mean one thing however far back the chart is scrolled.
+const USAGE_TABLE_DAYS = [30, 90, 360];
+
+function usageTableDays() {
+  if (!USAGE_TABLE_DAYS.includes(usageState.tableDays)) {
+    const saved = Number(localStorage.getItem('agenda.usageTableDays'));
+    usageState.tableDays = USAGE_TABLE_DAYS.includes(saved) ? saved : USAGE_TABLE_DAYS[0];
+  }
+  return usageState.tableDays;
+}
+
+/** The ISO day `n` days before `day`. */
+function usageShiftDay(day, n) {
+  const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() - n); return localISODate(d);
+}
 
 function usageDayKeys(endOffset) {
   const keys = [];
@@ -9034,12 +9061,17 @@ async function usageRenderWindowDetails() {
   const p = usageState.parts;
   if (!p) return;
   const keys = usageDayKeys(usageState.endOffset);
-  const range = `since=${keys[0]}&until=${keys[keys.length - 1]}&tz_offset_minutes=${new Date().getTimezoneOffset()}`;
+  const tz = `tz_offset_minutes=${new Date().getTimezoneOffset()}`;
+  const endDay = keys[keys.length - 1];
+  const range = `since=${keys[0]}&until=${endDay}&${tz}`;
+  const tableDays = usageTableDays();
+  const tableKeys = [usageShiftDay(endDay, tableDays - 1), endDay];
   const seq = (usageState.windowSeq = (usageState.windowSeq || 0) + 1);
-  let current, unattributed;
+  let current, interval, unattributed;
   try {
-    [current, unattributed] = await Promise.all([
+    [current, interval, unattributed] = await Promise.all([
       api('GET', `/api/usage/by-project?${range}`),
+      api('GET', `/api/usage/by-project?since=${tableKeys[0]}&until=${endDay}&${tz}`),
       api('GET', `/api/usage/unattributed?${range}`),
     ]);
   } catch {
@@ -9086,17 +9118,36 @@ async function usageRenderWindowDetails() {
   ]));
   p.summary.replaceChildren(...summary);
 
-  // Table view (also the accessible equivalent of the chart). Hovering a row
-  // highlights that project's bars.
-  const rows = (current.projects || []).filter(r => r.estimate_micros > 0 || r.unpriced_events > 0);
-  const tableSources = Object.keys(srcTotals).length > 1 ? Object.keys(srcTotals) : [];
-  const table = [];
+  // Project table over a fixed interval (30/90/360 days) ending on the
+  // chart's last day. Hovering a row highlights that project's bars.
+  const tableTotal = interval.totals.estimate_micros;
+  const tableBilling = interval.billing || { configured: false };
+  const rows = (interval.projects || []).filter(r => r.estimate_micros > 0 || r.unpriced_events > 0);
+  const tableSrc = interval.by_source || {};
+  const tableSources = Object.keys(tableSrc).length > 1 ? Object.keys(tableSrc) : [];
+  const table = [el('div', { class: 'usage-table-head' }, [
+    el('div', { class: 'usage-interval', role: 'group', 'aria-label': 'Table interval' }, USAGE_TABLE_DAYS.map(n =>
+      el('button', {
+        type: 'button', class: n === tableDays ? 'on' : '', 'aria-pressed': String(n === tableDays),
+        onclick: () => {
+          if (n === usageState.tableDays) return;
+          usageState.tableDays = n;
+          localStorage.setItem('agenda.usageTableDays', String(n));
+          usageRenderWindowDetails();
+        },
+      }, [`${n} days`]))),
+    el('span', { class: 'usage-interval-label' }, [
+      `${usageRangeText(tableKeys)} · ` + (tableBilling.configured
+        ? `${fmtUsd(tableBilling.billed_micros)} actually paid`
+        : `${fmtUsd(tableTotal)} at API list prices`),
+    ]),
+  ])];
   if (rows.length) {
     table.push(el('table', { class: 'usage-table' }, [
       el('thead', {}, [el('tr', {}, [
         el('th', {}, ['Project']), el('th', { class: 'num' }, ['Share']),
         ...tableSources.map(src => el('th', { class: 'num' }, [sourceLabel(src)])),
-        ...(billing.configured ? [el('th', { class: 'num' }, ['Actual cost'])] : []),
+        ...(tableBilling.configured ? [el('th', { class: 'num' }, ['Actual cost'])] : []),
         el('th', { class: 'num' }, ['API estimate']), el('th', { class: 'num' }, ['Output tokens']),
       ])]),
       el('tbody', {}, rows.map(r => {
@@ -9109,7 +9160,7 @@ async function usageRenderWindowDetails() {
           el('td', {}, [
             el('span', {
               class: 'usage-swatch' + (r.project_id == null ? ' hatch' : ''),
-              style: r.project_id == null ? '' : `background:${win.color[r.project_id] || 'var(--series-other)'}`,
+              style: r.project_id == null ? '' : `background:${win.color[r.project_id] || usageProjectColor(r.project_id)}`,
             }),
             r.project_id == null ? 'Unattributed' : projectName(r.project_id),
           ]),
@@ -9117,19 +9168,19 @@ async function usageRenderWindowDetails() {
           ...tableSources.map(src => el('td', { class: 'num' }, [
             r.by_source && r.by_source[src] ? fmtShare(r.by_source[src].share_bp) : '–',
           ])),
-          ...(billing.configured ? [el('td', { class: 'num' }, [fmtUsd(r.allocated_micros)])] : []),
+          ...(tableBilling.configured ? [el('td', { class: 'num' }, [fmtUsd(r.allocated_micros)])] : []),
           el('td', { class: 'num' }, [fmtUsd(r.estimate_micros)]),
           el('td', { class: 'num' }, [r.output_tokens.toLocaleString()]),
         ]);
       })),
     ]));
-    const m = current.by_method;
-    const pct = k => total ? `${Math.round(100 * m[k].estimate_micros / total)}%` : '0%';
+    const m = interval.by_method;
+    const pct = k => tableTotal ? `${Math.round(100 * m[k].estimate_micros / tableTotal)}%` : '0%';
     table.push(el('div', { class: 'usage-methods' }, [
       `Attributed by agent todo markers ${pct('todo')} · working folder ${pct('cwd')} · manual ${pct('manual')} · unattributed ${pct('unattributed')}`,
     ]));
   } else {
-    table.push(el('div', { class: 'usage-empty' }, ['No usage recorded in this range.']));
+    table.push(el('div', { class: 'usage-empty' }, [`No usage recorded in these ${tableDays} days.`]));
   }
   p.table.replaceChildren(...table);
 
