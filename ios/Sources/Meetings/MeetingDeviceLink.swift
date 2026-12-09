@@ -39,6 +39,13 @@ final class MeetingDeviceLink: ObservableObject {
     // MARK: Recording on this iPhone
 
     func recordingStarted(_ meeting: StoredMeeting) {
+        #if DEBUG
+        if Self.fakeJoinable != nil {
+            // Fake sessions are never announced: no iCloud in the simulator.
+            joinable = []
+            return
+        }
+        #endif
         guard isEnabled, let sessionID = meeting.sessionID else { return }
         let entry = MeetingLiveSession(
             sessionID: sessionID,
@@ -67,6 +74,12 @@ final class MeetingDeviceLink: ObservableObject {
     }
 
     func recordingStopped() {
+        #if DEBUG
+        if let fake = Self.fakeJoinable {
+            joinable = watchers > 0 ? fake : []
+            return
+        }
+        #endif
         heartbeat?.invalidate()
         heartbeat = nil
         guard var entry = announced else { return }
@@ -97,6 +110,12 @@ final class MeetingDeviceLink: ObservableObject {
     /// anyone watches: the app while it's open, and the Meetings screen.
     func watch(_ on: Bool) {
         watchers = max(0, watchers + (on ? 1 : -1))
+        #if DEBUG
+        if let fake = Self.fakeJoinable {
+            joinable = watchers > 0 ? fake : []
+            return
+        }
+        #endif
         guard watchers > 0, isEnabled else {
             watchTask?.cancel()
             watchTask = nil
@@ -117,6 +136,12 @@ final class MeetingDeviceLink: ObservableObject {
     }
 
     func refresh() async {
+        #if DEBUG
+        if let fake = Self.fakeJoinable {
+            joinable = fake
+            return
+        }
+        #endif
         guard isEnabled, announced == nil else {
             // Recording here: nothing to join.
             joinable = []
@@ -125,6 +150,45 @@ final class MeetingDeviceLink: ObservableObject {
         let list = (try? await cloud.liveSessions()) ?? []
         joinable = MeetingLiveSessions.joinable(list, excludingDevice: deviceID)
     }
+
+    #if DEBUG
+    /// Simulator UI tests have no iCloud: `-AgendaFakeJoinableSession YES`
+    /// makes this iPhone see a Mac recording "Weekly sync" (a one-on-one
+    /// with Alex) to join. `-AgendaFakeJoinableDevice`,
+    /// `-AgendaFakeJoinableTitle` and `-AgendaFakeJoinableCount 2` (a second
+    /// session, on an iPhone) change it for layout checks. Joining it never
+    /// reaches CloudKit.
+    static let fakeJoinable: [MeetingLiveSession]? = {
+        let defaults = UserDefaults.standard
+        guard defaults.bool(forKey: "AgendaFakeJoinableSession") else { return nil }
+        let started = Date().addingTimeInterval(-12 * 60)
+        var sessions = [MeetingLiveSession(
+            sessionID: "fake-session-1",
+            title: defaults.string(forKey: "AgendaFakeJoinableTitle") ?? "Weekly sync",
+            startedAt: started,
+            deviceID: "fake-mac",
+            deviceName: defaults.string(forKey: "AgendaFakeJoinableDevice") ?? "Studio Mac",
+            platform: "mac",
+            heartbeatAt: Date(),
+            mode: MeetingMode.oneOnOne.rawValue,
+            attendees: ["Alex"]
+        )]
+        if defaults.integer(forKey: "AgendaFakeJoinableCount") >= 2 {
+            sessions.append(MeetingLiveSession(
+                sessionID: "fake-session-2",
+                title: "Design review",
+                startedAt: started.addingTimeInterval(5 * 60),
+                deviceID: "fake-iphone",
+                deviceName: "Spare iPhone",
+                platform: "iphone",
+                heartbeatAt: Date(),
+                mode: MeetingMode.group.rawValue,
+                attendees: ["Priya", "Sam"]
+            ))
+        }
+        return sessions
+    }()
+    #endif
 
     // MARK: Voice profile
 

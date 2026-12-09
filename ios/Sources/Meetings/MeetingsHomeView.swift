@@ -675,16 +675,25 @@ struct MeetingRecordHero: View {
                     label: "Join the recording on \(session.deviceName)",
                     identifier: "join-recording"
                 ) { join(session) }
-                Text("\(session.deviceName) is recording “\(session.title)” since \(session.startedAt.formatted(date: .omitted, time: .shortened)). Join to record it here too, as the same meeting.")
+                Text("\(session.deviceName) has been recording “\(session.title)” since \(session.startedAt.formatted(date: .omitted, time: .shortened)).")
                     .font(.subheadline)
                     .foregroundStyle(AgendaPalette.muted)
                     .multilineTextAlignment(.center)
+                    .lineLimit(3)
                     .padding(.horizontal, 24)
                     .accessibilityIdentifier("join-summary")
+                Text("Join to record it here too, as the same meeting.")
+                    .font(.caption)
+                    .foregroundStyle(AgendaPalette.faint)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
                 ForEach(link.joinable.dropFirst()) { other in
                     Button("Join \(other.deviceName)’s recording instead") { join(other) }
                         .font(.footnote)
                         .foregroundStyle(AgendaPalette.accent)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .padding(.horizontal, 24)
                 }
                 Button("Record separately", action: record)
                     .font(.footnote)
