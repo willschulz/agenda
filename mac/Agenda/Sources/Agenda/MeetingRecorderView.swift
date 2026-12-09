@@ -33,8 +33,8 @@ struct MeetingRecorderView: View {
             }
             more
         }
-        .padding(18)
-        .frame(width: 380)
+        .padding(16)
+        .frame(width: 300)
         .background(P.background)
         .foregroundStyle(P.text)
         .task { await controller.refreshProjects() }
@@ -115,43 +115,57 @@ struct MeetingRecorderView: View {
 
     // MARK: Details (before, and while recording)
 
-    /// Title, project, who's talking and participants. Before recording
-    /// they set up the next recording; while recording they change it.
+    /// Title, project, who's talking and participants: all optional.
+    /// Before recording they set up the next recording; while recording
+    /// they change it.
     private func details(live: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TextField("Title (optional)", text: live ? $titleDraft : $controller.draftTitle)
+        let mode = live ? (controller.current?.mode ?? .group) : controller.draftMode
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(live ? "Details" : "Optional details")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(P.faint)
+                .textCase(.uppercase)
+            TextField("Title", text: live ? $titleDraft : $controller.draftTitle)
                 .textFieldStyle(.roundedBorder)
                 .focused($titleFocused)
                 .onSubmit { if live { commitTitle() } }
                 .onChange(of: titleFocused) { focused in if live && !focused { commitTitle() } }
             Picker("Project", selection: live ? liveProject : $controller.draftProjectID) {
-                Text("None (Agenda suggests one)").tag(Int?.none)
+                Text("No project").tag(Int?.none)
                 ForEach(controller.projects) { project in
                     Text(project.name).tag(Int?.some(project.id))
                 }
             }
-            Picker("Who's talking", selection: live ? liveMode : $controller.draftMode) {
-                ForEach(MacRecording.Mode.allCases) { mode in
-                    Text(mode.label).tag(mode)
+            .labelsHidden()
+            .help("The project this meeting is about. Without one, Agenda suggests one.")
+            HStack(spacing: 8) {
+                Image(systemName: "person.2")
+                    .foregroundStyle(P.muted)
+                    .help("How many people are talking")
+                Picker("How many people", selection: live ? liveMode : $controller.draftMode) {
+                    ForEach([MacRecording.Mode.justMe, .oneOnOne, .group]) { mode in
+                        Text(Self.count(mode)).tag(mode).help(mode.label)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 120)
+                Text(Self.explanation(mode))
+                    .font(.caption)
+                    .foregroundStyle(P.muted)
+                    .lineLimit(1)
             }
-            .pickerStyle(.segmented)
-            let mode = live ? (controller.current?.mode ?? .group) : controller.draftMode
             if mode != .justMe {
                 TextField(
-                    mode == .oneOnOne ? "The other person's name" : "Participants, separated by commas",
+                    mode == .oneOnOne ? "Their name" : "Names, separated by commas",
                     text: live ? liveAttendees : $controller.draftAttendees
                 )
                 .textFieldStyle(.roundedBorder)
             }
-            Text(Self.explanation(mode))
-                .font(.caption)
-                .foregroundStyle(P.muted)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(P.elevated))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(P.border))
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(P.elevated.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(P.softBorder))
     }
 
     private var liveProject: Binding<Int?> {
@@ -183,11 +197,19 @@ struct MeetingRecorderView: View {
         }
     }
 
+    static func count(_ mode: MacRecording.Mode) -> String {
+        switch mode {
+        case .justMe: return "1"
+        case .oneOnOne: return "2"
+        case .group: return "3+"
+        }
+    }
+
     static func explanation(_ mode: MacRecording.Mode) -> String {
         switch mode {
-        case .justMe: return "Just you, for dictation or notes to yourself. Agenda won't look for other voices."
-        case .oneOnOne: return "You and one other person."
-        case .group: return "Three or more people. Name them to label the transcript."
+        case .justMe: return "Just me"
+        case .oneOnOne: return "One-on-one"
+        case .group: return "Group"
         }
     }
 
