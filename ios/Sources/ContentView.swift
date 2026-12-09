@@ -235,10 +235,9 @@ struct AgendaTopBar: View {
     var showUsage: () -> Void = {}
 
     @State private var expanded = false
-    @State private var syncTurns = 0.0
 
     private enum Item: Int, CaseIterable, Identifiable {
-        case record, search, usage, sync
+        case record, search, usage
         var id: Int { rawValue }
     }
 
@@ -314,18 +313,6 @@ struct AgendaTopBar: View {
             }
             .accessibilityLabel("AI usage")
             .accessibilityIdentifier("open-usage")
-        case .sync:
-            Button {
-                AgendaHaptics.tap()
-                withAnimation(.easeInOut(duration: 0.7)) { syncTurns += 1 }
-                sync.syncNow()
-            } label: {
-                Image(systemName: syncIcon)
-                    .rotationEffect(.degrees(syncTurns * 360))
-                    .agendaRoundButton()
-            }
-            .accessibilityLabel("Sync now: \(sync.status)")
-            .accessibilityIdentifier("sync-now")
         }
     }
 
@@ -361,10 +348,6 @@ struct AgendaTopBar: View {
         return "ellipsis"
     }
 
-    private var syncIcon: String {
-        if syncTrouble { return "exclamationmark.icloud" }
-        return "arrow.clockwise.icloud"
-    }
 }
 
 private extension View {

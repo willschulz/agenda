@@ -9,6 +9,9 @@ struct AgendaPaceGauge: View {
     @Environment(\.colorScheme) private var colorScheme
     let live: AgendaLiveWindow
     var width: CGFloat = 76
+    /// The percentage under the dial rather than inside its opening, which
+    /// is too narrow for it on the small dials.
+    var numberBelow = false
 
     private var outerW: CGFloat { width < 100 ? 2.5 : 4 }
     private var innerW: CGFloat { width < 100 ? 7 : 12 }
@@ -16,6 +19,23 @@ struct AgendaPaceGauge: View {
     private var height: CGFloat { width / 2 + innerW / 2 + 1 }
 
     var body: some View {
+        if numberBelow {
+            VStack(spacing: 2) {
+                dial
+                number
+            }
+        } else {
+            dial.overlay(alignment: .bottom) { number }
+        }
+    }
+
+    private var number: some View {
+        Text(live.isActive ? "\(Int(live.usedPct.rounded()))%" : "—")
+            .font(.system(size: width < 100 ? 14 : 22, weight: .semibold).monospacedDigit())
+            .foregroundStyle(AgendaPalette.text)
+    }
+
+    private var dial: some View {
         Canvas { context, _ in
             let cx = width / 2, cy = width / 2
             let rOuter = width / 2 - outerW / 2
@@ -82,11 +102,6 @@ struct AgendaPaceGauge: View {
             context.stroke(tick, with: .color(AgendaPalette.text), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
         }
         .frame(width: width, height: height)
-        .overlay(alignment: .bottom) {
-            Text(live.isActive ? "\(Int(live.usedPct.rounded()))%" : "—")
-                .font(.system(size: width < 100 ? 13 : 22, weight: .semibold).monospacedDigit())
-                .foregroundStyle(AgendaPalette.text)
-        }
     }
 }
 
@@ -165,20 +180,22 @@ struct AgendaPaceDock: View {
                 AgendaHaptics.tap()
                 expanded.toggle()
             } label: {
-                HStack(spacing: 10) {
+                // A little larger than at first, with the
+                // percentages under the dials so they don't touch the arcs.
+                HStack(spacing: 11) {
                     ForEach(groups, id: \.0.id) { _, windows in
                         ForEach(windows, id: \.window.id) { live in
-                            VStack(spacing: 2) {
-                                AgendaPaceGauge(live: live, width: 56)
+                            VStack(spacing: 1) {
+                                AgendaPaceGauge(live: live, width: 60, numberBelow: true)
                                 Text(live.window.short)
-                                    .font(.system(size: 10, weight: .medium))
+                                    .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(AgendaPalette.faint)
                             }
                         }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
                 .background(AgendaPalette.elevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)

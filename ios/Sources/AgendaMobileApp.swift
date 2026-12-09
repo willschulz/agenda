@@ -22,6 +22,9 @@ struct AgendaMobileApp: App {
             // While the app is open, look for recordings on other devices,
             // so the Meetings button can offer Join without opening it.
             if phase == .active, old != .active {
+                // Coming back to the app: catch up now rather than at the
+                // next poll. Syncing is automatic; there's no sync button.
+                if old == .background { appDelegate.sync.syncNow() }
                 meetings.link.watch(true)
             } else if old == .active, phase != .active {
                 meetings.link.watch(false)
