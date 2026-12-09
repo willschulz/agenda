@@ -190,6 +190,29 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         meta = json.loads((Path(result["folder"]) / "meeting.json").read_text())
         self.assertEqual(meta["projectStableID"], stable)
 
+    async def test_recordings_joined_on_two_devices_are_linked(self):
+        phone = _transcript(title="Weekly sync")
+        phone["sessionID"] = "session-1"
+        # The Mac joined 20 minutes late: too little time overlap to link
+        # by time alone, but the shared session links them.
+        mac = _transcript(title="Weekly sync", started="2026-03-04T15:50:00Z")
+        mac["durationSeconds"] = 300
+        mac["sessionID"] = "session-1"
+        lone = _transcript(title="Later", started="2026-03-04T18:00:00Z")
+        ids = []
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            for external, source, transcript in (("p-1", "iphone", phone), ("m-1", "mac", mac), ("l-1", "iphone", lone)):
+                result = await main.import_meeting(main.MeetingImport(
+                    meeting_id=external, source=source, revision=1, markdown="# x", transcript=transcript,
+                ))
+                ids.append(result["meeting_id"])
+            await self._drain()
+        first = await main.get_meeting(ids[0])
+        self.assertEqual(first["session_id"], "session-1")
+        self.assertEqual(first["overlaps"], [ids[1]])
+        self.assertEqual((await main.get_meeting(ids[1]))["overlaps"], [ids[0]])
+        self.assertEqual((await main.get_meeting(ids[2]))["overlaps"], [])
+
     async def test_unknown_project_is_stored_untagged(self):
         body = main.MeetingImport(
             meeting_id="m-9", project_stable_id="not-a-project", revision=1,

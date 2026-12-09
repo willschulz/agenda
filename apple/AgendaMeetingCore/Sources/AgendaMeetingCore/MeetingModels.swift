@@ -167,6 +167,11 @@ public struct MeetingTranscript: Codable, Hashable, Sendable {
     /// Problems the reader should know about (e.g. "speaker separation
     /// unavailable"), shown at the top of the Markdown.
     public var warnings: [String]
+    /// Shared by recordings of one meeting made on several devices (one
+    /// device started it, the others joined). Nil for a lone recording.
+    public var sessionID: String?
+    /// "iphone" or "mac": which kind of device made this recording.
+    public var recordedOn: String?
 
     public init(
         meetingID: String,
@@ -181,7 +186,9 @@ public struct MeetingTranscript: Codable, Hashable, Sendable {
         bookmarks: [MeetingBookmark] = [],
         notes: String = "",
         engine: MeetingEngineInfo,
-        warnings: [String] = []
+        warnings: [String] = [],
+        sessionID: String? = nil,
+        recordedOn: String? = nil
     ) {
         self.schemaVersion = Self.currentSchemaVersion
         self.meetingID = meetingID
@@ -197,6 +204,8 @@ public struct MeetingTranscript: Codable, Hashable, Sendable {
         self.notes = notes
         self.engine = engine
         self.warnings = warnings
+        self.sessionID = sessionID
+        self.recordedOn = recordedOn
     }
 
     public func speaker(_ key: String) -> MeetingSpeaker? {

@@ -54,6 +54,8 @@ struct MacRecording: Codable, Identifiable, Equatable {
     var filedFolder: String?
     var meetingRowID: Int?
     var revision: Int = 0
+    /// Shared with recordings of the same meeting on other devices.
+    var sessionID: String?
 }
 
 /// Where recordings live until they are filed: one folder per recording

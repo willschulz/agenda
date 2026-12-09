@@ -63,6 +63,26 @@ Mac removes the audio from iCloud once it has a copy, by clearing the
 record's audio field. Meeting records and their zone are never deleted: the
 board's sync engines see every zone and treat deletions as alarms.
 
+## Recording on the Mac, and on several devices at once
+
+Agenda for Mac records too: the round mic button in the board header (or
+File ▸ Record a Meeting…, ⇧⌘R) opens its recorder. The bundled
+`AgendaMeetingHelper` transcribes with the same pipeline as the iPhone and
+files the meeting directly, without iCloud. It never downloads the speaker
+models; without them, a Mac recording has one speaker.
+
+While one device records, the others offer **Join** (the Mac's recorder
+window, the iPhone's Meetings screen). A joined recording takes the
+meeting's title and project and shares its recording session, so Agenda
+lists the recordings as one meeting recorded twice, and the post-meeting
+review uses each to settle what the other heard badly. Live recordings
+are announced in one iCloud record (`live-recordings`, type
+`AgendaLiveRecordings`) with a heartbeat each minute; an entry without a
+heartbeat for 3 minutes stops being offered. The voice profile is shared
+the same way (`voice-profile`, type `AgendaVoiceProfile`), the newer one
+winning, so enrolling on either device labels you on both. Both records
+live in the `AgendaMeetings` zone and are never deleted.
+
 ## Privacy
 
 - Audio is transcribed and separated on the iPhone. It goes nowhere unless

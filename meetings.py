@@ -158,7 +158,7 @@ def _clock(seconds: float) -> str:
 
 
 def store_fields(transcript: dict[str, Any], folder: str, files: list[str]) -> dict[str, Any]:
-    """The meeting_store fields for a meeting sent from the iPhone."""
+    """The meeting_store fields for a meeting recorded on the iPhone or Mac."""
     labels: dict[str, str] = {}
     participants = []
     for s in transcript.get("speakers") or []:
@@ -200,6 +200,7 @@ def store_fields(transcript: dict[str, Any], folder: str, files: list[str]) -> d
         "chat_text": "",
         "participants": participants,
         "files": [{"path": f, "kind": "file", "size": None} for f in files],
+        "session_id": str(transcript.get("sessionID") or "") or None,
     }
 
 

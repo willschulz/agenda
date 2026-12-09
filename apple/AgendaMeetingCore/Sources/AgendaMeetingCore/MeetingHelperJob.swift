@@ -30,6 +30,8 @@ public struct MeetingHelperJob: Codable, Sendable, Equatable {
     public var artifactsPath: String
     /// Reuse saved words instead of transcribing again (speaker redo).
     public var reuseArtifacts: Bool
+    /// Shared with recordings of the same meeting on other devices.
+    public var sessionID: String?
 
     public init(
         meetingID: String,
@@ -48,7 +50,8 @@ public struct MeetingHelperJob: Codable, Sendable, Equatable {
         localeIdentifier: String = "en_US",
         outputPath: String,
         artifactsPath: String,
-        reuseArtifacts: Bool = false
+        reuseArtifacts: Bool = false,
+        sessionID: String? = nil
     ) {
         self.meetingID = meetingID
         self.audioPath = audioPath
@@ -67,6 +70,7 @@ public struct MeetingHelperJob: Codable, Sendable, Equatable {
         self.outputPath = outputPath
         self.artifactsPath = artifactsPath
         self.reuseArtifacts = reuseArtifacts
+        self.sessionID = sessionID
     }
 }
 
