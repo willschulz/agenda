@@ -880,14 +880,13 @@ def get_settings() -> dict:
     """Return the single settings row as a dict."""
     row = get_conn().execute("SELECT * FROM settings WHERE id = 1").fetchone()
     if row is None:
-        return {"daily_goal": 10, "vel_goal": 1.0, "retire_hours": 24, "ip_effort_limit": 100,
+        return {"daily_goal": 10, "vel_goal": 1.0, "retire_hours": 24,
                 "onboarding_pending": False, "points_enabled": True,
                 "board_sort": "activity"}
     return {
         "daily_goal": row["daily_goal"],
         "vel_goal": row["vel_goal"],
         "retire_hours": row["retire_hours"],
-        "ip_effort_limit": row["ip_effort_limit"],
         "onboarding_pending": bool(row["onboarding_pending"]) if "onboarding_pending" in row.keys() else False,
         "points_enabled": bool(row["points_enabled"]) if "points_enabled" in row.keys() else True,
         "board_sort": _board_sort_value(row),
@@ -913,9 +912,6 @@ def patch_settings(data: dict) -> dict:
     if "retire_hours" in data:
         fields.append("retire_hours = ?")
         values.append(int(data["retire_hours"]))
-    if "ip_effort_limit" in data:
-        fields.append("ip_effort_limit = ?")
-        values.append(int(data["ip_effort_limit"]))
     if "points_enabled" in data:
         fields.append("points_enabled = ?")
         values.append(1 if data["points_enabled"] else 0)

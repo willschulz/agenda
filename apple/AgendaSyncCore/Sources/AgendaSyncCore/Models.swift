@@ -369,22 +369,18 @@ public struct AgendaBoardSettings: Codable, Hashable, Sendable {
     public let velGoal: Double
     /// Hours a completed todo stays on the board.
     public let retireHours: Int
-    /// Effort allowed in progress at once.
-    public let ipEffortLimit: Int
     /// "activity" or "manual": how projects are ordered in each row.
     public let boardSort: String
 
-    public init(velGoal: Double, retireHours: Int, ipEffortLimit: Int, boardSort: String) {
+    public init(velGoal: Double, retireHours: Int, boardSort: String) {
         self.velGoal = velGoal
         self.retireHours = retireHours
-        self.ipEffortLimit = ipEffortLimit
         self.boardSort = boardSort
     }
 
     enum CodingKeys: String, CodingKey {
         case velGoal = "vel_goal"
         case retireHours = "retire_hours"
-        case ipEffortLimit = "ip_effort_limit"
         case boardSort = "board_sort"
     }
 }

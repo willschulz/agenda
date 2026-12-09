@@ -374,12 +374,11 @@ final class AgendaSyncCoreTests: XCTestCase {
     func testBoardOrderCarriesTheBoardSettings() throws {
         let json = Data(#"""
         {"schema_version": 2, "generated_at": "2026-12-08T10:00:00Z", "rows": {},
-         "settings": {"vel_goal": 2.5, "retire_hours": 48, "ip_effort_limit": 20,
-                      "board_sort": "manual"}}
+         "settings": {"vel_goal": 2.5, "retire_hours": 48, "board_sort": "manual"}}
         """#.utf8)
         let snapshot = try JSONDecoder().decode(AgendaBoardOrderSnapshot.self, from: json)
         let settings = AgendaBoardSettings(
-            velGoal: 2.5, retireHours: 48, ipEffortLimit: 20, boardSort: "manual"
+            velGoal: 2.5, retireHours: 48, boardSort: "manual"
         )
         XCTAssertEqual(snapshot.settings, settings)
         let record = try AgendaCloudRecord.boardOrder(snapshot)
@@ -388,7 +387,7 @@ final class AgendaSyncCoreTests: XCTestCase {
         let changed = AgendaBoardOrderSnapshot(
             generatedAt: "2026-12-08T10:01:00Z", rows: [:],
             settings: AgendaBoardSettings(
-                velGoal: 3, retireHours: 48, ipEffortLimit: 20, boardSort: "manual"
+                velGoal: 3, retireHours: 48, boardSort: "manual"
             )
         )
         XCTAssertFalse(snapshot.hasSameContent(as: changed))

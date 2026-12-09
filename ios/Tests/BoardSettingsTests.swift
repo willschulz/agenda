@@ -10,7 +10,7 @@ final class BoardSettingsTests: XCTestCase {
         AgendaBoardOrderSnapshot(
             generatedAt: at, rows: [:], pointsEnabled: points, dailyGoal: goal,
             settings: AgendaBoardSettings(
-                velGoal: 1.5, retireHours: retire, ipEffortLimit: 13, boardSort: "activity"
+                velGoal: 1.5, retireHours: retire, boardSort: "activity"
             )
         )
     }
