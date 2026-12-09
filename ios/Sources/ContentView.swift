@@ -25,6 +25,8 @@ struct ContentView: View {
     @StateObject private var board = AgendaBoardController()
     @State private var showingMeetings = false
     @State private var meetingProjectID: String?
+    @State private var showingSearch = false
+    @State private var showingUsage = false
 
     var body: some View {
         let presentation = AgendaBoardPresentation(
@@ -54,6 +56,10 @@ struct ContentView: View {
                 ), showMeetings: {
                     meetingProjectID = nil
                     showingMeetings = true
+                }, showSearch: {
+                    showingSearch = true
+                }, showUsage: {
+                    showingUsage = true
                 })
                 AgendaSyncBanner(status: sync.status, error: sync.store.lastError)
                     .padding(.horizontal, 18)
@@ -66,6 +72,13 @@ struct ContentView: View {
                     Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
                 }
                 .ignoresSafeArea(.container, edges: .horizontal)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if let limits = sync.store.usageLimits, !limits.groups.isEmpty {
+                AgendaPaceDock(limits: limits)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 14)
             }
         }
         .overlay(alignment: .bottom) {
@@ -111,6 +124,12 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showingMeetings) {
             MeetingsHomeView(preselectedProjectID: meetingProjectID)
+        }
+        .sheet(isPresented: $showingSearch) {
+            AgendaSearchView()
+        }
+        .sheet(isPresented: $showingUsage) {
+            AgendaUsagePanel(summary: sync.store.usageSummary)
         }
         .alert(
             deleteTitle,
@@ -203,6 +222,8 @@ extension ContentView {
     }
 }
 
+/// The header: the progress dots, and a "…" button that slides the
+/// header's buttons in over the older (rightmost) days and back out.
 struct AgendaTopBar: View {
     @EnvironmentObject private var sync: MobileSyncController
     @EnvironmentObject private var meetings: MeetingLibrary
@@ -210,57 +231,139 @@ struct AgendaTopBar: View {
     /// place of a title, as the Mac's header has its dots).
     let history: AgendaProgressHistory
     let showMeetings: () -> Void
+    var showSearch: () -> Void = {}
+    var showUsage: () -> Void = {}
+
+    @State private var expanded = false
+    @State private var syncTurns = 0.0
+
+    private enum Item: Int, CaseIterable, Identifiable {
+        case record, search, usage, sync
+        var id: Int { rawValue }
+    }
 
     var body: some View {
         HStack(spacing: 10) {
             AgendaProgressDots(history: history)
                 .frame(maxWidth: .infinity)
-            Button(action: showMeetings) {
-                Image(systemName: "waveform.and.mic")
-                    .agendaRoundButton()
-                    .overlay(alignment: .topTrailing) { MeetingJoinDot(link: meetings.link) }
-            }
-            .accessibilityLabel(meetings.link.joinable.isEmpty ? "Meetings" : "Meetings: a recording to join")
-            .accessibilityIdentifier("open-meetings")
-            Menu {
-                Section(sync.status) {
-                    Button("Sync Now", systemImage: "arrow.clockwise") {
-                        sync.syncNow()
-                    }
-                }
-                Section("Board Zoom") {
-                    Button("Actual Size", systemImage: "1.magnifyingglass") {
-                        zoom(.actualSize)
-                    }
-                    Button("Zoom In", systemImage: "plus.magnifyingglass") {
-                        zoom(.zoomIn)
-                    }
-                    Button("Zoom Out", systemImage: "minus.magnifyingglass") {
-                        zoom(.zoomOut)
-                    }
-                }
-            } label: {
-                Image(systemName: syncIcon)
-                    .agendaRoundButton()
-            }
-            .accessibilityLabel("Agenda options")
-            .accessibilityIdentifier("agenda-options")
+                .overlay(alignment: .trailing) { tray }
+            moreButton
         }
         .padding(.horizontal, 18)
         .padding(.top, 4)
         .padding(.bottom, 8)
     }
 
-    private var syncIcon: String {
-        if sync.store.lastError != nil || sync.store.stalledPendingMutationCount > 0 {
-            return "exclamationmark.icloud"
+    /// The buttons, sliding in from the "…" one after another, over a
+    /// fade that hides the dots beneath them. Today stays in view.
+    private var tray: some View {
+        HStack(spacing: 10) {
+            ForEach(Item.allCases) { item in
+                if expanded {
+                    button(item)
+                        .transition(
+                            .asymmetric(
+                                insertion: .offset(x: 26).combined(with: .scale(scale: 0.5))
+                                    .combined(with: .opacity)
+                                    .animation(.spring(response: 0.34, dampingFraction: 0.72)
+                                        .delay(Double(Item.allCases.count - 1 - item.rawValue) * 0.04)),
+                                removal: .offset(x: 18).combined(with: .scale(scale: 0.6))
+                                    .combined(with: .opacity)
+                                    .animation(.easeIn(duration: 0.14)
+                                        .delay(Double(item.rawValue) * 0.025))
+                            )
+                        )
+                }
+            }
         }
+        .padding(.leading, expanded ? 30 : 0)
+        .background {
+            if expanded {
+                LinearGradient(
+                    stops: [
+                        .init(color: AgendaPalette.background.opacity(0), location: 0),
+                        .init(color: AgendaPalette.background, location: 0.12),
+                    ],
+                    startPoint: .leading, endPoint: .trailing
+                )
+                .transition(.opacity.animation(.easeOut(duration: 0.2)))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func button(_ item: Item) -> some View {
+        switch item {
+        case .record:
+            Button { collapse(); showMeetings() } label: {
+                Image(systemName: "mic")
+                    .agendaRoundButton()
+                    .overlay(alignment: .topTrailing) { MeetingJoinDot(link: meetings.link) }
+            }
+            .accessibilityLabel(meetings.link.joinable.isEmpty ? "Meetings" : "Meetings: a recording to join")
+            .accessibilityIdentifier("open-meetings")
+        case .search:
+            Button { collapse(); showSearch() } label: {
+                Image(systemName: "magnifyingglass").agendaRoundButton()
+            }
+            .accessibilityLabel("Search")
+            .accessibilityIdentifier("open-search")
+        case .usage:
+            Button { collapse(); showUsage() } label: {
+                AgendaUsageGlyph().agendaRoundButton()
+            }
+            .accessibilityLabel("AI usage")
+            .accessibilityIdentifier("open-usage")
+        case .sync:
+            Button {
+                AgendaHaptics.tap()
+                withAnimation(.easeInOut(duration: 0.7)) { syncTurns += 1 }
+                sync.syncNow()
+            } label: {
+                Image(systemName: syncIcon)
+                    .rotationEffect(.degrees(syncTurns * 360))
+                    .agendaRoundButton()
+            }
+            .accessibilityLabel("Sync now: \(sync.status)")
+            .accessibilityIdentifier("sync-now")
+        }
+    }
+
+    private var moreButton: some View {
+        Button {
+            AgendaHaptics.tap()
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) { expanded.toggle() }
+        } label: {
+            Image(systemName: expanded ? "xmark" : collapsedIcon)
+                .contentTransition(.symbolEffect(.replace))
+                .agendaRoundButton()
+                .overlay(alignment: .topTrailing) {
+                    // A recording to join shows even with the buttons away.
+                    if !expanded { MeetingJoinDot(link: meetings.link) }
+                }
+        }
+        .accessibilityLabel(expanded ? "Hide header buttons" : "Show header buttons")
+        .accessibilityIdentifier("agenda-options")
+    }
+
+    private func collapse() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { expanded = false }
+    }
+
+    private var syncTrouble: Bool {
+        sync.store.lastError != nil || sync.store.stalledPendingMutationCount > 0
+    }
+
+    /// The "…" shows sync trouble or unsent changes while the buttons are away.
+    private var collapsedIcon: String {
+        if syncTrouble { return "exclamationmark.icloud" }
         if sync.store.pendingMutationCount > 0 { return "arrow.triangle.2.circlepath.icloud" }
         return "ellipsis"
     }
 
-    private func zoom(_ command: AgendaBoardZoomCommand) {
-        NotificationCenter.default.post(name: .agendaBoardZoomCommand, object: command)
+    private var syncIcon: String {
+        if syncTrouble { return "exclamationmark.icloud" }
+        return "arrow.clockwise.icloud"
     }
 }
 
@@ -779,3 +882,25 @@ private extension View {
     }
 }
 
+
+/// The Mac's AI-usage icon: three bars on a baseline, drawn in outline.
+struct AgendaUsageGlyph: View {
+    var body: some View {
+        Canvas { context, size in
+            let unit = size.width / 20
+            var path = Path()
+            path.move(to: CGPoint(x: 3 * unit, y: 17 * unit))
+            path.addLine(to: CGPoint(x: 17 * unit, y: 17 * unit))
+            for (x, top) in [(5.0, 11.0), (9.0, 6.0), (13.0, 9.0)] {
+                path.move(to: CGPoint(x: x * unit, y: 14 * unit))
+                path.addLine(to: CGPoint(x: x * unit, y: top * unit))
+            }
+            context.stroke(
+                path,
+                with: .foreground,
+                style: StrokeStyle(lineWidth: 1.6 * unit, lineCap: .round, lineJoin: .round)
+            )
+        }
+        .frame(width: 19, height: 19)
+    }
+}

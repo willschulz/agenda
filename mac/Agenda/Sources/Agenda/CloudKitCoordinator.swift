@@ -427,6 +427,9 @@ final class CloudKitCoordinator: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var localAPI: URL?
     private var syncInProgress = false
+    /// Content hashes of the usage records last saved (by record name).
+    private var publishedUsageHashes: [String: String] = [:]
+    private var usageSummaryFetchedAt: Date?
     private let database: any AgendaCloudDatabaseAccess
 
     init(database: (any AgendaCloudDatabaseAccess)? = nil) {
@@ -503,6 +506,7 @@ final class CloudKitCoordinator: ObservableObject {
                 )
                 let boardOrder = try await fetchBoardOrder(localAPI: localAPI)
                 await publishBoardOrder(boardOrder)
+                await publishUsage(localAPI: localAPI)
                 let schema2Records = await store.unpublishedSchema2Records(
                     canonicals: outboundCanonicals,
                     results: results
@@ -575,6 +579,7 @@ final class CloudKitCoordinator: ObservableObject {
                 )
                 let boardOrder = try await fetchBoardOrder(localAPI: localAPI)
                 await publishBoardOrder(boardOrder)
+                await publishUsage(localAPI: localAPI)
                 let schema2Records = await store.unpublishedSchema2Records(
                     canonicals: outboundCanonicals,
                     results: results
@@ -1049,6 +1054,65 @@ final class CloudKitCoordinator: ObservableObject {
         } catch {
             NSLog(
                 "Agenda CloudKit board-order publish failed: %@",
+                error.localizedDescription
+            )
+        }
+    }
+
+    /// AI usage for the iPhone: the limit readings every cycle, the panel's
+    /// summary at most every five minutes (it takes the ledger longer). A
+    /// record is saved only when its content hash changed. Usage is optional:
+    /// a failure here never fails the sync.
+    @available(macOS 14.0, *)
+    private func publishUsage(localAPI: URL) async {
+        await publishUsageRecord(
+            path: "api/sync/usage-limits",
+            id: AgendaCloudRecord.usageLimitsID,
+            localAPI: localAPI
+        )
+        if let fetched = usageSummaryFetchedAt, Date().timeIntervalSince(fetched) < 300 {
+            return
+        }
+        usageSummaryFetchedAt = Date()
+        await publishUsageRecord(
+            path: "api/sync/usage-summary",
+            id: AgendaCloudRecord.usageSummaryID,
+            localAPI: localAPI
+        )
+    }
+
+    @available(macOS 14.0, *)
+    private func publishUsageRecord(path: String, id: CKRecord.ID, localAPI: URL) async {
+        do {
+            let (json, response) = try await URLSession.shared.data(
+                from: localAPI.appendingPathComponent(path)
+            )
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            let envelope = try AgendaUsageEnvelope(json: json)
+            guard publishedUsageHashes[id.recordName] != envelope.contentHash else { return }
+            let existing = try? await database.records(for: [id])[id]?.get()
+            if let existing,
+               let current = try? AgendaUsageEnvelope(json: AgendaCloudRecord.decodeUsage(existing)),
+               current.contentHash == envelope.contentHash {
+                publishedUsageHashes[id.recordName] = envelope.contentHash
+                return
+            }
+            do {
+                _ = try await database.save(
+                    AgendaCloudRecord.usage(json, id: id, existingRecord: existing)
+                )
+            } catch let error as CKError where error.code == .serverRecordChanged {
+                guard let server = error.userInfo[CKRecordChangedErrorServerRecordKey] as? CKRecord
+                else { throw error }
+                _ = try await database.save(
+                    AgendaCloudRecord.usage(json, id: id, existingRecord: server)
+                )
+            }
+            publishedUsageHashes[id.recordName] = envelope.contentHash
+        } catch {
+            NSLog(
+                "Agenda CloudKit usage publish failed for %@: %@",
+                id.recordName,
                 error.localizedDescription
             )
         }

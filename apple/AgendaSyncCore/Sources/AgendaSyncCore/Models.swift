@@ -426,3 +426,21 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     }
 }
 
+
+/// What the Mac compares before republishing a usage record: the payload's
+/// content hash, which leaves out when it was generated.
+public struct AgendaUsageEnvelope: Codable, Hashable, Sendable {
+    public let schemaVersion: Int
+    public let generatedAt: String
+    public let contentHash: String
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version"
+        case generatedAt = "generated_at"
+        case contentHash = "content_hash"
+    }
+
+    public init(json: Data) throws {
+        self = try JSONDecoder().decode(AgendaUsageEnvelope.self, from: json)
+    }
+}

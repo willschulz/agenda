@@ -122,7 +122,8 @@ final class AgendaBoardController: ObservableObject {
 #if DEBUG
         // UI tests start from a clean board state.
         if UserDefaults.standard.bool(forKey: "AgendaResetBoardState") {
-            for key in [Self.expandedKey, Self.laterKey, Self.showAllKey, Self.closedOthersKey, "agenda.mobile.boardZoom"] {
+            for key in [Self.expandedKey, Self.laterKey, Self.showAllKey, Self.closedOthersKey, "agenda.mobile.boardZoom",
+                        "AgendaPaceDockHidden", "AgendaUsageWindowDays"] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }

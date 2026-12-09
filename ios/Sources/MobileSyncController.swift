@@ -221,6 +221,7 @@ final class MobileSyncController: ObservableObject {
             rejection = error
         }
         try await fetchBoardOrder()
+        await fetchUsage()
         try await fetchPendingResults()
         if let rejection {
             markPaused(reason: rejection.reason)
@@ -284,6 +285,27 @@ final class MobileSyncController: ObservableObject {
             // Ordering is an optional presentation hint. Preserve the last
             // good cached order without blocking mutation/result sync.
             print("AgendaMobile: ignored board-order record: \(error)")
+        }
+    }
+
+    private var usageSummaryFetchedAt: Date?
+
+    /// The Mac's AI usage. Changes also arrive with the sync engine's fetch;
+    /// this read by ID catches records the engine had already passed. The
+    /// small limits record is read every cycle, the summary every ten
+    /// minutes. Usage is optional: errors are ignored.
+    private func fetchUsage() async {
+        var ids = [AgendaCloudRecord.usageLimitsID]
+        if store.usageSummary == nil
+            || usageSummaryFetchedAt.map({ Date().timeIntervalSince($0) > 600 }) ?? true {
+            ids.append(AgendaCloudRecord.usageSummaryID)
+            usageSummaryFetchedAt = Date()
+        }
+        guard let results = try? await database.records(for: ids) else { return }
+        for id in ids {
+            if let record = try? results[id]?.get() {
+                store.applyUsage(record)
+            }
         }
     }
 

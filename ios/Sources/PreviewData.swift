@@ -32,6 +32,7 @@ enum AgendaPreviewData {
                 dayOverrides: [holiday],
                 runningTodoIDs: ["paper-3"]
             ))
+            AgendaUsagePreviewData.seed(store)
         } catch {
             print("AgendaMobile: preview seed failed: \(error)")
         }
