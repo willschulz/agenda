@@ -101,6 +101,7 @@ public struct MeetingProcessingArtifacts: Codable, Sendable {
 public enum MeetingProcessingStage: String, Sendable {
     case preparingSpeech = "Preparing speech model"
     case transcribing = "Transcribing"
+    case transcribingSystemAudio = "Transcribing this Mac's audio"
     case preparingSpeakers = "Preparing speaker models"
     case separatingSpeakers = "Separating speakers"
     case assembling = "Assembling transcript"
@@ -278,4 +279,51 @@ public struct MeetingProcessor: Sendable {
         transcript.refreshSpeakingSeconds()
         return transcript
     }
+
+    /// A call recorded as two streams on one timeline: the microphone
+    /// (`local`: the owner, and anyone in the room) and this Mac's own
+    /// audio output (`remote`: the far end of the call). Words the
+    /// microphone only heard because the call played on the speakers are
+    /// left out (`echoLag`: how much later the microphone hears them, if
+    /// measured). Without speaker separation on the microphone, all of its
+    /// words are the owner's; the Mac's audio is always remote speakers.
+    /// Pure and fast, like `assemble`.
+    public static func assembleCall(
+        _ request: MeetingProcessingRequest,
+        local: MeetingProcessingArtifacts,
+        remote: MeetingProcessingArtifacts,
+        echoLag: Double? = nil,
+        processedAt: Date = Date()
+    ) -> (transcript: MeetingTranscript, echoWords: Int) {
+        let echo = MeetingCallAudio.echoMask(mic: local.words, system: remote.words, lag: echoLag ?? 0)
+        var localArtifacts = local
+        localArtifacts.words = zip(local.words, echo).filter { !$0.1 }.map(\.0)
+        var localRequest = request
+        if localArtifacts.diarization?.segments.isEmpty ?? true {
+            localArtifacts.diarization = nil
+            localArtifacts.diarizationError = nil
+            localRequest.expectedSpeakers = 1
+        }
+        var remoteRequest = request
+        remoteRequest.ownerProfile = nil
+        // Never "just me": nobody on the far end is the owner.
+        remoteRequest.expectedSpeakers = nil
+        var remoteArtifacts = remote
+        if remoteArtifacts.diarization?.segments.isEmpty ?? true {
+            remoteArtifacts.diarization = nil
+        }
+        let localTranscript = assemble(localRequest, artifacts: localArtifacts, processedAt: processedAt)
+        let remoteTranscript = assemble(remoteRequest, artifacts: remoteArtifacts, processedAt: processedAt)
+        var merged = MeetingCallAudio.merge(
+            local: localTranscript,
+            remote: remoteTranscript,
+            attendees: request.attendees,
+            oneOnOne: request.expectedSpeakers == 2
+        )
+        let noSpeech = "No speech was recognized in the recording."
+        merged.warnings.removeAll { $0 == noSpeech }
+        if merged.turns.isEmpty { merged.warnings.append(noSpeech) }
+        return (merged, echo.filter { $0 }.count)
+    }
 }
+

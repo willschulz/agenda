@@ -56,6 +56,12 @@ struct MacRecording: Codable, Identifiable, Equatable {
     var revision: Int = 0
     /// Shared with recordings of the same meeting on other devices.
     var sessionID: String?
+    /// This Mac's own audio (a call's far end) was recorded beside the
+    /// microphone, to `MacRecordingStore.systemAudioURL`.
+    var systemAudio: Bool?
+    /// The loudest sample in it (0...1): zero usually means macOS didn't
+    /// allow the recording.
+    var systemAudioPeak: Double?
 }
 
 /// Where recordings live until they are filed: one folder per recording
@@ -80,6 +86,8 @@ enum MacRecordingStore {
     }
 
     static func audioURL(_ id: String) -> URL { folder(id).appendingPathComponent("recording.wav") }
+    static func systemAudioURL(_ id: String) -> URL { folder(id).appendingPathComponent("system-audio.wav") }
+    static func systemArtifactsURL(_ id: String) -> URL { folder(id).appendingPathComponent("system-artifacts.json") }
     static func compressedURL(_ id: String) -> URL { folder(id).appendingPathComponent("audio.m4a") }
     static func payloadURL(_ id: String) -> URL { folder(id).appendingPathComponent("payload.json") }
     static func artifactsURL(_ id: String) -> URL { folder(id).appendingPathComponent("artifacts.json") }
@@ -194,10 +202,13 @@ final class MacMicrophoneRecorder: NSObject, AVAudioRecorderDelegate {
 }
 
 /// Makes the small AAC copy that is filed with the meeting (about 14 MB an
-/// hour, against 115 MB for the WAV).
+/// hour, against 115 MB for the WAV). With `adding` (this Mac's audio,
+/// recorded on the same timeline), the copy is the two mixed, so playback
+/// has both sides of a call.
 enum MacAudioCompressor {
-    static func compress(wav: URL, to output: URL) throws {
+    static func compress(wav: URL, adding system: URL? = nil, to output: URL) throws {
         let input = try AVAudioFile(forReading: wav)
+        let second = try system.map { try AVAudioFile(forReading: $0) }
         try? FileManager.default.removeItem(at: output)
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
@@ -215,10 +226,33 @@ enum MacAudioCompressor {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: frames) else {
             return
         }
-        while input.framePosition < input.length {
-            try input.read(into: buffer, frameCount: frames)
-            if buffer.frameLength == 0 { break }
-            try out.write(from: buffer)
+        guard let second, second.processingFormat == input.processingFormat,
+              let other = AVAudioPCMBuffer(pcmFormat: second.processingFormat, frameCapacity: frames)
+        else {
+            while input.framePosition < input.length {
+                try input.read(into: buffer, frameCount: frames)
+                if buffer.frameLength == 0 { break }
+                try out.write(from: buffer)
+            }
+            return
+        }
+        while input.framePosition < input.length || second.framePosition < second.length {
+            buffer.frameLength = 0
+            other.frameLength = 0
+            if input.framePosition < input.length { try input.read(into: buffer, frameCount: frames) }
+            if second.framePosition < second.length { try second.read(into: other, frameCount: frames) }
+            guard let a = buffer.floatChannelData?[0], let b = other.floatChannelData?[0] else { break }
+            let mixed = MeetingCallAudio.mix(
+                Array(UnsafeBufferPointer(start: a, count: Int(buffer.frameLength))),
+                Array(UnsafeBufferPointer(start: b, count: Int(other.frameLength)))
+            )
+            if mixed.isEmpty { break }
+            guard let chunk = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: AVAudioFrameCount(mixed.count)),
+                  let target = chunk.floatChannelData?[0]
+            else { break }
+            mixed.withUnsafeBufferPointer { target.update(from: $0.baseAddress!, count: mixed.count) }
+            chunk.frameLength = AVAudioFrameCount(mixed.count)
+            try out.write(from: chunk)
         }
     }
 }

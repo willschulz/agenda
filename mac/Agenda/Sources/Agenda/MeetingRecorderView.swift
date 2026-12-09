@@ -171,6 +171,12 @@ struct MeetingRecorderView: View {
                 )
                 .textFieldStyle(.roundedBorder)
             }
+            if !live, MacSystemAudio.isSupported {
+                Toggle("Also record this Mac’s audio (for calls)", isOn: $controller.captureSystemAudio)
+                    .toggleStyle(.checkbox)
+                    .font(.callout)
+                    .help("Records what this Mac plays, such as the other people on a Zoom, Meet or Teams call, so they’re transcribed even with headphones on. macOS asks once to allow System Audio Recording.")
+            }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10).fill(P.elevated.opacity(0.6)))
@@ -250,6 +256,18 @@ struct MeetingRecorderView: View {
                 .frame(height: 40)
                 .padding(.horizontal, 8)
                 .accessibilityHidden(true)
+            if controller.current?.systemAudio == true {
+                HStack(spacing: 6) {
+                    Image(systemName: "speaker.wave.2")
+                        .foregroundStyle(P.muted)
+                    ProgressView(value: controller.systemLevel)
+                        .progressViewStyle(.linear)
+                        .frame(width: 90)
+                }
+                .font(.caption)
+                .help("This Mac’s audio (the call) is being recorded too. If it stays empty while others talk, check System Settings → Privacy & Security → Screen & System Audio Recording.")
+                .accessibilityLabel("This Mac’s audio level")
+            }
             Text(controller.recorderState == .recording ? "Recording" : "Paused")
                 .font(.footnote)
                 .foregroundStyle(controller.recorderState == .recording ? P.muted : P.flagged)
