@@ -159,6 +159,7 @@
     padding-top: var(--sat);
   }
   #topbar-inner {
+    position: relative;
     height: var(--bar-h);
     display: flex;
     align-items: center;
@@ -475,6 +476,75 @@
     transition: background .15s, color .15s, transform .1s;
   }
   .btn-icon:hover  { background: var(--bg-hover); color: var(--text); }
+  /* ---- Header tray: the round buttons, revealed by "…" ---- */
+  #header-tray {
+    position: absolute;
+    top: 0; bottom: 0;
+    right: calc(20px + var(--sar) + 36px + 12px);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    /* A long, gentle fade, so the dots dissolve well before the first
+       button instead of running into it. */
+    padding-left: 72px;
+    background: linear-gradient(to right,
+      color-mix(in srgb, var(--bg) 0%, transparent) 0,
+      color-mix(in srgb, var(--bg) 55%, transparent) 26px,
+      color-mix(in srgb, var(--bg) 90%, transparent) 46px,
+      var(--bg) 62px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .16s ease-in .08s;
+  }
+  #header-tray.open {
+    opacity: 1;
+    pointer-events: auto;
+    transition: opacity .2s ease-out;
+  }
+  #header-tray .btn-icon {
+    opacity: 0;
+    transform: translateX(22px) scale(.55);
+    transition: opacity .12s ease-in, transform .14s ease-in;
+    transition-delay: calc(var(--i, 0) * 22ms);
+  }
+  #header-tray.open .btn-icon {
+    opacity: 1;
+    transform: none;
+    /* Spring in one after another, nearest the "…" first. */
+    transition: opacity .22s ease-out,
+                transform .36s cubic-bezier(.34, 1.45, .64, 1),
+                background .15s, color .15s;
+    transition-delay: calc((var(--n, 1) - 1 - var(--i, 0)) * 40ms);
+  }
+  #header-tray.open .btn-icon:active { transform: scale(0.95); }
+  @media (prefers-reduced-motion: reduce) {
+    #header-tray, #header-tray .btn-icon,
+    #header-tray.open, #header-tray.open .btn-icon { transition: opacity .1s; transform: none; }
+  }
+  #more-btn { position: relative; flex-shrink: 0; margin-left: auto; }
+  #more-btn svg { transition: opacity .15s, transform .2s; }
+  #more-btn .more-close { position: absolute; opacity: 0; transform: rotate(-45deg) scale(.6); }
+  #more-btn[aria-expanded="true"] .more-dots { opacity: 0; transform: scale(.6); }
+  #more-btn[aria-expanded="true"] .more-close { opacity: 1; transform: none; }
+  /* While the tray is closed, "…" carries the buttons' signals. */
+  #more-btn.recording { color: #d43c2f; border-color: color-mix(in srgb, #d43c2f 45%, var(--border)); }
+  #more-btn.joinable::after {
+    content: ''; position: absolute; top: 1px; right: 1px;
+    width: 9px; height: 9px; border-radius: 50%;
+    background: #d43c2f; border: 2px solid var(--bg-elevated);
+  }
+  #more-btn.has-insights:not(.joinable)::after {
+    content: ''; position: absolute; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent); right: 2px; top: 2px;
+  }
+  #more-btn[data-review]::before {
+    content: attr(data-review); position: absolute; bottom: -3px; right: -3px;
+    min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;
+    border-radius: 8px; border: 2px solid var(--bg);
+    background: var(--accent); color: var(--bg);
+    font: 600 9px/12px -apple-system, system-ui, sans-serif; text-align: center;
+  }
+  #more-btn.cv-active { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   .btn-icon:active { transform: scale(0.95); }
   .btn-icon svg { width: 18px; height: 18px; }
   /* Record a meeting (Agenda for Mac only): red while a recording runs. */
@@ -3060,6 +3130,9 @@
     <div id="title">Agenda</div>
     <div id="heatmap"></div>
     <span id="status"></span>
+    <!-- The round buttons live in a tray that slides in from the "…" button,
+         over the older days' dots, and back out. -->
+    <div id="header-tray">
     <button id="pulse-btn" class="btn-icon" type="button"
             aria-label="Agenda Pulse" title="Agenda Pulse">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -3124,6 +3197,18 @@
            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
         <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.09a2 2 0 0 1 1 1.74v.5a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
         <circle cx="12" cy="12" r="3"/>
+      </svg>
+    </button>
+    </div>
+    <button id="more-btn" class="btn-icon" type="button"
+            aria-label="Show header buttons" title="Show header buttons"
+            aria-expanded="false" aria-controls="header-tray">
+      <svg class="more-dots" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+        <circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>
+      </svg>
+      <svg class="more-close" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.6" stroke-linecap="round">
+        <path d="M7 7l10 10M17 7L7 17"/>
       </svg>
     </button>
   </div>
@@ -4271,7 +4356,10 @@ async function renderMeetingsList() {
   document.getElementById('meetings-btn').hidden = true;
   // The Mac shows its recorder in a popover under this button.
   btn.addEventListener('click', () => {
-    const r = btn.getBoundingClientRect();
+    // With the tray closed (a keyboard shortcut), the popover points at "…".
+    const anchor = document.getElementById('header-tray').classList.contains('open')
+      ? btn : document.getElementById('more-btn');
+    const r = anchor.getBoundingClientRect();
     bridge.postMessage({ open: { x: r.left, y: r.top, width: r.width, height: r.height } });
   });
   let recording = false;
@@ -4289,6 +4377,7 @@ async function renderMeetingsList() {
       ? ` · ${toReview} meeting${toReview === 1 ? '' : 's'} to review` : '';
     btn.title = label + waiting;
     btn.setAttribute('aria-label', label + waiting);
+    window.agendaHeaderTraySignals?.();
   };
   window.agendaSetRecording = (on) => { recording = !!on; update(); };
   window.agendaSetJoinable = (name) => { joinFrom = name || null; update(); };
@@ -8224,6 +8313,61 @@ document.addEventListener('click', event => {
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') closeRecentActivity();
 });
+
+// ---- Header tray ----
+// The round buttons hide behind "…" (as on the iPhone): clicking it slides
+// them in over the older days' dots; clicking ✕, pressing Escape, or using
+// a button that opens a panel slides them away. Toggles (Completed tasks)
+// and the recorder, whose popover points at its button, leave it open.
+(function initHeaderTray() {
+  const tray = document.getElementById('header-tray');
+  const more = document.getElementById('more-btn');
+  const setOpen = (open) => {
+    const buttons = [...tray.querySelectorAll('.btn-icon')].filter(b => !b.hidden);
+    buttons.forEach((b, i) => b.style.setProperty('--i', i));
+    tray.style.setProperty('--n', buttons.length);
+    tray.classList.toggle('open', open);
+    tray.inert = !open;
+    more.setAttribute('aria-expanded', String(open));
+    const label = open ? 'Hide header buttons' : 'Show header buttons';
+    more.title = label;
+    more.setAttribute('aria-label', label);
+    signals();
+  };
+  // While closed, "…" shows what its buttons would: recording, a recording
+  // to join, meetings to review, new insights, the completed view.
+  function signals() {
+    const closed = !tray.classList.contains('open');
+    const rec = document.getElementById('record-meeting-btn');
+    const pulse = document.getElementById('pulse-btn');
+    const cv = document.getElementById('completed-view-btn');
+    more.classList.toggle('recording', closed && rec.classList.contains('recording'));
+    more.classList.toggle('joinable', closed && rec.classList.contains('joinable'));
+    more.classList.toggle('has-insights', closed && pulse.classList.contains('has-insights'));
+    more.classList.toggle('cv-active', closed && cv.classList.contains('cv-active'));
+    if (closed && rec.dataset.review) more.dataset.review = rec.dataset.review;
+    else delete more.dataset.review;
+  }
+  window.agendaHeaderTraySignals = signals;
+  for (const id of ['pulse-btn', 'completed-view-btn']) {
+    new MutationObserver(signals).observe(document.getElementById(id),
+      { attributes: true, attributeFilter: ['class'] });
+  }
+  more.addEventListener('click', event => {
+    event.stopPropagation();
+    setOpen(!tray.classList.contains('open'));
+  });
+  const keepOpen = new Set(['completed-view-btn', 'record-meeting-btn']);
+  // Capture: some buttons stop their clicks from bubbling.
+  tray.addEventListener('click', event => {
+    const button = event.target.closest('.btn-icon');
+    if (button && !keepOpen.has(button.id)) setOpen(false);
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && tray.classList.contains('open')) setOpen(false);
+  });
+  setOpen(false);
+})();
 
 reload();
 _connectSSE();
