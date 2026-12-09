@@ -289,6 +289,12 @@ final class PythonSupervisor: ObservableObject {
         env["AGENDA_HOST"] = "127.0.0.1"
         env["AGENDA_PORT"] = "\(port)"
         env["AGENDA_READ_ONLY"] = "0"
+        if AgendaRuntime.isSandbox {
+            // A sandbox copy can record meetings too; keep its files out of
+            // the real meetings folder in Documents.
+            env["AGENDA_MEETINGS_DIR"] = databaseURL.deletingLastPathComponent()
+                .appendingPathComponent("Meeting Files", isDirectory: true).path
+        }
         if let helper = bundledAIHelperURL() {
             env["AGENDA_LOCAL_AI_HELPER"] = helper.path
         } else {

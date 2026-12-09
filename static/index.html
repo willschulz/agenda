@@ -493,6 +493,10 @@
   .btn-icon:hover  { background: var(--bg-hover); color: var(--text); }
   .btn-icon:active { transform: scale(0.95); }
   .btn-icon svg { width: 18px; height: 18px; }
+  /* Record a meeting (Agenda for Mac only): red while a recording runs. */
+  #record-meeting-btn.recording,
+  #record-meeting-btn.recording:hover { color: #d43c2f; }
+  #record-meeting-btn.recording svg rect { fill: currentColor; }
 
   /* ---- Search pane ---- */
   #search-pane {
@@ -3075,6 +3079,14 @@
         <path d="M7 7.5h6M7 10h4"/>
       </svg>
     </button>
+    <button id="record-meeting-btn" class="btn-icon" type="button" hidden
+            aria-label="Record a meeting" title="Record a meeting (⇧⌘R)">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor"
+           stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="7.5" y="2.5" width="5" height="9" rx="2.5"/>
+        <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5"/>
+      </svg>
+    </button>
     <button id="search-btn" class="btn-icon" type="button"
             aria-label="Search" title="Search">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor"
@@ -4238,6 +4250,25 @@ async function renderMeetingsList() {
         ? 'No meetings match.'
         : 'No meetings yet. Drag a Zoom recording folder, a transcript or notes onto the board (onto a project\'s header to tag it).'])]));
 }
+
+// Record a meeting: Agenda for Mac records natively. Its web view sets
+// window.agendaCanRecordMeetings and calls window.agendaSetRecording(bool);
+// the button asks the app to open its recorder window. In a plain browser
+// (scripts/dev.sh) the button stays hidden.
+(function initRecordMeetingButton() {
+  const btn = document.getElementById('record-meeting-btn');
+  const bridge = window.webkit?.messageHandlers?.agendaRecordMeeting;
+  if (!window.agendaCanRecordMeetings || !bridge) return;
+  btn.hidden = false;
+  btn.addEventListener('click', () => bridge.postMessage('open'));
+  window.agendaSetRecording = (on) => {
+    btn.classList.toggle('recording', !!on);
+    const label = on ? 'Recording: show the recorder' : 'Record a meeting (⇧⌘R)';
+    btn.title = label;
+    btn.setAttribute('aria-label', label);
+  };
+  bridge.postMessage('state');
+})();
 
 (function initMeetingsList() {
   const dlg = document.getElementById('meetings-modal');

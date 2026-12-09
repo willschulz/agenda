@@ -153,6 +153,15 @@ struct WebView: NSViewRepresentable {
         )
         config.userContentController.addUserScript(userScript)
         config.userContentController.add(context.coordinator.clipboardBridge, name: clipboardBridgeMessageHandlerName)
+        // The board's round Record button opens the native recorder.
+        if MeetingHelperRunner.isSupported {
+            config.userContentController.addUserScript(WKUserScript(
+                source: "window.agendaCanRecordMeetings = true;",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+            config.userContentController.add(RecordMeetingBridge(), name: RecordMeetingBridge.name)
+        }
         // Board pinch-zoom (see PinchSupport.swift). With the native strategy
         // the page ignores WebKit's own pinch events so nothing double-applies.
         let strategy = PinchStrategy.current

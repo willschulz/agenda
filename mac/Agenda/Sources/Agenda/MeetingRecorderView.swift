@@ -1,5 +1,6 @@
 import AgendaMeetingCore
 import SwiftUI
+import WebKit
 
 /// The "Record a Meeting" window: details and a big Record button, the
 /// recording controls while it runs, and recent recordings below.
@@ -242,21 +243,31 @@ struct RecordMeetingCommand: View {
     }
 }
 
-/// The board window's toolbar button; red while a recording runs.
-struct RecordMeetingToolbarButton: View {
-    @Environment(\.openWindow) private var openWindow
-    @ObservedObject var controller = MeetingRecorderController.shared
+extension Notification.Name {
+    /// The board's round Record button (static/index.html) asks for the
+    /// recorder window through the web view's `agendaRecordMeeting` bridge.
+    static let agendaOpenMeetingRecorder = Notification.Name("AgendaOpenMeetingRecorder")
+}
 
-    var body: some View {
-        Button {
-            openWindow(id: MeetingRecorderWindow.id)
-        } label: {
-            Label(
-                controller.recorderState == .idle ? "Record a Meeting" : "Recording",
-                systemImage: controller.recorderState == .idle ? "waveform" : "record.circle.fill"
-            )
+/// `window.webkit.messageHandlers.agendaRecordMeeting`: "open" shows the
+/// recorder window; "state" (sent when the page loads) re-sends whether a
+/// recording is running, so the button is red after a reload too.
+final class RecordMeetingBridge: NSObject, WKScriptMessageHandler {
+    static let name = "agendaRecordMeeting"
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == Self.name, let body = message.body as? String else { return }
+        Task { @MainActor in
+            switch body {
+            case "open":
+                NSApp.activate(ignoringOtherApps: true)
+                NotificationCenter.default.post(name: .agendaOpenMeetingRecorder, object: nil)
+            case "state":
+                let on = MeetingRecorderController.shared.recorderState != .idle
+                _ = try? await message.webView?.evaluateJavaScript("window.agendaSetRecording && window.agendaSetRecording(\(on))")
+            default:
+                break
+            }
         }
-        .foregroundStyle(controller.recorderState == .idle ? Color.primary : Color.red)
-        .help(controller.recorderState == .idle ? "Record a meeting (⇧⌘R)" : "Recording: show the recorder")
     }
 }

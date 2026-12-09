@@ -3,6 +3,8 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var webState: WebViewState
     @EnvironmentObject var serverController: LocalServerController
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var recorder = MeetingRecorderController.shared
 
     var body: some View {
         ZStack {
@@ -45,10 +47,13 @@ struct ContentView: View {
                 }
             }
         }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                RecordMeetingToolbarButton()
-            }
+        .onReceive(NotificationCenter.default.publisher(for: .agendaOpenMeetingRecorder)) { _ in
+            openWindow(id: MeetingRecorderWindow.id)
+        }
+        .onReceive(recorder.$recorderState) { state in
+            webState.webView?.evaluateJavaScript(
+                "window.agendaSetRecording && window.agendaSetRecording(\(state != .idle))"
+            )
         }
     }
 }
