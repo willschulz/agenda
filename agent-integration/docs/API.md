@@ -55,6 +55,12 @@ Todo placement fields:
   `POST /api/todos` or `PATCH /api/todos/<id>`; `PATCH` with `""` returns the
   todo to the user's own list. Parking (`for_later`) still wins: an owned todo
   in `Later…` stays there.
+- `brief` is short markdown pinned atop the todo's dialog (at most 4000
+  characters; `""`, the default, means none): what the user should open and
+  what to decide. A list item that is a single link shows as a button. Raw
+  HTML is not rendered, links must be `http(s)`, `mailto`, or a `file:` path
+  to a document or folder, and images show as links. Set it on
+  `POST /api/todos` or `PATCH /api/todos/<id>`; `PATCH` with `""` removes it.
 
 Rows are user-defined. A project's `category` is a row `key` from
 `GET /api/rows` (or the `rows` list in `GET /api/projects`). Show users the

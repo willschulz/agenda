@@ -250,6 +250,7 @@ def _todo_to_dict(row) -> dict[str, Any]:
     d["in_progress"] = bool(d.get("in_progress", 0))
     d["flagged"] = bool(d.get("flagged", 0))
     d["owner"] = d.get("owner") or ""
+    d["brief"] = d.get("brief") or ""
     d["running"] = bool(d.get("running", 0))
     d["awaiting_review"] = bool(d.get("awaiting_review", 0))
     d["completed"] = bool(d["completed"])
@@ -316,6 +317,7 @@ def _sync_snapshot(conn) -> dict[str, Any]:
                 "flagged": bool(row["flagged"]),
                 "awaiting_review": bool(row["awaiting_review"]),
                 "owner": row["owner"] or "",
+                "brief": row["brief"] or "",
                 "display_order": row["display_order"],
                 "completed": bool(row["completed"]),
                 "completed_at": row["completed_at"],
@@ -681,6 +683,18 @@ class TodoReorderItem(BaseModel):
 
 
 MAX_OWNER_LENGTH = 60
+# A todo's brief: short markdown pinned atop its dialog (what to open, what
+# to decide). Rendered as markdown with raw HTML stripped.
+MAX_BRIEF_LENGTH = 4000
+
+
+def _clean_brief(v):
+    if v is None:
+        return v
+    v = str(v).strip()
+    if len(v) > MAX_BRIEF_LENGTH:
+        raise ValueError(f"brief must be at most {MAX_BRIEF_LENGTH} characters")
+    return v
 
 
 class TodoCreate(BaseModel):
@@ -699,6 +713,8 @@ class TodoCreate(BaseModel):
     # Someone other than the user who is responsible ('' = the user). A root
     # todo with an owner shows in the project's Others section.
     owner: str = ""
+    # Short markdown pinned atop the todo dialog ('' = none).
+    brief: str = ""
     display_order: Optional[int] = None
     notes: list = Field(default_factory=list)
     paths: list[str] = Field(default_factory=list)
@@ -723,6 +739,11 @@ class TodoCreate(BaseModel):
             raise ValueError(f"owner must be at most {MAX_OWNER_LENGTH} characters")
         return v
 
+    @field_validator("brief")
+    @classmethod
+    def _check_brief(cls, v):
+        return _clean_brief(v)
+
 
 class TodoUpdate(BaseModel):
     text: Optional[str] = Field(default=None, min_length=1)
@@ -738,6 +759,7 @@ class TodoUpdate(BaseModel):
     running: Optional[bool] = None
     awaiting_review: Optional[bool] = None
     owner: Optional[str] = None  # '' returns the todo to the user's own list
+    brief: Optional[str] = None  # '' removes the brief
     display_order: Optional[int] = None
     completed: Optional[bool] = None
     notes: Optional[list] = None
@@ -766,6 +788,11 @@ class TodoUpdate(BaseModel):
         if len(v) > MAX_OWNER_LENGTH:
             raise ValueError(f"owner must be at most {MAX_OWNER_LENGTH} characters")
         return v
+
+    @field_validator("brief")
+    @classmethod
+    def _check_brief(cls, v):
+        return _clean_brief(v)
 
     @field_validator("title_status")
     @classmethod
@@ -1607,8 +1634,8 @@ async def create_todo(payload: TodoCreate):
             "INSERT INTO todos "
             "(project_id, parent_id, text, is_blocker, for_later, in_progress, flagged, running, awaiting_review, display_order, "
             " completed, completed_at, notes, paths_json, title_status, suggestions_json, "
-            " suggestions_status, deadline, created_at, updated_at, stable_uuid, owner) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?)",
+            " suggestions_status, deadline, created_at, updated_at, stable_uuid, owner, brief) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?)",
             (
                 payload.project_id,
                 payload.parent_id,
@@ -1629,6 +1656,7 @@ async def create_todo(payload: TodoCreate):
                 now,
                 str(uuid.uuid4()),
                 payload.owner or "",
+                payload.brief or "",
             ),
         )
         tid = cur.lastrowid
@@ -1717,6 +1745,9 @@ async def update_todo(todo_id: int, payload: TodoUpdate):
     if payload.owner is not None:
         fields.append("owner = ?")
         values.append(payload.owner)
+    if payload.brief is not None:
+        fields.append("brief = ?")
+        values.append(payload.brief)
     if payload.display_order is not None:
         fields.append("display_order = ?")
         values.append(payload.display_order)

@@ -2159,6 +2159,74 @@
   .modal-id-badge:hover { color: var(--text-muted); background: var(--bg-hover); }
   .modal-id-badge:active { transform: scale(0.95); }
 
+  /* ---- Todo brief: agent- or user-written markdown atop the todo dialog ---- */
+  .todo-brief {
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    padding: 10px 12px;
+  }
+  .todo-brief[hidden], .todo-brief-add[hidden] { display: none !important; }
+  .todo-brief-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .todo-brief-head label { margin: 0; }
+  .todo-brief-toggle, .todo-brief-add {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    font-size: 12px;
+    color: var(--text-faint);
+    cursor: pointer;
+  }
+  .todo-brief-toggle:hover, .todo-brief-add:hover { color: var(--text); }
+  .todo-brief-add { align-self: flex-start; }
+  .todo-brief-body { font-size: 13px; line-height: 1.5; color: var(--text); }
+  .todo-brief-body textarea { width: 100%; min-height: 110px; resize: vertical; font-family: inherit; font-size: 13px; }
+  .md-safe p, .md-safe ul, .md-safe ol, .md-safe blockquote, .md-safe pre { margin: 0 0 6px; }
+  .md-safe > :last-child { margin-bottom: 0; }
+  .md-safe ul, .md-safe ol { padding-left: 20px; }
+  .md-safe h1, .md-safe h2, .md-safe h3, .md-safe h4, .md-safe h5, .md-safe h6 { font-size: 13px; margin: 6px 0 4px; }
+  .md-safe blockquote { padding-left: 8px; border-left: 2px solid var(--border); color: var(--text-muted); }
+  .md-safe pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .md-safe code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    background: var(--bg-hover);
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .md-safe a { color: var(--link); text-decoration-line: underline; text-underline-offset: 0.18em; }
+  .md-safe a:hover { color: var(--link-hover); }
+  /* A list whose every item is one bare link renders as a row of buttons. */
+  .md-safe ul.md-buttons, .md-safe ol.md-buttons {
+    list-style: none;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0;
+  }
+  .md-safe .md-buttons li { margin: 0; }
+  .md-safe a.md-button {
+    display: inline-block;
+    padding: 5px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--accent);
+    background: var(--bg);
+    color: var(--accent);
+    font-weight: 500;
+    text-decoration: none;
+  }
+  .md-safe a.md-button:hover { background: var(--accent); color: white; }
+  .md-safe a.md-button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
   /* ---- Notes list ---- */
   .notes-section { display: flex; flex-direction: column; gap: 6px; }
   .notes-list {
@@ -3418,6 +3486,17 @@
       <span id="modal-id-badge" class="modal-id-badge" style="display:none" title="Copy Task # and its title"></span>
     </div>
     <div class="modal-body">
+      <section class="todo-only todo-brief" id="f-brief" hidden>
+        <div class="todo-brief-head">
+          <label id="f-brief-label">Brief</label>
+          <button type="button" id="f-brief-toggle" class="todo-brief-toggle">Edit</button>
+        </div>
+        <div id="f-brief-view" class="todo-brief-body md-safe" aria-labelledby="f-brief-label"></div>
+        <div id="f-brief-editor" class="todo-brief-body" hidden>
+          <textarea id="f-brief-input" maxlength="4000" aria-labelledby="f-brief-label" placeholder="What to open and what to decide. Put each link on its own list line to show it as a button:&#10;- [Open the draft](https://example.com/draft)"></textarea>
+        </div>
+      </section>
+      <button type="button" id="f-brief-add" class="todo-only todo-brief-add" hidden>+ Add a brief</button>
       <div class="new-project-only">
         <label for="f-name">Name</label>
         <input id="f-name" name="name" maxlength="200" autocomplete="off" />
@@ -7388,6 +7467,129 @@ function _noteEntry(text) {
   return { ts: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), author: 'human', text };
 }
 
+// Markdown from notes and briefs: agents and pasted text write it, and this
+// page can call Agenda's own API, so raw HTML never renders. Raw HTML tags
+// are dropped (text between them stays), only the elements below survive,
+// links must be http(s), mailto, or a file: path to a document or folder,
+// and images become links so nothing loads from the network.
+const _MD_ALLOWED = new Set([
+  'P', 'BR', 'HR', 'STRONG', 'EM', 'B', 'I', 'DEL', 'S', 'CODE', 'PRE',
+  'BLOCKQUOTE', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'A',
+  'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD',
+]);
+const _MD_DROP_WITH_CONTENT = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'NOSCRIPT', 'SVG', 'MATH']);
+const _MD_FILE_EXTS = /\.(html?|pdf|md|qmd|rmd|txt|csv|tsv|json|png|jpe?g|gif|svg|webp|docx?|xlsx?|pptx?|key|pages|numbers|tex|bib|log)$/i;
+const _mdMarked = new marked.Marked({
+  renderer: {
+    // Raw HTML in the markdown: keep its text, never its tags.
+    html(token) {
+      const tmp = document.createElement('div');
+      tmp.textContent = String(token.text || token.raw || '')
+        .replace(/<(script|style)\b[\s\S]*?(<\/\1\s*>|$)/gi, '')
+        .replace(/<[^>]*>/g, '');
+      return tmp.innerHTML;
+    },
+  },
+});
+
+function safeMarkdownHref(raw) {
+  const href = String(raw || '').trim();
+  let url;
+  try { url = new URL(href, 'http://agenda.invalid/'); } catch (_) { return null; }
+  if (url.origin === 'http://agenda.invalid') return null;  // relative: would hit Agenda's own server
+  if (url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:') return url.href;
+  if (url.protocol === 'file:') {
+    const path = decodeURIComponent(url.pathname);
+    if (path.endsWith('/') || _MD_FILE_EXTS.test(path)) return url.href;
+  }
+  return null;
+}
+
+function _sanitizeMdNode(node) {
+  for (const child of [...node.childNodes]) {
+    if (child.nodeType === Node.TEXT_NODE) continue;
+    if (child.nodeType !== Node.ELEMENT_NODE) { child.remove(); continue; }
+    const tag = child.tagName;
+    if (_MD_DROP_WITH_CONTENT.has(tag)) { child.remove(); continue; }
+    if (tag === 'IMG') {
+      const href = safeMarkdownHref(child.getAttribute('src'));
+      const label = child.getAttribute('alt') || 'image';
+      child.replaceWith(href
+        ? el('a', { href, target: '_blank', rel: 'noopener noreferrer' }, [label])
+        : document.createTextNode(label));
+      continue;
+    }
+    if (tag === 'INPUT') {  // task-list checkboxes
+      child.replaceWith(document.createTextNode(child.hasAttribute('checked') ? '☑ ' : '☐ '));
+      continue;
+    }
+    if (!_MD_ALLOWED.has(tag)) {
+      _sanitizeMdNode(child);
+      child.replaceWith(...child.childNodes);
+      continue;
+    }
+    const href = tag === 'A' ? safeMarkdownHref(child.getAttribute('href')) : null;
+    for (const attr of [...child.attributes]) child.removeAttribute(attr.name);
+    if (tag === 'A') {
+      if (href) {
+        child.setAttribute('href', href);
+        child.setAttribute('target', '_blank');
+        child.setAttribute('rel', 'noopener noreferrer');
+      } else {
+        _sanitizeMdNode(child);
+        child.replaceWith(...child.childNodes);
+        continue;
+      }
+    }
+    _sanitizeMdNode(child);
+  }
+}
+
+function _isLinkOnlyItem(li) {
+  const kids = [...li.childNodes].filter(n => !(n.nodeType === Node.TEXT_NODE && !n.textContent.trim()));
+  const only = kids.length === 1 && kids[0].nodeName === 'P'
+    ? [...kids[0].childNodes].filter(n => !(n.nodeType === Node.TEXT_NODE && !n.textContent.trim()))
+    : kids;
+  return only.length === 1 && only[0].nodeName === 'A';
+}
+
+// Fill `target` with sanitized markdown. With buttons, list items that are a
+// single bare link show as a row of buttons; a run of them inside a longer
+// list (markdown merges lists split only by a blank line) is split out.
+function renderSafeMarkdown(target, text, { buttons = false } = {}) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = _mdMarked.parse(String(text || ''));
+  const frag = tpl.content;
+  _sanitizeMdNode(frag);
+  if (buttons) {
+    for (const list of [...frag.querySelectorAll('ul, ol')]) {
+      const items = [...list.children];
+      if (!items.some(_isLinkOnlyItem)) continue;
+      const runs = [];
+      for (const li of items) {
+        const kind = _isLinkOnlyItem(li);
+        if (!runs.length || runs[runs.length - 1].kind !== kind) runs.push({ kind, items: [] });
+        runs[runs.length - 1].items.push(li);
+      }
+      const lists = runs.map(run => {
+        const out = document.createElement(run.kind ? 'ul' : list.tagName);
+        if (run.kind) {
+          out.className = 'md-buttons';
+          run.items.forEach(li => {
+            const a = li.querySelector('a');
+            a.classList.add('md-button');
+            li.replaceChildren(a);
+          });
+        }
+        out.append(...run.items);
+        return out;
+      });
+      list.replaceWith(...lists);
+    }
+  }
+  target.replaceChildren(frag);
+}
+
 function _renderNotesList(listEl, pending, setPending, editingRef, setEditing) {
   listEl.innerHTML = '';
   pending.forEach((item, idx) => {
@@ -7443,12 +7645,8 @@ function _renderNotesList(listEl, pending, setPending, editingRef, setEditing) {
         entryEl.appendChild(meta);
       }
       const body = document.createElement('div');
-      body.className = 'note-entry-body';
-      body.innerHTML = marked.parse(text);
-      body.querySelectorAll('a[href]').forEach(a => {
-        a.setAttribute('target', '_blank');
-        a.setAttribute('rel', 'noopener noreferrer');
-      });
+      body.className = 'note-entry-body md-safe';
+      renderSafeMarkdown(body, text);
       entryEl.appendChild(body);
       const editBtn = document.createElement('button');
       editBtn.type = 'button';
@@ -7551,6 +7749,43 @@ const fCancel = document.getElementById('f-cancel');
 const fSave   = document.getElementById('f-save');
 const fTodoText = document.getElementById('f-todo-text');
 
+const fBrief = document.getElementById('f-brief');
+const fBriefView = document.getElementById('f-brief-view');
+const fBriefEditor = document.getElementById('f-brief-editor');
+const fBriefInput = document.getElementById('f-brief-input');
+const fBriefToggle = document.getElementById('f-brief-toggle');
+const fBriefAdd = document.getElementById('f-brief-add');
+// The brief as loaded; Save sends it only when the user changed it, so an
+// agent's update while the dialog is open isn't overwritten.
+let _briefOriginal = '';
+
+function _showBrief(text, editing) {
+  const has = !!text.trim();
+  fBrief.hidden = !has && !editing;
+  fBriefAdd.hidden = has || editing;
+  fBriefEditor.hidden = !editing;
+  fBriefView.hidden = editing;
+  fBriefToggle.textContent = editing ? 'Preview' : 'Edit';
+  if (!editing) renderSafeMarkdown(fBriefView, text, { buttons: true });
+}
+
+function loadBrief(text) {
+  _briefOriginal = text || '';
+  fBriefInput.value = _briefOriginal;
+  _showBrief(_briefOriginal, false);
+}
+
+fBriefToggle.addEventListener('click', () => {
+  const editing = fBriefEditor.hidden;
+  if (!editing && !fBriefInput.value.trim()) { _showBrief('', false); return; }
+  _showBrief(fBriefInput.value, editing);
+  if (editing) setTimeout(() => fBriefInput.focus(), 20);
+});
+fBriefAdd.addEventListener('click', () => {
+  _showBrief('', true);
+  setTimeout(() => fBriefInput.focus(), 20);
+});
+
 function setModalMode(mode) {
   modal.classList.toggle('is-project-mode', mode === 'project');
   modal.classList.toggle('is-todo-mode',    mode === 'todo');
@@ -7614,6 +7849,7 @@ async function openTodoContextModal(todo) {
   fPaths.value = (todo.paths || []).join('\n');
   fTodoDeadline.value = todo.deadline || '';
   fTodoOwner.value = todo.owner || '';
+  loadBrief(todo.brief || '');
   {
     // Suggest names already used in this project, most recent first.
     const ownerProject = findProjectByTodo(todo.id);
@@ -7643,7 +7879,8 @@ async function openTodoContextModal(todo) {
 
   modal.showModal();
   showTodoUsage(todo.id);
-  setTimeout(() => fPaths.focus(), 30);
+  // Keep the top of the dialog (and any brief) in view.
+  setTimeout(() => { fPaths.focus({ preventScroll: true }); modal.querySelector('.modal-body').scrollTop = 0; }, 30);
 }
 
 modalForm.addEventListener('submit', async (e) => {
@@ -7666,6 +7903,8 @@ modalForm.addEventListener('submit', async (e) => {
         deadline_set: true,
         owner: fTodoOwner.value.trim().replace(/\s+/g, ' '),
       };
+      const brief = fBriefInput.value.trim();
+      if (brief !== _briefOriginal.trim()) payload.brief = brief;
       await api('PATCH', `/api/todos/${state.modalTodoId}`, payload);
       toast('Saved');
     } else if (state.modalProjectId == null) {
