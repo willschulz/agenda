@@ -78,15 +78,23 @@ tracked work that agents can start on. Work in these steps, in order.
    - get_meeting(M{meeting_id}); keep calling with transcript_offset until
      there is no transcript_next_offset. Read notes, chat and screens (text
      read from shared screens, "[h:mm:ss] screen: ...") too.
-   - If it lists overlaps, the same meeting was also recorded elsewhere
-     (e.g. on the phone and in Zoom): get_meeting those too. Use the better
-     transcript as primary (Zoom's speaker labels are reliable; a phone's
-     can be wrong), the other to fill gaps. Recordings that share a
-     session_id were made on purpose on several of the user's devices
-     (one joined the other's recording): keep all of them, settle unclear
-     words and speakers from whichever recording heard them clearly, and
-     ask the user only about what none of them settles. For other overlaps,
-     tell the user and offer to remove the duplicate.
+   - If it has a "combined" transcript, the meeting was recorded on several
+     of the user's devices and Agenda has already lined the recordings up
+     and settled what one of them heard clearly. When transcript_is_combined
+     is true, the transcript you get is the combined one (each unsettled
+     passage is marked ⟦device: reading | ...⟧); its open_questions are the
+     only transcription questions to ask about. Apply corrections to combined.primary_meeting_id. If
+     combined.current is false, a recording changed since: say so and also
+     read the recordings themselves.
+   - Otherwise, if it lists overlaps, the same meeting was also recorded
+     elsewhere (e.g. on the phone and in Zoom): get_meeting those too. Use
+     the better transcript as primary (Zoom's speaker labels are reliable; a
+     phone's can be wrong), the other to fill gaps. Recordings that share a
+     session_id were made on purpose on several of the user's devices: keep
+     all of them, settle unclear words and speakers from whichever recording
+     heard them clearly, and ask the user only about what none of them
+     settles. For other overlaps, tell the user and offer to remove the
+     duplicate.
    - get_project (notes_limit 15, include_later true) for every tagged and
      suggested project. Northstars, notes and todos tell you who people are,
      what was already decided, and where new work belongs.
@@ -747,6 +755,12 @@ class Agenda:
         if m.get("dismissed"):
             out["not_about"] = [t["name"] for t in m["dismissed"]]
         transcript = m.get("transcript") or ""
+        combined = m.get("combined") or {}
+        if combined.get("current") and combined.get("markdown"):
+            # Recorded on several devices: the combined transcript is the
+            # better one to read; each recording stays reachable by id.
+            transcript = combined["markdown"]
+            out["transcript_is_combined"] = True
         size = max(1000, min(transcript_chars, MEETING_PAGE_CHARS))
         start = max(0, transcript_offset)
         page = transcript[start:start + size]
@@ -764,6 +778,16 @@ class Agenda:
                 out["overlaps"] = [f"M{i}" for i in m["overlaps"]]
             if m.get("session_id"):
                 out["session_id"] = m["session_id"]
+            combined = m.get("combined")
+            if combined:
+                out["combined"] = {
+                    "recordings": [f"M{i}" for i in combined.get("meeting_ids", [])],
+                    "primary_meeting_id": combined.get("primary_meeting_id"),
+                    "current": combined.get("current"),
+                    "agreement": combined.get("agreement"),
+                    "settled_from_recordings": combined.get("settled"),
+                    "open_questions": combined.get("open_questions", []),
+                }
             if m.get("corrections_applied"):
                 out["corrections_applied"] = m["corrections_applied"]
             if m.get("screens"):

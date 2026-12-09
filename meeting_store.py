@@ -17,6 +17,7 @@ Meetings stay on this Mac: they aren't part of iCloud sync.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -24,6 +25,7 @@ import sqlite3
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterable, Optional
 
 STATUSES = ("tagged", "suggested", "dismissed")
@@ -98,6 +100,14 @@ def migrate(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE TABLE IF NOT EXISTS meetings_removed ("
         "external_id TEXT PRIMARY KEY, removed_at TEXT NOT NULL)"
+    )
+    # One combined transcript per group of recordings of the same meeting
+    # (see combine_groups); written by the Mac app's meeting helper.
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS meeting_combined ("
+        "group_key TEXT PRIMARY KEY, meeting_ids_json TEXT NOT NULL, "
+        "stamp TEXT NOT NULL, combined_json TEXT NOT NULL, markdown TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL)"
     )
     have = {r[1] for r in conn.execute("PRAGMA table_info(meetings)").fetchall()}
     for name, decl in LATER_COLUMNS.items():
@@ -502,6 +512,144 @@ def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
     for ids in out.values():
         ids.sort()
     return out
+
+
+# ---------------------------------------------------------------------------
+# Combined recordings (one meeting recorded on several devices)
+# ---------------------------------------------------------------------------
+
+# Recordings Agenda made itself, with a meeting.json the helper can read.
+DEVICE_SOURCES = {"iphone": "iPhone", "mac": "Mac"}
+
+
+def _recording_files(folder: str) -> Optional[dict[str, Any]]:
+    base = Path(folder) if folder else None
+    if base is None or not (base / "meeting.json").is_file():
+        return None
+    audio = sorted(base.glob("audio.*"))
+    return {"meeting_json": str(base / "meeting.json"), "audio": str(audio[0]) if audio else None}
+
+
+def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Groups of two or more device recordings of the same meeting (linked
+    by session or by overlapping time), each with a key, a stamp that
+    changes when any recording is filed again, and what to combine."""
+    rows = {
+        int(r["id"]): r for r in conn.execute(
+            "SELECT id, external_id, title, started_at, source, folder FROM meetings "
+            "WHERE source IN (%s)" % ",".join("?" * len(DEVICE_SOURCES)),
+            tuple(DEVICE_SOURCES),
+        ).fetchall()
+    }
+    links = overlaps(conn)
+    seen: set[int] = set()
+    groups = []
+    for start in sorted(rows):
+        if start in seen:
+            continue
+        members, todo = [], [start]
+        while todo:
+            m = todo.pop()
+            if m in seen or m not in rows:
+                continue
+            seen.add(m)
+            members.append(m)
+            todo.extend(links.get(m, []))
+        members.sort()
+        files = {m: _recording_files(rows[m]["folder"]) for m in members}
+        members = [m for m in members if files[m]]
+        if len(members) < 2:
+            continue
+        stamp = hashlib.sha1()
+        recordings = []
+        counts: Counter = Counter()
+        for m in members:
+            f = files[m]
+            meta = Path(f["meeting_json"])
+            stamp.update(f"{m}:{meta.stat().st_mtime_ns}:{meta.stat().st_size};".encode())
+            if f["audio"]:
+                stamp.update(f"{Path(f['audio']).stat().st_size};".encode())
+            device = DEVICE_SOURCES[rows[m]["source"]]
+            counts[device] += 1
+            recordings.append({
+                "meeting_id": m,
+                "recording_id": rows[m]["external_id"] or str(m),
+                "device": device if counts[device] == 1 else f"{device} {counts[device]}",
+                "meeting_json": f["meeting_json"],
+                "audio": f["audio"],
+            })
+        first = rows[members[0]]
+        groups.append({
+            "key": ",".join(str(m) for m in members),
+            "meeting_ids": members,
+            "title": first["title"],
+            "stamp": stamp.hexdigest(),
+            "recordings": recordings,
+        })
+    return groups
+
+
+def pending_combines(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Groups with no combined transcript yet, or an out-of-date one."""
+    stored = {
+        r["group_key"]: r["stamp"]
+        for r in conn.execute("SELECT group_key, stamp FROM meeting_combined").fetchall()
+    }
+    return [g for g in combine_groups(conn) if stored.get(g["key"]) != g["stamp"]]
+
+
+def save_combined(
+    conn: sqlite3.Connection, key: str, stamp: str, combined: dict[str, Any], markdown: str
+) -> bool:
+    """Stores a combined transcript if ``key`` is still a current group."""
+    group = next((g for g in combine_groups(conn) if g["key"] == key), None)
+    if group is None:
+        return False
+    conn.execute(
+        "INSERT INTO meeting_combined (group_key, meeting_ids_json, stamp, combined_json, markdown, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(group_key) DO UPDATE SET "
+        "meeting_ids_json = excluded.meeting_ids_json, stamp = excluded.stamp, "
+        "combined_json = excluded.combined_json, markdown = excluded.markdown, "
+        "updated_at = excluded.updated_at",
+        (key, json.dumps(group["meeting_ids"]), stamp, json.dumps(combined), markdown, _now()),
+    )
+    conn.commit()
+    return True
+
+
+def combined_for(conn: sqlite3.Connection, meeting_id: int) -> Optional[dict[str, Any]]:
+    """The combined transcript of the group this meeting belongs to, if any."""
+    for group in combine_groups(conn):
+        if meeting_id not in group["meeting_ids"]:
+            continue
+        row = conn.execute(
+            "SELECT * FROM meeting_combined WHERE group_key = ?", (group["key"],)
+        ).fetchone()
+        if row is None:
+            return None
+        combined = _loads(row["combined_json"], {})
+        by_recording = {r["recording_id"]: r["meeting_id"] for r in group["recordings"]}
+        primary = next((r for r in combined.get("recordings", []) if r.get("primary")), {})
+        return {
+            "key": row["group_key"],
+            "meeting_ids": group["meeting_ids"],
+            "primary_meeting_id": by_recording.get(primary.get("recordingID")),
+            "current": row["stamp"] == group["stamp"],
+            "markdown": row["markdown"],
+            "agreement": combined.get("agreement"),
+            "open_questions": [
+                {
+                    "id": p.get("id"),
+                    "start": p.get("start"),
+                    "speaker": p.get("speakerKey"),
+                    "readings": {r.get("device"): r.get("text") for r in p.get("readings", [])},
+                }
+                for p in combined.get("passages", []) if p.get("status") == "open"
+            ],
+            "settled": sum(1 for p in combined.get("passages", []) if p.get("status") == "settled"),
+            "updated_at": row["updated_at"],
+        }
+    return None
 
 
 # ---------------------------------------------------------------------------

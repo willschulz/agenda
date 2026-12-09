@@ -83,6 +83,39 @@ the same way (`voice-profile`, type `AgendaVoiceProfile`), the newer one
 winning, so enrolling on either device labels you on both. Both records
 live in the `AgendaMeetings` zone and are never deleted.
 
+### Combining the recordings
+
+When two or more recordings of one meeting are filed (joined, or simply
+overlapping by more than half), the Mac combines them, from what was filed
+and without changing any of it:
+
+1. **Line up the audio.** Each recording's loudness (10 ms frames) is
+   matched against the others' around the offset the clocks suggest; the
+   best match gives the offset to a hundredth of a second. If the audio
+   doesn't match clearly, the clocks are used.
+2. **Line up the words.** The transcripts are aligned word by word, only
+   matching words within 1.5 s of each other. Most words agree. Where they
+   don't:
+   - what only one recording heard fills the gap;
+   - otherwise the recording nearer the speaker wins: each speaker's level
+     above each device's noise floor, over the words both heard alike,
+     shows which device sits nearer them;
+   - otherwise the one that heard that moment 6 dB more clearly wins;
+   - otherwise the passage stays **open**, with every reading kept.
+3. **Speakers.** Each recording's speakers are matched by the words they
+   share, so a recording with speaker separation names the speakers for one
+   without (a Mac without the speaker models), and each device's owner keeps
+   their own name.
+
+The result (`MeetingCombined`, with Markdown) is stored with the meeting,
+shown above its transcript, and given to agents by `get_meeting`. The
+post-meeting review reads the combined transcript and asks only about its
+open passages. Filing a recording again recombines the group.
+
+The iPhone sends turns, not the recognizer's word timings, so its words are
+spread evenly over each turn; once the audio lines up this costs little.
+Turns edited by hand keep the edited text.
+
 ## Privacy
 
 - Audio is transcribed and separated on the iPhone. It goes nowhere unless
@@ -122,8 +155,24 @@ to the right speaker. On synthetic voices from different speech engines it
 scores 98-99%. Two variants of the same synthetic voice still merge, a
 harder case than most pairs of real people.
 
+To try combining, synthesize one meeting as two devices heard it (each near
+one speaker, the Mac starting 2.37 s late and drowned out once on the
+phone), process both, combine, and score:
+
+```bash
+python3 scripts/make_two_device_dialogue.py /tmp/two   # add --far 0.9 for equal distance
+# process phone.wav and mac.wav with `agenda-meeting-helper process <job.json>`
+# (owner "Sam", attendee "Robin"), then `agenda-meeting-helper combine <job.json>`
+python3 scripts/score_two_device.py /tmp/two
+```
+
+On this test the combined transcript has 7% word errors against 15% and
+20% for the recordings alone, and every line goes to the right speaker; at
+equal distance, half the disagreements stay open, as they should.
+
 Unit tests: `swift test` in `apple/AgendaMeetingCore` (alignment, labelling,
-Markdown, record codec) and `tests/test_meetings.py` (filing).
+combining, Markdown, record codec) and `tests/test_meetings.py` (filing,
+combined groups).
 
 In a Debug build in the simulator, launch arguments load a fixture:
 `-AgendaOpenMeetings YES -AgendaMeetingFixture /path/to/audio.wav

@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import uvicorn
@@ -200,6 +201,28 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertIn("Other P", self.ok("tag_meeting", meeting_id=mid, project_id=self.pid, tagged=False))
         self.assertEqual(self.ok("list_meetings", unreviewed_only=True), "No meetings match.")
         self.assertIn("no unreviewed meetings", self.ok("start_meeting_review"))
+
+    def test_get_meeting_reads_the_combined_transcript(self):
+        mid = self._meeting("[0:00:01] Alex: the intervals cross zero.")
+        combined = {
+            "key": f"{mid},{mid + 1}", "meeting_ids": [mid, mid + 1], "primary_meeting_id": mid,
+            "current": True, "markdown": "# Sync (combined)\n\n**[00:01] Alex:** the intervals ⟦iPhone: cross | Mac: crossed⟧ zero.\n",
+            "agreement": 0.9, "settled": 3,
+            "open_questions": [{"id": "P1", "start": 1.0, "speaker": "S1", "readings": {"iPhone": "cross", "Mac": "crossed"}}],
+        }
+        with mock.patch.object(main.meeting_store, "combined_for", return_value=combined):
+            got = self.ok("get_meeting", meeting_id=mid)
+        self.assertTrue(got["transcript_is_combined"])
+        self.assertIn("⟦iPhone: cross | Mac: crossed⟧", got["transcript"])
+        self.assertEqual(got["combined"]["recordings"], [f"M{mid}", f"M{mid + 1}"])
+        self.assertEqual(got["combined"]["open_questions"][0]["readings"]["Mac"], "crossed")
+        with mock.patch.object(main.meeting_store, "combined_for", return_value={**combined, "current": False}):
+            stale = self.ok("get_meeting", meeting_id=mid)
+        self.assertNotIn("transcript_is_combined", stale)
+        self.assertIn("cross zero", stale["transcript"])
+        self.assertIn("combined.current is false", self.ok("start_meeting_review", meeting_id=mid)["workflow"])
+        # Leave no unreviewed meeting behind for the other tests.
+        self.ok("record_meeting_review", meeting_id=mid, summary="Checked.")
 
     def test_correct_meeting_transcript_parses_and_reports(self):
         mid = self._meeting("[0:00:01] Alex: Jordyn has the compost tee data.")

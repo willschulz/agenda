@@ -4079,6 +4079,23 @@ function renderMeetingModal(m) {
       el('summary', {}, [label]), toggle, pre,
     ]);
   }
+  // Recorded on several devices: the Mac lines the recordings up and
+  // settles what one of them heard clearly; what none settles stays open.
+  const comb = m.combined;
+  let combinedBlock = null;
+  if (comb && comb.markdown) {
+    const open = (comb.open_questions || []).length;
+    const parts = [`${(comb.meeting_ids || []).length} recordings`];
+    if (typeof comb.agreement === 'number') parts.push(`${Math.round(comb.agreement * 100)}% agree`);
+    if (comb.settled) parts.push(`${comb.settled} settled from the recordings`);
+    parts.push(open ? `${open} open` : 'nothing left open');
+    if (!comb.current) parts.push('a recording changed since; updating');
+    combinedBlock = el('details', { class: 'meeting-transcript', open: '' }, [
+      el('summary', {}, [`Combined transcript (${parts.join(' · ')})`]),
+      // Shown as plain text, like the transcript below it.
+      el('pre', {}, [comb.markdown.replace(/\*\*/g, '').replace(/^#+ /gm, '').replace(/^> /gm, '')]),
+    ]);
+  }
   const frames = m.frames || [];
   const screensStrip = frames.length ? el('div', { class: 'meeting-block' }, [
     el('h3', {}, [`Screens (${frames.length})`]),
@@ -4140,7 +4157,7 @@ function renderMeetingModal(m) {
     _meetingList('Open questions', m.open_questions),
     screensStrip,
     reviewHint,
-    transcript, notes, chat,
+    combinedBlock, transcript, notes, chat,
   ].filter(Boolean));
 }
 
