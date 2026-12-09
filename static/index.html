@@ -9140,7 +9140,7 @@ async function usageRenderWindowDetails() {
     summary.push(el('div', { class: 'usage-hero' }, [
       el('span', { class: 'usage-hero-value' }, [fmtUsd(billing.billed_micros)]),
       el('span', { class: 'usage-hero-label' }, [
-        `actually paid ${rangeText} · ${fmtUsd(total)} at API list prices · ` +
+        `actually paid ${rangeText} · ` +
         `${current.totals.events.toLocaleString()} model responses`,
       ]),
     ]));
@@ -9163,10 +9163,18 @@ async function usageRenderWindowDetails() {
       .map(src => `${sourceLabel(src)} ${srcTotals[src] ? fmtShare(srcTotals[src].share_bp) : '0%'}`)
       .join(' · '),
   ]));
-  summary.push(el('div', { class: 'usage-basis' }, [
-    'Estimated at pay-as-you-go API list prices — not what a subscription bills you.' +
-    (unpriced ? ` ${unpriced.toLocaleString()} responses use a model without a known price and are not included.` : ''),
-  ]));
+  // With subscriptions entered the panel shows what was paid; API list
+  // prices only weight the split behind the scenes, so they are not shown.
+  const unpricedNote = unpriced
+    ? `${unpriced.toLocaleString()} responses use a model without a known price and are not included.` : '';
+  if (!billing.configured) {
+    summary.push(el('div', { class: 'usage-basis' }, [
+      'Estimated at pay-as-you-go API list prices — not what a subscription bills you.' +
+      (unpricedNote ? ` ${unpricedNote}` : ''),
+    ]));
+  } else if (unpricedNote) {
+    summary.push(el('div', { class: 'usage-basis' }, [unpricedNote]));
+  }
   p.summary.replaceChildren(...summary);
 
   // Table view over the same window (also the accessible equivalent of the
