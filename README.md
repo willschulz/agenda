@@ -300,6 +300,8 @@ stay on the Mac and are never synced.
 | `GET` | `/api/usage/unattributed` | Sessions no rule could attribute |
 | `PUT`/`DELETE` | `/api/usage/sessions/{source}/{session_id}/assignment` | Manually attribute a session |
 | `GET` | `/api/usage/pricing` | The price table in effect |
+| `GET` | `/api/usage/colors` | Each project's chart color |
+| `PUT`/`DELETE` | `/api/usage/colors/<project_id>` | Set a project's color (`{"color": "#rrggbb"}`), or clear it |
 | `GET` | `/api/quota` | Usage-limit windows with pace |
 | `PATCH` | `/api/quota/config` | Pace target and tolerance |
 | `GET` | `/api/quota/history` | Raw usage-limit observations |

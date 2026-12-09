@@ -34,11 +34,13 @@ Claude Code's `settings.json` if you want older history available.
 | `GET` | `/api/usage/sessions?since=YYYY-MM-DD` | Per-session totals, tool-reported cost, todo markers |
 | `GET` | `/api/usage/by-project?since=YYYY-MM-DD&until=YYYY-MM-DD&tz_offset_minutes=N` | Estimates per project and local day, with attribution shares |
 | `GET` | `/api/usage/todos/<id>` | All-time usage attributed to a todo and its subtasks |
-| `GET` | `/api/usage/unattributed?since=YYYY-MM-DD` | Sessions no rule could attribute |
+| `GET` | `/api/usage/unattributed?since=YYYY-MM-DD&until=YYYY-MM-DD` | Sessions no rule could attribute |
 | `PUT`/`DELETE` | `/api/usage/sessions/<source>/<session_id>/assignment` | Assign a session to `{"project_id"}` or `{"todo_id"}`, or clear |
 | `GET`/`POST` | `/api/usage/billing` | List or add what you pay (`source`, `label`, `kind`: `monthly`/`one_off`, `amount_usd`, `start_date`, `end_date`) |
 | `PUT`/`DELETE` | `/api/usage/billing/<id>` | Replace or remove a charge |
 | `GET` | `/api/usage/pricing` | The price table in effect |
+| `GET` | `/api/usage/colors` | Each project's chart color (`{"colors": {"<project_id>": "#rrggbb"}}`) |
+| `PUT`/`DELETE` | `/api/usage/colors/<project_id>` | Set a project's color (`{"color": "#rrggbb"}`), or clear it |
 
 ## Batch format
 
@@ -133,6 +135,21 @@ A todo's usage includes its subtasks.
 The bundled price table can be overridden by placing an edited copy named
 `pricing.json` next to Agenda's database
 (`~/Library/Application Support/Agenda/`).
+
+## Project colors
+
+Each project keeps one color in the usage panel, whichever dates are on
+screen. A project without one gets the hue farthest from those already in
+use, and keeps it. Only the hue identifies the project: the panel sets
+lightness for light or dark mode, so a dark tint and a bright color with the
+same hue look the same in the chart. The colors are local, like the rest of
+the ledger, so other tools on this Mac can share them, for example to tint
+a terminal window by the project it is working on.
+
+The panel shows 60 days at a time. Swipe sideways on the chart, use the
+arrow buttons, or press ← and → to move back through all recorded history.
+The ten projects with the most usage in view are drawn in their colors; the
+rest are grey. Hovering a project in the table highlights its bars.
 
 ## Sending from another machine
 

@@ -2637,20 +2637,17 @@
 
   /* ---- AI usage (opt-in ledger) ---- */
   :root {
-    --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;
-    --series-4: #eda100; --series-5: #e87ba4; --series-6: #008300;
+    --usage-sat: 62%; --usage-light: 46%;
     --series-other: #b5b2a8; --series-unattr: #8f8c84;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
-      --series-4: #c98500; --series-5: #d55181; --series-6: #008300;
+      --usage-sat: 62%; --usage-light: 56%;
       --series-other: #5f5c55; --series-unattr: #85827a;
     }
   }
   :root[data-theme="dark"] {
-    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
-    --series-4: #c98500; --series-5: #d55181; --series-6: #008300;
+    --usage-sat: 62%; --usage-light: 56%;
     --series-other: #5f5c55; --series-unattr: #85827a;
   }
   .card-usage {
@@ -2687,12 +2684,18 @@
     padding: 14px 20px; border-bottom: 1px solid var(--border);
   }
   .usage-head h2 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; }
-  .usage-range { display: flex; gap: 4px; }
-  .usage-range button {
+  .usage-nav { display: flex; align-items: center; gap: 4px; }
+  .usage-nav.hidden, .usage-nav button.hidden { display: none; }
+  .usage-nav button {
     font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px;
     border: 1px solid var(--border); background: transparent; color: var(--text-muted); cursor: pointer;
   }
-  .usage-range button.active { background: var(--bg-hover); color: var(--text); border-color: var(--text-faint); }
+  .usage-nav button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+  .usage-nav button:disabled { opacity: 0.35; cursor: default; }
+  #usage-range-label {
+    font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+    min-width: 128px; text-align: center;
+  }
   .usage-body { overflow-y: auto; padding: 16px 20px 20px; position: relative; }
   .usage-hero { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   .usage-hero-value { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -2703,6 +2706,11 @@
   .usage-chart .axis-label { fill: var(--text-faint); font-size: 10px; font-variant-numeric: tabular-nums; }
   .usage-chart .col-hit { fill: transparent; }
   .usage-chart .col-hit:hover, .usage-chart .col-hit.focus { fill: var(--bg-hover); opacity: 0.6; }
+  .usage-chart .seg { transition: opacity 0.12s; }
+  .usage-chart.hl .seg:not(.on) { opacity: 0.18; }
+  .usage-chart-wrap { touch-action: pan-y; }
+  .usage-legend-item { cursor: default; }
+  .usage-table tbody tr.hl td { background: var(--bg-hover); }
   .usage-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0 4px; font-size: 12px; color: var(--text-muted); }
   .usage-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
   .usage-swatch.hatch, .usage-tip .hatch {
@@ -3261,9 +3269,11 @@
 <dialog id="usage-modal" aria-labelledby="usage-title">
   <div class="usage-head">
     <h2 id="usage-title">AI usage</h2>
-    <div class="usage-range" role="group" aria-label="Range">
-      <button type="button" data-usage-range="30" class="active">30 days</button>
-      <button type="button" data-usage-range="90">90 days</button>
+    <div class="usage-nav hidden" id="usage-nav" role="group" aria-label="Date range">
+      <button type="button" id="usage-today" class="hidden">Today</button>
+      <button type="button" id="usage-prev" aria-label="Earlier" title="Earlier (← or swipe)">&#x2039;</button>
+      <span id="usage-range-label" aria-live="polite"></span>
+      <button type="button" id="usage-next" aria-label="Later" title="Later (→ or swipe)">&#x203A;</button>
     </div>
     <button id="usage-close" class="btn-icon" type="button" aria-label="Close">&#x2715;</button>
   </div>
@@ -8607,13 +8617,13 @@ function scrollToCompletedTodo(todo, project) {
 // All amounts are API-equivalent estimates in micro-USD, never billed spend.
 // ---------------------------------------------------------------------------
 
-const USAGE_SERIES = 6;
 // `var` so cards rendered before this block has run see `undefined`, not a TDZ error.
 var usageState = {
   config: null,
   badge: {},          // project_id -> {share_bp, by_source} over the last 30 days
-  rangeDays: 30,
-  colorOrder: [],     // project ids by 90-day spend; fixes each project's color
+  endOffset: 0,       // the Usage panel's window ends this many days before today
+  history: null,      // all-time by-project usage, for the scrollable chart
+  colors: {},         // project_id -> #rrggbb (only the hue is used)
 };
 
 function fmtUsd(micros) {
@@ -8725,8 +8735,112 @@ function projectName(pid) {
   return a ? a.name : `Project ${pid}`;
 }
 
+// The panel shows a 60-day window that scrolls back through all recorded
+// history. Each project keeps one hue everywhere (GET /api/usage/colors); the
+// top projects in the visible window are drawn in their hue, the rest grey.
+const USAGE_WINDOW_DAYS = 60;
+const USAGE_TOP = 10;
+const USAGE_STEP_DAYS = 30;
+
+function usageDayKeys(endOffset) {
+  const keys = [];
+  for (let i = USAGE_WINDOW_DAYS - 1; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - endOffset - i); keys.push(localISODate(d));
+  }
+  return keys;
+}
+
+function usageFmtDay(day, opts = { month: 'short', day: 'numeric' }) {
+  return new Date(day + 'T12:00:00').toLocaleDateString(undefined, opts);
+}
+
+function usageRangeText(keys) {
+  const first = keys[0], last = keys[keys.length - 1];
+  const withYear = first.slice(0, 4) !== last.slice(0, 4) || last.slice(0, 4) !== localISODate(new Date()).slice(0, 4);
+  const opts = withYear ? { month: 'short', day: 'numeric', year: 'numeric' } : undefined;
+  return `${usageFmtDay(first, opts)} – ${usageFmtDay(last, opts)}`;
+}
+
+function hexHue(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return 0;
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+  if (!d) return 0;
+  const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round((h * 60 + 360) % 360);
+}
+
+/** A project's hue at the theme's chart lightness, optionally shifted. */
+function usageHsl(hue, shift = 0) {
+  return `hsl(${hue} var(--usage-sat) calc(var(--usage-light) + ${shift}%))`;
+}
+
+function usageProjectColor(pid) {
+  return usageHsl(hexHue((usageState.colors || {})[pid]));
+}
+
+/** Rank projects by spend inside the window and color the top ones. Two
+ *  colored projects with close hues get different lightness. */
+function usageWindowSeries(keys) {
+  const days = new Set(keys);
+  const sums = [];
+  for (const p of (usageState.history && usageState.history.projects) || []) {
+    if (p.project_id == null) continue;
+    let s = 0;
+    for (const [d, m] of Object.entries(p.by_day || {})) if (days.has(d)) s += m;
+    if (s > 0) sums.push([p.project_id, s]);
+  }
+  sums.sort((a, b) => b[1] - a[1]);
+  const top = sums.slice(0, USAGE_TOP).map(x => x[0]);
+  const color = {};
+  const placed = [];
+  for (const pid of top) {
+    const hue = hexHue((usageState.colors || {})[pid]);
+    const near = placed
+      .filter(q => Math.min(Math.abs(q.hue - hue), 360 - Math.abs(q.hue - hue)) < 24)
+      .map(q => q.shift);
+    const shift = [0, 14, -14].find(s => !near.includes(s)) ?? 0;
+    placed.push({ hue, shift });
+    color[pid] = usageHsl(hue, shift);
+  }
+  return { ranked: sums.map(x => x[0]), top, color };
+}
+
+function usageLatestOffset() {
+  let earliest = null;
+  for (const p of (usageState.history && usageState.history.projects) || []) {
+    for (const d of Object.keys(p.by_day || {})) if (!earliest || d < earliest) earliest = d;
+  }
+  if (!earliest) return 0;
+  const span = Math.round((new Date(localISODate(new Date()) + 'T12:00:00') - new Date(earliest + 'T12:00:00')) / 86400000);
+  return Math.max(0, span - (USAGE_WINDOW_DAYS - 1));
+}
+
+/** Move the window so it ends `offset` days before today. */
+function usageMoveTo(offset) {
+  const clamped = Math.max(0, Math.min(usageLatestOffset(), Math.round(offset)));
+  if (clamped === usageState.endOffset && usageState.chartSvg) return;
+  usageState.endOffset = clamped;
+  usageRenderWindowChart();
+  clearTimeout(usageState.windowTimer);
+  usageState.windowTimer = setTimeout(usageRenderWindowDetails, 220);
+}
+
+function usageUpdateNav() {
+  const keys = usageDayKeys(usageState.endOffset);
+  const label = document.getElementById('usage-range-label');
+  if (label) label.textContent = usageRangeText(keys);
+  const prev = document.getElementById('usage-prev');
+  const next = document.getElementById('usage-next');
+  const today = document.getElementById('usage-today');
+  if (prev) prev.disabled = usageState.endOffset >= usageLatestOffset();
+  if (next) next.disabled = usageState.endOffset <= 0;
+  if (today) today.classList.toggle('hidden', usageState.endOffset <= 0);
+}
+
 async function renderUsagePanel() {
   usageBody.replaceChildren(el('div', { class: 'usage-empty' }, ['Loading…']));
+  document.getElementById('usage-nav')?.classList.add('hidden');
   let config;
   try { config = await api('GET', '/api/usage/config'); } catch {
     usageBody.replaceChildren(el('div', { class: 'usage-empty' }, ['Usage data is unavailable.']));
@@ -8747,131 +8861,223 @@ async function renderUsagePanel() {
     );
     return;
   }
-  const days = usageState.rangeDays;
-  let current, colorBasis, unattributed;
   try {
-    [current, colorBasis, unattributed] = await Promise.all([
-      api('GET', `/api/usage/by-project?${usageQuery(days)}`),
-      days === 90 ? null : api('GET', `/api/usage/by-project?${usageQuery(90)}`),
-      api('GET', `/api/usage/unattributed?${usageQuery(days)}`),
+    const [history, colors] = await Promise.all([
+      api('GET', `/api/usage/by-project?tz_offset_minutes=${new Date().getTimezoneOffset()}`),
+      api('GET', '/api/usage/colors'),
     ]);
+    usageState.history = history;
+    usageState.colors = colors.colors || {};
   } catch {
     usageBody.replaceChildren(el('div', { class: 'usage-empty' }, ['Could not load usage.']));
     return;
   }
-  colorBasis = colorBasis || current;
-  // Color follows the project, not its rank in the visible range.
-  usageState.colorOrder = (colorBasis.projects || [])
-    .filter(p => p.project_id != null && p.estimate_micros > 0)
-    .map(p => p.project_id);
-  const seriesIds = usageState.colorOrder.slice(0, USAGE_SERIES);
-  const seriesColor = Object.fromEntries(seriesIds.map((pid, i) => [pid, `var(--series-${i + 1})`]));
+  usageState.endOffset = Math.min(usageState.endOffset || 0, usageLatestOffset());
+  usageState.chartSvg = null;
+
+  const last = config.last_scan_at ? new Date(config.last_scan_at).toLocaleString() : 'never';
+  const scanBtn = el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
+    scanBtn.disabled = true;
+    try { await api('POST', '/api/usage/scan'); } finally { scanBtn.disabled = false; }
+    await renderUsagePanel();
+    refreshUsageBadges();
+  } }, ['Scan now']);
+  usageState.parts = {
+    summary: el('div', {}),
+    chart: el('div', { class: 'usage-chart-wrap' }),
+    legend: el('div', { class: 'usage-legend' }),
+    table: el('div', {}),
+    sessions: el('div', {}),
+  };
+  const p = usageState.parts;
+  p.chart.addEventListener('wheel', usageOnWheel, { passive: false });
+  usageBody.replaceChildren(
+    p.summary, p.chart, p.legend, p.table,
+    ...await renderBillingSection(),
+    p.sessions,
+    el('div', { class: 'usage-status' }, [
+      el('span', {}, [`Last scan: ${last}${config.last_scan_status === 'error' ? ' (failed)' : ''}`]),
+      scanBtn,
+    ]),
+  );
+  document.getElementById('usage-nav')?.classList.remove('hidden');
+  usageRenderWindowChart();
+  await usageRenderWindowDetails();
+}
+
+/** Trackpad swipes (or shift + wheel) scroll the window one day per column. */
+function usageOnWheel(e) {
+  const dx = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : (e.shiftKey ? e.deltaY : 0);
+  if (!dx) return;
+  e.preventDefault();
+  const colPx = usageState.parts.chart.getBoundingClientRect().width * 0.92 / USAGE_WINDOW_DAYS;
+  usageState.wheelAcc = (usageState.wheelAcc || 0) + dx;
+  const days = Math.trunc(usageState.wheelAcc / Math.max(colPx, 1));
+  if (!days) return;
+  usageState.wheelAcc -= days * colPx;
+  usageMoveTo(usageState.endOffset - days);
+}
+
+/** Chart and legend: drawn from the full history, so scrolling is instant. */
+function usageRenderWindowChart() {
+  const p = usageState.parts;
+  if (!p) return;
+  const keys = usageDayKeys(usageState.endOffset);
+  const win = usageWindowSeries(keys);
+  usageState.win = win;
+  const valueOf = {};
+  for (const proj of usageState.history.projects || []) {
+    const key = proj.project_id == null ? 'none' : proj.project_id;
+    for (const [day, m] of Object.entries(proj.by_day || {})) {
+      valueOf[day] = valueOf[day] || {};
+      valueOf[day][key] = (valueOf[day][key] || 0) + m;
+    }
+  }
+  const chart = buildUsageChart(keys, win, valueOf);
+  usageState.chartSvg = chart.querySelector('svg');
+  p.chart.replaceChildren(chart);
+  const others = win.ranked.length > win.top.length;
+  const hasNone = keys.some(d => (valueOf[d] || {}).none > 0);
+  const legendItem = (key, name, swatch) => el('span', {
+    class: 'usage-legend-item',
+    onmouseenter: () => usageHighlight(key),
+    onmouseleave: () => usageHighlight(null),
+  }, [swatch, name]);
+  p.legend.replaceChildren(
+    ...win.top.map(pid => legendItem(pid, projectName(pid),
+      el('span', { class: 'usage-swatch', style: `background:${win.color[pid]}` }))),
+    ...(others ? [legendItem('other', 'Other projects', el('span', { class: 'usage-swatch', style: 'background:var(--series-other)' }))] : []),
+    ...(hasNone ? [legendItem('none', 'Unattributed', el('span', { class: 'usage-swatch hatch' }))] : []),
+  );
+  usageUpdateNav();
+}
+
+/** Highlight one project's segments (key: project id, 'other', 'none', or null). */
+function usageHighlight(key) {
+  const svg = usageState.chartSvg;
+  if (!svg) return;
+  svg.classList.toggle('hl', key != null);
+  for (const s of svg.querySelectorAll('.seg')) {
+    const k = s.dataset.key;
+    const on = key != null && (k === String(key) || (key === 'other' && s.dataset.own));
+    s.classList.toggle('on', !!on);
+    // A grey project lights up in its own hue while it is highlighted alone.
+    if (s.dataset.own) s.style.fill = on && key !== 'other' ? s.dataset.own : 'var(--series-other)';
+  }
+  for (const tr of usageBody.querySelectorAll('.usage-table tbody tr')) {
+    tr.classList.toggle('hl', key != null && tr.dataset.key === String(key));
+  }
+}
+
+/** Totals, table and unattributed sessions for the window, from the server. */
+async function usageRenderWindowDetails() {
+  const p = usageState.parts;
+  if (!p) return;
+  const keys = usageDayKeys(usageState.endOffset);
+  const range = `since=${keys[0]}&until=${keys[keys.length - 1]}&tz_offset_minutes=${new Date().getTimezoneOffset()}`;
+  const seq = (usageState.windowSeq = (usageState.windowSeq || 0) + 1);
+  let current, unattributed;
+  try {
+    [current, unattributed] = await Promise.all([
+      api('GET', `/api/usage/by-project?${range}`),
+      api('GET', `/api/usage/unattributed?${range}`),
+    ]);
+  } catch {
+    if (seq === usageState.windowSeq) p.table.replaceChildren(el('div', { class: 'usage-empty' }, ['Could not load usage.']));
+    return;
+  }
+  if (seq !== usageState.windowSeq || usageState.parts !== p) return;
+  const win = usageWindowSeries(keys);
+  const rangeText = usageRangeText(keys);
 
   const total = current.totals.estimate_micros;
   const billing = current.billing || { configured: false, by_source: {} };
-  const nodes = [];
+  const summary = [];
   if (billing.configured) {
-    nodes.push(el('div', { class: 'usage-hero' }, [
+    summary.push(el('div', { class: 'usage-hero' }, [
       el('span', { class: 'usage-hero-value' }, [fmtUsd(billing.billed_micros)]),
       el('span', { class: 'usage-hero-label' }, [
-        `actually paid for the last ${days} days · ${fmtUsd(total)} at API list prices · ` +
+        `actually paid ${rangeText} · ${fmtUsd(total)} at API list prices · ` +
         `${current.totals.events.toLocaleString()} model responses`,
       ]),
     ]));
-    nodes.push(el('div', { class: 'usage-basis' }, [
+    summary.push(el('div', { class: 'usage-basis' }, [
       Object.entries(billing.by_source).map(([src, b]) => b.unallocated_micros > 0
         ? `${sourceLabel(src)} ${fmtUsd(b.billed_micros)} — not split by project yet (no ${sourceLabel(src)} usage data)`
         : `${sourceLabel(src)} ${fmtUsd(b.billed_micros)} split by its usage`).join(' · '),
     ]));
   } else {
-    nodes.push(el('div', { class: 'usage-hero' }, [
+    summary.push(el('div', { class: 'usage-hero' }, [
       el('span', { class: 'usage-hero-value' }, [fmtUsd(total)]),
-      el('span', { class: 'usage-hero-label' }, [`last ${days} days · ${current.totals.events.toLocaleString()} model responses`]),
+      el('span', { class: 'usage-hero-label' }, [`${rangeText} · ${current.totals.events.toLocaleString()} model responses`]),
     ]));
   }
   const unpriced = current.totals.unpriced_events;
   const srcTotals = current.by_source || {};
-  nodes.push(el('div', { class: 'usage-basis' }, [
+  summary.push(el('div', { class: 'usage-basis' }, [
     'By tool: ' + USAGE_KNOWN_SOURCES
       .concat(Object.keys(srcTotals).filter(s => !USAGE_KNOWN_SOURCES.includes(s)))
       .map(src => `${sourceLabel(src)} ${srcTotals[src] ? fmtShare(srcTotals[src].share_bp) : '0%'}`)
       .join(' · '),
   ]));
-  nodes.push(el('div', { class: 'usage-basis' }, [
+  summary.push(el('div', { class: 'usage-basis' }, [
     'Estimated at pay-as-you-go API list prices — not what a subscription bills you.' +
     (unpriced ? ` ${unpriced.toLocaleString()} responses use a model without a known price and are not included.` : ''),
   ]));
+  p.summary.replaceChildren(...summary);
 
-  // Series per day: listed projects, Other, Unattributed.
-  const dayKeys = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(); d.setDate(d.getDate() - i); dayKeys.push(localISODate(d));
-  }
-  const series = [
-    ...seriesIds.map(pid => ({ key: pid, name: projectName(pid), color: seriesColor[pid] })),
-    { key: 'other', name: 'Other projects', color: 'var(--series-other)' },
-    { key: 'none', name: 'Unattributed', color: 'url(#usage-hatch)', hatch: true },
-  ];
-  const valueOf = {}; // day -> seriesKey -> micros
-  for (const p of current.projects || []) {
-    const key = p.project_id == null ? 'none' : (seriesColor[p.project_id] ? p.project_id : 'other');
-    for (const [day, m] of Object.entries(p.by_day || {})) {
-      valueOf[day] = valueOf[day] || {};
-      valueOf[day][key] = (valueOf[day][key] || 0) + m;
-    }
-  }
-  const visible = series.filter(s => dayKeys.some(d => (valueOf[d] || {})[s.key] > 0));
-  nodes.push(buildUsageChart(dayKeys, visible, valueOf));
-  if (visible.length) {
-    nodes.push(el('div', { class: 'usage-legend' }, visible.map(s => el('span', {}, [
-      el('span', { class: 'usage-swatch' + (s.hatch ? ' hatch' : ''), style: s.hatch ? '' : `background:${s.color}` }),
-      s.name,
-    ]))));
-  }
-
-  // Table view (also the accessible equivalent of the chart).
-  const rows = (current.projects || []).filter(p => p.estimate_micros > 0 || p.unpriced_events > 0);
+  // Table view (also the accessible equivalent of the chart). Hovering a row
+  // highlights that project's bars.
+  const rows = (current.projects || []).filter(r => r.estimate_micros > 0 || r.unpriced_events > 0);
   const tableSources = Object.keys(srcTotals).length > 1 ? Object.keys(srcTotals) : [];
+  const table = [];
   if (rows.length) {
-    nodes.push(el('table', { class: 'usage-table' }, [
+    table.push(el('table', { class: 'usage-table' }, [
       el('thead', {}, [el('tr', {}, [
         el('th', {}, ['Project']), el('th', { class: 'num' }, ['Share']),
         ...tableSources.map(src => el('th', { class: 'num' }, [sourceLabel(src)])),
         ...(billing.configured ? [el('th', { class: 'num' }, ['Actual cost'])] : []),
         el('th', { class: 'num' }, ['API estimate']), el('th', { class: 'num' }, ['Output tokens']),
       ])]),
-      el('tbody', {}, rows.map(p => el('tr', {}, [
-        el('td', {}, [
-          el('span', {
-            class: 'usage-swatch' + (p.project_id == null ? ' hatch' : ''),
-            style: p.project_id == null ? '' : `background:${seriesColor[p.project_id] || 'var(--series-other)'}`,
-          }),
-          p.project_id == null ? 'Unattributed' : projectName(p.project_id),
-        ]),
-        el('td', { class: 'num' }, [fmtShare(p.share_bp)]),
-        ...tableSources.map(src => el('td', { class: 'num' }, [
-          p.by_source && p.by_source[src] ? fmtShare(p.by_source[src].share_bp) : '–',
-        ])),
-        ...(billing.configured ? [el('td', { class: 'num' }, [fmtUsd(p.allocated_micros)])] : []),
-        el('td', { class: 'num' }, [fmtUsd(p.estimate_micros)]),
-        el('td', { class: 'num' }, [p.output_tokens.toLocaleString()]),
-      ]))),
+      el('tbody', {}, rows.map(r => {
+        const key = r.project_id == null ? 'none' : String(r.project_id);
+        return el('tr', {
+          'data-key': key,
+          onmouseenter: () => usageHighlight(key),
+          onmouseleave: () => usageHighlight(null),
+        }, [
+          el('td', {}, [
+            el('span', {
+              class: 'usage-swatch' + (r.project_id == null ? ' hatch' : ''),
+              style: r.project_id == null ? '' : `background:${win.color[r.project_id] || 'var(--series-other)'}`,
+            }),
+            r.project_id == null ? 'Unattributed' : projectName(r.project_id),
+          ]),
+          el('td', { class: 'num' }, [fmtShare(r.share_bp)]),
+          ...tableSources.map(src => el('td', { class: 'num' }, [
+            r.by_source && r.by_source[src] ? fmtShare(r.by_source[src].share_bp) : '–',
+          ])),
+          ...(billing.configured ? [el('td', { class: 'num' }, [fmtUsd(r.allocated_micros)])] : []),
+          el('td', { class: 'num' }, [fmtUsd(r.estimate_micros)]),
+          el('td', { class: 'num' }, [r.output_tokens.toLocaleString()]),
+        ]);
+      })),
     ]));
     const m = current.by_method;
     const pct = k => total ? `${Math.round(100 * m[k].estimate_micros / total)}%` : '0%';
-    nodes.push(el('div', { class: 'usage-methods' }, [
+    table.push(el('div', { class: 'usage-methods' }, [
       `Attributed by agent todo markers ${pct('todo')} · working folder ${pct('cwd')} · manual ${pct('manual')} · unattributed ${pct('unattributed')}`,
     ]));
   } else {
-    nodes.push(el('div', { class: 'usage-empty' }, ['No usage recorded in this range yet.']));
+    table.push(el('div', { class: 'usage-empty' }, ['No usage recorded in this range.']));
   }
+  p.table.replaceChildren(...table);
 
-  nodes.push(...await renderBillingSection());
-
-  // Unattributed sessions → assign to a project.
+  // Unattributed sessions in the window → assign to a project.
   const sessions = unattributed.sessions || [];
+  const out = [];
   if (sessions.length) {
-    nodes.push(el('div', { class: 'usage-section-title' }, ['Unattributed sessions']));
+    out.push(el('div', { class: 'usage-section-title' }, ['Unattributed sessions']));
     const projects = CATEGORY_ORDER.flatMap(c => state.projects[c] || []);
     for (const s of sessions) {
       const select = el('select', {
@@ -8884,9 +9090,9 @@ async function renderUsagePanel() {
           await renderUsagePanel();
           refreshUsageBadges();
         },
-      }, [el('option', { value: '' }, ['Assign to…']), ...projects.map(p => el('option', { value: String(p.id) }, [p.name]))]);
+      }, [el('option', { value: '' }, ['Assign to…']), ...projects.map(pr => el('option', { value: String(pr.id) }, [pr.name]))]);
       const where = (s.cwds || []).map(c => c.split('/').filter(Boolean).pop() || c).join(', ');
-      nodes.push(el('div', { class: 'usage-session' }, [
+      out.push(el('div', { class: 'usage-session' }, [
         el('span', { class: 's-when' }, [new Date(s.last_ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })]),
         el('span', { class: 's-where', title: (s.cwds || []).join('\n') }, [where || s.source]),
         el('span', { class: 's-cost' }, [fmtUsd(s.estimate_micros)]),
@@ -8894,19 +9100,7 @@ async function renderUsagePanel() {
       ]));
     }
   }
-
-  const last = config.last_scan_at ? new Date(config.last_scan_at).toLocaleString() : 'never';
-  const scanBtn = el('button', { class: 'btn btn-sm', type: 'button', onclick: async () => {
-    scanBtn.disabled = true;
-    try { await api('POST', '/api/usage/scan'); } finally { scanBtn.disabled = false; }
-    await renderUsagePanel();
-    refreshUsageBadges();
-  } }, ['Scan now']);
-  nodes.push(el('div', { class: 'usage-status' }, [
-    el('span', {}, [`Last scan: ${last}${config.last_scan_status === 'error' ? ' (failed)' : ''}`]),
-    scanBtn,
-  ]));
-  usageBody.replaceChildren(...nodes);
+  p.sessions.replaceChildren(...out);
 }
 
 /** "What you pay" list + add form. Amounts are what the user is billed. */
@@ -8960,10 +9154,13 @@ async function renderBillingSection() {
   return out;
 }
 
-function buildUsageChart(dayKeys, series, valueOf) {
+function buildUsageChart(dayKeys, win, valueOf) {
   const W = 720, H = 200, padL = 44, padR = 6, padT = 8, padB = 22;
   const innerW = W - padL - padR, innerH = H - padT - padB;
-  const totals = dayKeys.map(d => series.reduce((a, s) => a + ((valueOf[d] || {})[s.key] || 0), 0));
+  // Stack order: colored projects by rank, then grey ones, then Unattributed.
+  const order = [...win.top, ...win.ranked.filter(pid => !(pid in win.color)), 'none'];
+  const groupOf = k => k === 'none' ? 'none' : (k in win.color ? 'top' : 'other');
+  const totals = dayKeys.map(d => order.reduce((a, k) => a + ((valueOf[d] || {})[k] || 0), 0));
   const max = Math.max(...totals, 1);
   // A "nice" axis ceiling: 1, 2, or 5 × 10^n dollars.
   const maxUsd = max / 1e6;
@@ -8992,29 +9189,36 @@ function buildUsageChart(dayKeys, series, valueOf) {
   }
   const band = innerW / dayKeys.length;
   const barW = Math.max(2, Math.min(18, band * 0.68));
-  const labelEvery = dayKeys.length > 45 ? 14 : 7;
   const tip = el('div', { class: 'usage-tip hidden' });
+  const nameOf = k => k === 'none' ? 'Unattributed' : projectName(k);
 
   dayKeys.forEach((day, i) => {
     const x = padL + i * band + (band - barW) / 2;
     const vals = valueOf[day] || {};
-    let base = 0;
-    const present = series.filter(s => vals[s.key] > 0);
-    present.forEach((s, j) => {
-      const usd = vals[s.key] / 1e6;
+    const present = order.filter(k => vals[k] > 0);
+    let base = 0, prevGroup = null;
+    present.forEach((k, j) => {
+      const usd = vals[k] / 1e6;
       const y0 = yOf(base), y1 = yOf(base + usd);
       base += usd;
-      const top = j === present.length - 1;
-      // 2px surface gap between stacked fills; data end rounded on top only.
-      const h = Math.max(0, y0 - y1 - (j > 0 ? 2 : 0));
+      const group = groupOf(k);
+      // 2px surface gap between colored fills and between groups; grey
+      // projects stack flush so many small ones don't eat the bar.
+      const gap = j > 0 && (group !== prevGroup || group === 'top') ? 2 : 0;
+      prevGroup = group;
+      const h = Math.max(0, y0 - y1 - gap);
       if (h <= 0) return;
+      const fill = k === 'none' ? 'url(#usage-hatch)' : (win.color[k] || 'var(--series-other)');
+      const attrs = { class: 'seg', 'data-key': String(k), style: `fill:${fill}` };
+      if (group === 'other') attrs['data-own'] = usageProjectColor(k);
+      const top = j === present.length - 1;
       svg.appendChild(top
-        ? svgEl('path', { d: topRoundedRect(x, y1, barW, h, Math.min(4, barW / 2)), fill: s.color })
-        : svgEl('rect', { x, y: y1, width: barW, height: h, fill: s.color }));
+        ? svgEl('path', { ...attrs, d: topRoundedRect(x, y1, barW, h, Math.min(4, barW / 2)) })
+        : svgEl('rect', { ...attrs, x, y: y1, width: barW, height: h }));
     });
-    if ((dayKeys.length - 1 - i) % labelEvery === 0) {
+    const [, mm, dd] = day.split('-');
+    if (Number(dd) === 1 || Number(dd) === 15) {
       const t = svgEl('text', { class: 'axis-label', x: padL + i * band + band / 2, y: H - 6, 'text-anchor': 'middle' });
-      const [, mm, dd] = day.split('-');
       t.textContent = `${Number(mm)}/${Number(dd)}`;
       svg.appendChild(t);
     }
@@ -9022,20 +9226,23 @@ function buildUsageChart(dayKeys, series, valueOf) {
     const hit = svgEl('rect', { class: 'col-hit', x: padL + i * band, y: padT, width: band, height: innerH });
     hit.addEventListener('mouseenter', () => {
       hit.classList.add('focus');
-      const label = new Date(day + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      const label = usageFmtDay(day, { weekday: 'short', month: 'short', day: 'numeric' });
+      const shown = present.filter(k => groupOf(k) !== 'other');
+      const otherSum = present.filter(k => groupOf(k) === 'other').reduce((a, k) => a + vals[k], 0);
+      const row = (swatch, name, micros) => el('div', { class: 'tip-row' }, [swatch, el('span', {}, [name]), el('span', {}, [fmtUsd(micros)])]);
+      const rows = shown.filter(k => k !== 'none').reverse().map(k => row(
+        el('span', { class: 'usage-swatch', style: `background:${win.color[k]}` }), nameOf(k), vals[k]));
+      if (vals.none > 0) rows.unshift(row(el('span', { class: 'usage-swatch hatch' }), 'Unattributed', vals.none));
+      if (otherSum > 0) rows.push(row(el('span', { class: 'usage-swatch', style: 'background:var(--series-other)' }), 'Other projects', otherSum));
       tip.replaceChildren(
         el('div', { class: 'tip-day' }, [`${label} · ${fmtUsd(totals[i])}`]),
-        ...(present.length ? present.slice().reverse().map(s => el('div', { class: 'tip-row' }, [
-          el('span', { class: 'usage-swatch' + (s.hatch ? ' hatch' : ''), style: s.hatch ? '' : `background:${s.color}` }),
-          el('span', {}, [s.name]),
-          el('span', {}, [fmtUsd(vals[s.key])]),
-        ])) : [el('div', { class: 'tip-row' }, ['No usage'])]),
+        ...(rows.length ? rows : [el('div', { class: 'tip-row' }, ['No usage'])]),
       );
       tip.classList.remove('hidden');
       const box = svg.getBoundingClientRect();
       const scale = box.width / W;
       const left = (padL + (i + 1) * band) * scale + 8;
-      tip.style.left = `${Math.min(left, box.width - 200)}px`;
+      tip.style.left = `${Math.max(0, Math.min(left, box.width - 200))}px`;
       tip.style.top = `${svg.offsetTop + 4}px`;
     });
     hit.addEventListener('mouseleave', () => { hit.classList.remove('focus'); tip.classList.add('hidden'); });
@@ -9047,11 +9254,14 @@ function buildUsageChart(dayKeys, series, valueOf) {
 document.getElementById('usage-btn')?.addEventListener('click', openUsageModal);
 document.getElementById('usage-close')?.addEventListener('click', () => usageModal.close());
 usageModal.addEventListener('click', (e) => { if (e.target === usageModal) usageModal.close(); });
-document.querySelectorAll('[data-usage-range]').forEach(b => b.addEventListener('click', () => {
-  usageState.rangeDays = Number(b.dataset.usageRange);
-  document.querySelectorAll('[data-usage-range]').forEach(x => x.classList.toggle('active', x === b));
-  renderUsagePanel();
-}));
+document.getElementById('usage-prev')?.addEventListener('click', () => usageMoveTo(usageState.endOffset + USAGE_STEP_DAYS));
+document.getElementById('usage-next')?.addEventListener('click', () => usageMoveTo(usageState.endOffset - USAGE_STEP_DAYS));
+document.getElementById('usage-today')?.addEventListener('click', () => usageMoveTo(0));
+usageModal.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, select, textarea')) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); usageMoveTo(usageState.endOffset + (e.shiftKey ? USAGE_STEP_DAYS : 1)); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); usageMoveTo(usageState.endOffset - (e.shiftKey ? USAGE_STEP_DAYS : 1)); }
+});
 
 // ---- Todo modal cost line -----------------------------------------------------
 

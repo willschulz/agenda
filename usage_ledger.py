@@ -16,6 +16,7 @@ Design rules:
 
 from __future__ import annotations
 
+import colorsys
 import json
 import os
 import re
@@ -129,6 +130,14 @@ CREATE TABLE IF NOT EXISTS usage_assignments (
   todo_id     INTEGER,
   updated_at  TEXT    NOT NULL,
   PRIMARY KEY (source, session_id)
+);
+
+-- One color per project for usage charts (local, never synced). Other local
+-- tools may read and set these too, e.g. to tint a terminal by project.
+CREATE TABLE IF NOT EXISTS usage_project_colors (
+  project_id  INTEGER PRIMARY KEY,
+  color       TEXT    NOT NULL,              -- #rrggbb; only its hue is meant to identify the project
+  updated_at  TEXT    NOT NULL
 );
 """
 
@@ -750,12 +759,12 @@ def for_todo(
 
 def unattributed_sessions(
     since: str | None = None, tz_offset_minutes: int = 0, conn=None,
-    pricing: dict[str, Any] | None = None,
+    pricing: dict[str, Any] | None = None, until: str | None = None,
 ) -> list[dict[str, Any]]:
     """Sessions with usage that no rule could attribute, newest first."""
     conn = conn or db.get_conn()
     pricing = pricing or load_pricing()
-    attributor, rows = _attributed_groups(conn, since, None, tz_offset_minutes)
+    attributor, rows = _attributed_groups(conn, since, until, tz_offset_minutes)
     groups: dict = {}
     meta: dict = {}
     for r in rows:
@@ -780,6 +789,73 @@ def unattributed_sessions(
         })
     out.sort(key=lambda s: s["last_ts"], reverse=True)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Project colors (stable across ranges; hue identifies the project)
+# ---------------------------------------------------------------------------
+
+_HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _hue_deg(color: str) -> float:
+    r, g, b = (int(color[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    return colorsys.rgb_to_hls(r, g, b)[0] * 360
+
+
+def _free_hue(taken: list[float]) -> int:
+    """The whole-degree hue farthest from every taken hue (lowest on ties)."""
+    if not taken:
+        return 210
+    def gap(h: int) -> float:
+        return min(min(abs(h - t), 360 - abs(h - t)) for t in taken)
+    return max(range(360), key=lambda h: (gap(h), -h))
+
+
+def _hue_color(hue: int) -> str:
+    r, g, b = colorsys.hls_to_rgb(hue / 360, 0.5, 0.6)
+    return "#{:02x}{:02x}{:02x}".format(*(round(c * 255) for c in (r, g, b)))
+
+
+def project_colors(conn=None) -> dict[int, str]:
+    """Every project's color, giving new projects the hue farthest from the
+    ones already in use. Assigned colors are stored, so they never shift."""
+    conn = conn or db.get_conn()
+    project_ids = [r["id"] for r in conn.execute("SELECT id FROM projects ORDER BY id")]
+    stored = {
+        r["project_id"]: r["color"]
+        for r in conn.execute("SELECT project_id, color FROM usage_project_colors")
+    }
+    colors = {pid: stored[pid] for pid in project_ids if pid in stored}
+    taken = [_hue_deg(c) for c in colors.values()]
+    for pid in project_ids:
+        if pid in colors:
+            continue
+        color = _hue_color(_free_hue(taken))
+        conn.execute(
+            "INSERT OR IGNORE INTO usage_project_colors (project_id, color, updated_at) "
+            "VALUES (?, ?, ?)",
+            (pid, color, _now()),
+        )
+        colors[pid] = color
+        taken.append(_hue_deg(color))
+    return colors
+
+
+def set_project_color(project_id: int, color: str | None, conn=None) -> None:
+    """Set a project's color, or clear it (None) to have one assigned again."""
+    conn = conn or db.get_conn()
+    if color is None:
+        conn.execute("DELETE FROM usage_project_colors WHERE project_id = ?", (project_id,))
+        return
+    if not _HEX_COLOR.match(color):
+        raise ValueError("color must be #rrggbb")
+    conn.execute(
+        "INSERT INTO usage_project_colors (project_id, color, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(project_id) DO UPDATE SET color = excluded.color, "
+        "updated_at = excluded.updated_at",
+        (project_id, color.lower(), _now()),
+    )
 
 
 def assign_session(

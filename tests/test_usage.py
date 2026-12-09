@@ -434,5 +434,36 @@ class BatchValidationTests(unittest.TestCase):
             main.UsageBatchIn.model_validate(bad_marker)
 
 
+
+class ProjectColorTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = _ledger_conn()
+        self.addCleanup(self.conn.close)
+        self.conn.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT)")
+        for pid in (1, 2, 3, 4):
+            self.conn.execute("INSERT INTO projects VALUES (?, ?)", (pid, f"P{pid}"))
+
+    def test_assigned_colors_are_spread_and_stable(self):
+        usage_ledger.set_project_color(1, "#0F2032", conn=self.conn)  # a dark blue tint
+        colors = usage_ledger.project_colors(conn=self.conn)
+        self.assertEqual(colors[1], "#0f2032")
+        hues = [usage_ledger._hue_deg(colors[pid]) for pid in (1, 2, 3, 4)]
+        for i, a in enumerate(hues):
+            for b in hues[i + 1:]:
+                self.assertGreaterEqual(min(abs(a - b), 360 - abs(a - b)), 60)
+        self.assertEqual(usage_ledger.project_colors(conn=self.conn), colors)
+
+    def test_clearing_a_color_assigns_a_new_one(self):
+        before = usage_ledger.project_colors(conn=self.conn)
+        usage_ledger.set_project_color(4, None, conn=self.conn)
+        after = usage_ledger.project_colors(conn=self.conn)
+        self.assertEqual({k: v for k, v in after.items() if k != 4}, {k: v for k, v in before.items() if k != 4})
+        self.assertRegex(after[4], r"^#[0-9a-f]{6}$")
+
+    def test_rejects_bad_color(self):
+        with self.assertRaises(ValueError):
+            usage_ledger.set_project_color(1, "blue", conn=self.conn)
+
+
 if __name__ == "__main__":
     unittest.main()
