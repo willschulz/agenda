@@ -502,16 +502,17 @@ public enum LocalMeetingSummarizer {
                 overview of what the meeting was about and what was \
                 concluded, naming the main decision. Then a line \
                 "Decisions:" with bullets for what the group agreed, and a \
-                line "Action items:" with bullets for tasks someone took on, \
-                naming who. Don't repeat an item in both lists. Leave a \
-                section out if there is nothing for it.
+                line "Action items:" with bullets for tasks someone took on. \
+                Say what needs doing, not who does it: who took on what is \
+                checked later against the recording. Don't repeat an item. \
+                Leave a section out if there is nothing for it.
                 """
             } else {
                 task = """
                 Below is part of a meeting transcript or meeting notes. \
                 Summarize it in at most 6 short bullet points: topics \
-                discussed, findings, decisions, and action items with the \
-                person responsible.
+                discussed, findings, decisions, and action items (what \
+                needs doing, not who does it).
                 """
             }
             do {

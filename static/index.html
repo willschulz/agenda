@@ -4114,7 +4114,7 @@ function renderMeetingModal(m) {
   } else if (m.auto_summary) {
     summary = el('div', { class: 'meeting-summary' }, [
       m.auto_summary,
-      el('div', { class: 'meeting-hint' }, ['Summarized on this Mac by the on-device model; not reviewed.']),
+      el('div', { class: 'meeting-hint' }, ['Summarized on this Mac by the on-device model; not reviewed. It can get who does what wrong: check the transcript.']),
     ]);
   } else if (!m.auto_summary_status) {
     summary = el('div', { class: 'meeting-hint' }, ['Summarizing…']);

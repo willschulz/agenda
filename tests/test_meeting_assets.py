@@ -158,6 +158,18 @@ class MeetingAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out["results"][0]["count"], 1)
         self.assertEqual((await main.meeting_original(mid))["transcript"], "[0:00:01] Sam: Green House data.")
 
+    def test_summary_loops_are_cut(self):
+        looped = "\n".join(
+            ["Overview.", "", "Action items:", "* Draft the memo.", "* Book a room.",
+             "* Draft the memo.", "* Book a room.", "* Draft the memo.", "* Book a"]
+        )
+        self.assertEqual(
+            main._drop_repeated_lines(looped),
+            "Overview.\n\nAction items:\n* Draft the memo.\n* Book a room.",
+        )
+        clean = "Overview.\n\nDecisions:\n- One.\n\nAction items:\n- Two."
+        self.assertEqual(main._drop_repeated_lines(clean), clean)
+
     # -- screens and video -----------------------------------------------------
 
     def test_frames_become_screen_lines_in_material(self):
