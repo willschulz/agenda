@@ -537,6 +537,25 @@ def _migrate_add_sync_day_mutations(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _migrate_add_sync_setting_mutations(conn: sqlite3.Connection) -> None:
+    """Idempotent: board settings changed on a phone, and their results.
+
+    Kept apart from sync_mutations for the same reason as day overrides:
+    its entity_kind CHECK only allows projects and todos.
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sync_setting_mutations (
+            mutation_id   TEXT PRIMARY KEY,
+            fingerprint   TEXT NOT NULL,
+            device_id     TEXT NOT NULL,
+            setting       TEXT NOT NULL,
+            payload_json  TEXT NOT NULL,
+            result_json   TEXT NOT NULL,
+            received_at   TEXT NOT NULL
+        )
+    """)
+
+
 def _migrate_add_title_status(conn: sqlite3.Connection) -> None:
     """Idempotent: add title_status column to todos for LLM-generated titles."""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
@@ -973,6 +992,7 @@ def init_schema() -> None:
     _migrate_notes_to_entries(conn)
     _migrate_add_day_overrides(conn)
     _migrate_add_sync_day_mutations(conn)
+    _migrate_add_sync_setting_mutations(conn)
     _migrate_add_title_status(conn)
     _migrate_add_suggestions(conn)
     _migrate_add_project_git_repo(conn)

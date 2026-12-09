@@ -196,20 +196,102 @@ def apply_day_mutation(
     return result
 
 
+# Board settings a phone may change, and how each value is checked (the same
+# limits as the Mac's settings pane, PATCH /api/settings).
+SETTING_RULES: dict[str, Any] = {
+    "daily_goal": (int, 1, 50),
+    "vel_goal": (float, 0.1, 20.0),
+    "retire_hours": (int, 1, 720),
+    "ip_effort_limit": (int, 1, 200),
+    "points_enabled": (bool, None, None),
+    "board_sort": (str, ("activity", "manual"), None),
+}
+
+
+def setting_value(name: str, value: Any) -> Any:
+    """``value`` checked and converted for setting ``name``; ValueError if not."""
+    if name not in SETTING_RULES:
+        raise ValueError(f"unknown setting {name!r}")
+    kind, low, high = SETTING_RULES[name]
+    if kind is bool:
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be a boolean")
+        return value
+    if kind is str:
+        if value not in low:
+            raise ValueError(f"{name} must be one of {low}")
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number")
+    if kind is int and float(value) != int(value):
+        raise ValueError(f"{name} must be a whole number")
+    value = kind(value)
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be between {low} and {high}")
+    return value
+
+
+def apply_setting_mutation(
+    conn: sqlite3.Connection,
+    *,
+    mutation: MutationProposal,
+    patch_settings: Any,
+) -> dict[str, Any]:
+    """Set one board setting from a phone, idempotently.
+
+    The proposal carries the desired value, {"value": ...}; the last one
+    applied wins. ``patch_settings`` writes it (``db.patch_settings``).
+    """
+    name = mutation.entity_id
+    if mutation.operation is not MutationOperation.SCALAR_EDIT:
+        raise ValueError("setting mutations are scalar edits")
+    payload = json.loads(mutation.proposed_payload or "{}")
+    value = setting_value(name, payload["value"])
+
+    fingerprint = fingerprint_mutation(mutation)
+    prior = conn.execute(
+        "SELECT fingerprint, result_json FROM sync_setting_mutations WHERE mutation_id = ?",
+        (mutation.mutation_id,),
+    ).fetchone()
+    if prior is not None:
+        if prior["fingerprint"] == fingerprint:
+            return json.loads(prior["result_json"])
+        decision = ContractDecision(ContractOutcome.CONFLICT, "mutation_id_reuse")
+        return _result(mutation, fingerprint, decision)
+
+    patch_settings({name: value})
+    result = _result(
+        mutation, fingerprint, ContractDecision(ContractOutcome.ACCEPT, "setting")
+    )
+    conn.execute(
+        """
+        INSERT INTO sync_setting_mutations (
+            mutation_id, fingerprint, device_id, setting, payload_json,
+            result_json, received_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            mutation.mutation_id,
+            fingerprint,
+            mutation.device_id,
+            name,
+            json.dumps(mutation.__dict__, default=_json_default, sort_keys=True),
+            json.dumps(result, sort_keys=True),
+            _now(),
+        ),
+    )
+    return result
+
+
 def list_results(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    if conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_day_mutations'"
-    ).fetchone() is None:
-        rows = conn.execute(
-            "SELECT result_json FROM sync_results ORDER BY created_at, mutation_id"
-        ).fetchall()
-        return [json.loads(row["result_json"]) for row in rows]
-    rows = conn.execute(
-        "SELECT result_json, created_at, mutation_id FROM sync_results "
-        "UNION ALL "
-        "SELECT result_json, received_at, mutation_id FROM sync_day_mutations "
-        "ORDER BY 2, 3"
-    ).fetchall()
+    tables = {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    }
+    parts = ["SELECT result_json, created_at, mutation_id FROM sync_results"]
+    for table in ("sync_day_mutations", "sync_setting_mutations"):
+        if table in tables:
+            parts.append(f"SELECT result_json, received_at, mutation_id FROM {table}")
+    rows = conn.execute(" UNION ALL ".join(parts) + " ORDER BY 2, 3").fetchall()
     return [json.loads(row["result_json"]) for row in rows]
 
 

@@ -438,6 +438,13 @@ final class MobileSyncController: ObservableObject {
         }
     }
 
+    /// Change one of the Mac's board settings (as its Settings pane does).
+    func setSetting(_ name: String, _ value: AgendaSettingValue) {
+        submit(statusText: "Changing a setting…") {
+            try self.store.makeSettingMutation(name: name, value: value)
+        }
+    }
+
     /// Push deferred store changes to the UI now, even mid-typing (used
     /// after the person's own edit, so it shows while the keyboard stays up).
     func refreshUI() {

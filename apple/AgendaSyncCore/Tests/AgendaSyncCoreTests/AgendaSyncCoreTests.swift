@@ -371,6 +371,29 @@ final class AgendaSyncCoreTests: XCTestCase {
         XCTAssertFalse(snapshot.hasSameContent(as: stopped))
     }
 
+    func testBoardOrderCarriesTheBoardSettings() throws {
+        let json = Data(#"""
+        {"schema_version": 2, "generated_at": "2026-12-08T10:00:00Z", "rows": {},
+         "settings": {"vel_goal": 2.5, "retire_hours": 48, "ip_effort_limit": 20,
+                      "board_sort": "manual"}}
+        """#.utf8)
+        let snapshot = try JSONDecoder().decode(AgendaBoardOrderSnapshot.self, from: json)
+        let settings = AgendaBoardSettings(
+            velGoal: 2.5, retireHours: 48, ipEffortLimit: 20, boardSort: "manual"
+        )
+        XCTAssertEqual(snapshot.settings, settings)
+        let record = try AgendaCloudRecord.boardOrder(snapshot)
+        XCTAssertEqual(try AgendaCloudRecord.decodeBoardOrder(record), snapshot)
+        // A settings change alone makes the Mac republish.
+        let changed = AgendaBoardOrderSnapshot(
+            generatedAt: "2026-12-08T10:01:00Z", rows: [:],
+            settings: AgendaBoardSettings(
+                velGoal: 3, retireHours: 48, ipEffortLimit: 20, boardSort: "manual"
+            )
+        )
+        XCTAssertFalse(snapshot.hasSameContent(as: changed))
+    }
+
     func testDayMutationRoundTripsItsEntityKind() throws {
         let mutation = AgendaMutationProposal(
             schemaVersion: 2, mutationID: "m-day", deviceID: "phone-a",

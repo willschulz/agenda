@@ -5,10 +5,15 @@ struct AgendaMobileApp: App {
     @UIApplicationDelegateAdaptor(AgendaAppDelegate.self) private var appDelegate
     @StateObject private var meetings = MeetingLibrary()
     @Environment(\.scenePhase) private var scenePhase
+    /// Light, dark, or "auto" (the phone's own setting), from Settings.
+    @AppStorage("AgendaAppearance") private var appearance = "auto"
 
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .preferredColorScheme(
+                    appearance == "light" ? .light : appearance == "dark" ? .dark : nil
+                )
                 .environmentObject(appDelegate.sync)
                 .environmentObject(meetings)
                 .task {

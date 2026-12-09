@@ -190,6 +190,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     /// Day overrides sent from this phone and not yet shown back by the
     /// Mac: date to the desired state.
     @Published private(set) var pendingDayOverrides: [String: Bool] = [:]
+    /// Board settings changed on this phone and not yet shown back by the
+    /// Mac: setting name to the desired value.
+    @Published private(set) var pendingSettings: [String: AgendaSettingValue] = [:]
+    /// The board settings in effect here (the Mac's plus pending changes).
+    @Published private(set) var settings = AgendaEffectiveSettings()
+    private var boardOrderSnapshot: AgendaBoardOrderSnapshot?
     @Published private(set) var heldDeletionBatch: AgendaHeldDeletionBatch?
     /// The Mac's AI usage (read-only): the dials' readings and the panel.
     @Published private(set) var usageLimits: AgendaUsageLimits?
@@ -255,6 +261,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         upsertMetadata(key: key, value: data)
         publishBoardOrder(snapshot)
+        reconcilePendingSettings(snapshot: snapshot)
         reconcilePendingDays(snapshot: snapshot)
         try? context.save()
     }
@@ -266,11 +273,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if rowDefinitions != snapshot.rowDefinitions {
             rowDefinitions = snapshot.rowDefinitions
         }
-        if pointsEnabled != (snapshot.pointsEnabled ?? true) {
-            pointsEnabled = snapshot.pointsEnabled ?? true
-        }
-        let goal = max(1, snapshot.dailyGoal ?? 10)
-        if dailyGoal != goal { dailyGoal = goal }
+        boardOrderSnapshot = snapshot
+        publishSettings()
         let overrides = Set(snapshot.dayOverrides ?? [])
         if dayOverrides != overrides { dayOverrides = overrides }
         let running = Set(snapshot.runningTodoIDs ?? [])
@@ -330,6 +334,47 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         for id in [AgendaCloudRecord.usageLimitsID, AgendaCloudRecord.usageSummaryID] {
             if let json = metadataValue(key: id.recordName) {
                 publishUsage(json: json, recordName: id.recordName)
+            }
+        }
+    }
+
+    /// Lay this phone's pending setting changes over the Mac's settings, so
+    /// a change shows at once.
+    private func publishSettings() {
+        let next = AgendaEffectiveSettings(snapshot: boardOrderSnapshot, pending: pendingSettings)
+        if settings != next { settings = next }
+        if pointsEnabled != next.pointsEnabled { pointsEnabled = next.pointsEnabled }
+        if dailyGoal != next.dailyGoal { dailyGoal = next.dailyGoal }
+    }
+
+    // MARK: Board settings from the phone
+
+    /// Ask the Mac to set one board setting. Desired value, so a duplicate
+    /// delivery changes nothing.
+    func makeSettingMutation(name: String, value: AgendaSettingValue) throws -> CKRecord {
+        try prepareMutation(
+            entityID: name,
+            operation: .scalarEdit,
+            baseRevision: 0,
+            proposedPayload: canonicalJSON(["value": value.jsonValue]),
+            entityKind: .setting
+        )
+    }
+
+    /// A setting change stays pending until the Mac's board order shows it,
+    /// or until a board order arrives after the Mac accepted it.
+    private func reconcilePendingSettings(snapshot: AgendaBoardOrderSnapshot) {
+        for proposal in pendingMutations() where proposal.entityKind == .setting {
+            let wanted = AgendaSettingValue.from(
+                payload: proposal.proposedPayload, name: proposal.entityID
+            )
+            let shown = AgendaEffectiveSettings.shown(proposal.entityID, in: snapshot)
+            let accepted = metadataValue(
+                key: "day-mutation-accepted-\(proposal.mutationID)"
+            ) != nil
+            if wanted == nil || wanted == shown || accepted {
+                clearPendingMutationMetadata(mutationID: proposal.mutationID)
+                deleteMetadata(key: "day-mutation-accepted-\(proposal.mutationID)")
             }
         }
     }
@@ -1367,7 +1412,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     title: todo.text,
                     projectName: projectByID[todo.projectStableID]?.name
                 )
-            case .day:
+            case .day, .setting:
                 return nil
             }
         }
@@ -1475,8 +1520,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
            let proposal = try? JSONDecoder().decode(
                AgendaMutationProposal.self, from: proposalData
            ),
-           proposal.entityKind == .day {
-            // Cleared by the next board order (reconcilePendingDays).
+           proposal.entityKind == .day || proposal.entityKind == .setting {
+            // Cleared by the next board order (reconcilePendingDays and
+            // reconcilePendingSettings; the key name predates settings).
             upsertMetadata(
                 key: "day-mutation-accepted-\(result.mutationID)",
                 value: Data([1])
@@ -1927,13 +1973,28 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if pendingDayOverrides != nextPendingDays {
             pendingDayOverrides = nextPendingDays
         }
+        var nextPendingSettings: [String: AgendaSettingValue] = [:]
+        for mutation in pending.sorted(by: {
+            (observedAt[$0.mutationID] ?? .distantPast)
+                < (observedAt[$1.mutationID] ?? .distantPast)
+        }) where mutation.entityKind == .setting {
+            if let value = AgendaSettingValue.from(
+                payload: mutation.proposedPayload, name: mutation.entityID
+            ) {
+                nextPendingSettings[mutation.entityID] = value
+            }
+        }
+        if pendingSettings != nextPendingSettings {
+            pendingSettings = nextPendingSettings
+            publishSettings()
+        }
         let nextPendingCreateTodoIDs = Set(
             pending.filter {
                 $0.entityKind == .todo && $0.operation == .create
             }.map(\.entityID)
         )
         for mutation in pending {
-            if mutation.entityKind == .day { continue }
+            if mutation.entityKind == .day || mutation.entityKind == .setting { continue }
             if mutation.operation == .delete {
                 var suppressed = Set([mutation.entityID])
                 var changed = true

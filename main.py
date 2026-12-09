@@ -1143,7 +1143,17 @@ def _sync_progress_fields(conn) -> dict[str, Any]:
         r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
     }
     todo_columns = {r[1] for r in conn.execute("PRAGMA table_info(todos)")}
-    fields: dict[str, Any] = {"daily_goal": int(db.get_settings()["daily_goal"])}
+    settings = db.get_settings()
+    fields: dict[str, Any] = {
+        "daily_goal": int(settings["daily_goal"]),
+        # The rest of the board settings, for the phone's settings pane.
+        "settings": {
+            "vel_goal": float(settings["vel_goal"]),
+            "retire_hours": int(settings["retire_hours"]),
+            "ip_effort_limit": int(settings["ip_effort_limit"]),
+            "board_sort": settings["board_sort"],
+        },
+    }
     if "day_overrides" in tables:
         fields["day_overrides"] = sorted(
             r["date"] for r in conn.execute("SELECT date FROM day_overrides")
@@ -1261,6 +1271,18 @@ async def apply_sync_mutation(payload: SyncMutationApply):
             mutation = sync_recovery.proposal_from_dict(payload.model_dump())
             with db.transaction() as txn:
                 result = sync_recovery.apply_day_mutation(txn, mutation=mutation)
+        except (KeyError, TypeError, ValueError) as error:
+            raise HTTPException(status_code=400, detail="invalid mutation") from error
+        if result["outcome"] == "accept":
+            _notify_change()
+        return result
+    if entity_kind == "setting":
+        try:
+            mutation = sync_recovery.proposal_from_dict(payload.model_dump())
+            with db.transaction() as txn:
+                result = sync_recovery.apply_setting_mutation(
+                    txn, mutation=mutation, patch_settings=db.patch_settings
+                )
         except (KeyError, TypeError, ValueError) as error:
             raise HTTPException(status_code=400, detail="invalid mutation") from error
         if result["outcome"] == "accept":
