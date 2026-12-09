@@ -43,6 +43,8 @@
     --running-color:    #0a9999;
     --running-bg:       #e8f8f8;
     --running-bar:      #0a9999;
+    --touched-bg:       color-mix(in srgb, var(--bg-elevated) 94%, black);
+    --touched-dot:      var(--text-muted);
     --review-color:     #a07800;
     --review-bg:        #fdf6e0;
     --review-bar:       #c09400;
@@ -92,6 +94,8 @@
       --running-color:    #3bbfbf;
       --running-bg:       #0d2424;
       --running-bar:      #3bbfbf;
+      --touched-bg:       color-mix(in srgb, var(--bg-elevated) 70%, black);
+      --touched-dot:      var(--text-faint);
       --review-color:     #d4a020;
       --review-bg:        #2a2008;
       --review-bar:       #c49020;
@@ -127,6 +131,8 @@
       --running-color:    #3bbfbf;
       --running-bg:       #0d2424;
       --running-bar:      #3bbfbf;
+      --touched-bg:       color-mix(in srgb, var(--bg-elevated) 70%, black);
+      --touched-dot:      var(--text-faint);
       --review-color:     #d4a020;
       --review-bg:        #2a2008;
       --review-bar:       #c49020;
@@ -1568,16 +1574,13 @@
     background: color-mix(in srgb, var(--inprogress-color) 85%, transparent);
   }
   /* ---- Touched (worked on before, left unfinished, nobody on it now) ----
-     Quieter cousin of running: dashed teal edge, half-filled check ring. */
-  .todo.touched:not(.awaiting-review) {
-    border-left: 3px dashed color-mix(in srgb, var(--running-bar) 65%, transparent);
-    padding-left: 11px;
+     Deliberately quiet and colourless: a slightly darker row and a dark dot
+     inside the open circle, so it never reads as running. */
+  .todo.touched:not(.awaiting-review):not(.flagged) {
+    background: var(--touched-bg);
   }
   .todo.touched:not(.awaiting-review):not(.flagged) > .todo-check {
-    border-color: var(--running-color);
-    background: linear-gradient(90deg,
-      color-mix(in srgb, var(--running-color) 55%, transparent) 50%,
-      transparent 50%);
+    background: radial-gradient(circle, var(--touched-dot) 0 3px, transparent 3.5px);
   }
   .todo.touched:not(.awaiting-review):not(.flagged) > .todo-check:hover {
     border-color: var(--inprogress-color);
