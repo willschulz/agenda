@@ -38,6 +38,7 @@ struct ContentView: View {
 
         ZStack {
             AgendaPalette.background.ignoresSafeArea()
+            AgendaTapAwayEndsEditing().frame(width: 0, height: 0)
             if sync.store.projects.isEmpty {
                 waitingForMac
             } else {
