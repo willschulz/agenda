@@ -4288,13 +4288,15 @@ async function renderMeetingsList() {
 
 // Record a meeting: Agenda for Mac records natively. Its web view sets
 // window.agendaCanRecordMeetings and calls window.agendaSetRecording(bool);
-// the button asks the app to open its recorder window. In a plain browser
-// (scripts/dev.sh) the button stays hidden.
+// the button asks the app to open its recorder popover, whose Meetings
+// button opens the meetings list, so the header's own Meetings button is
+// hidden there. In a plain browser (scripts/dev.sh) the button stays hidden.
 (function initRecordMeetingButton() {
   const btn = document.getElementById('record-meeting-btn');
   const bridge = window.webkit?.messageHandlers?.agendaRecordMeeting;
   if (!window.agendaCanRecordMeetings || !bridge) return;
   btn.hidden = false;
+  document.getElementById('meetings-btn').hidden = true;
   // The Mac shows its recorder in a popover under this button.
   btn.addEventListener('click', () => {
     const r = btn.getBoundingClientRect();

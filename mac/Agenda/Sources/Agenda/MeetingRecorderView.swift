@@ -219,7 +219,7 @@ struct MeetingRecorderView: View {
         VStack(spacing: 12) {
             Button {
                 titleDraft = controller.current?.title ?? ""
-                withAnimation(.easeOut(duration: 0.15)) { editingDetails.toggle() }
+                editingDetails.toggle()
             } label: {
                 Label(detailsSummary, systemImage: editingDetails ? "chevron.up" : "pencil")
                     .font(.callout)
@@ -311,72 +311,53 @@ struct MeetingRecorderView: View {
         return parts.joined(separator: " · ")
     }
 
-    // MARK: Recent recordings, your name and voice
+    // MARK: Meetings, your name and voice
 
+    /// One fixed row, so the popover never changes size here: Meetings
+    /// opens the board's meetings list; the voice button shows your name
+    /// and voice settings in their own small popover. Above it, a line
+    /// only while a recording is being transcribed or has failed.
     private var more: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
-            Button {
-                withAnimation(.easeOut(duration: 0.15)) { showingMore.toggle() }
-            } label: {
-                HStack {
-                    Text(moreSummary)
-                        .font(.caption)
-                        .foregroundStyle(P.muted)
-                        .lineLimit(1)
-                    Spacer()
-                    Image(systemName: showingMore ? "chevron.up" : "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(P.faint)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if showingMore {
-                recent
-                voice
-            }
-        }
-    }
-
-    private var moreSummary: String {
-        if let busy = controller.recordings.first(where: { $0.state == .processing || $0.state == .recorded }) {
-            return "\(busy.title): \(status(busy))"
-        }
-        if let failed = controller.recordings.first(where: { $0.state == .failed }) {
-            return "\(failed.title) failed: open to retry"
-        }
-        return "Recent recordings, your name and voice"
-    }
-
-    private var recent: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            let shown = controller.recordings.filter { $0.id != controller.current?.id }.prefix(5)
-            if shown.isEmpty {
-                Text("Meetings you record here are transcribed on this Mac and filed in Agenda.")
-                    .font(.caption)
-                    .foregroundStyle(P.muted)
-            }
-            ForEach(Array(shown)) { recording in
+            if let busy = controller.recordings.first(where: { $0.id != controller.current?.id && ($0.state == .processing || $0.state == .recorded || $0.state == .failed) }) {
                 HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(recording.title).font(.callout).lineLimit(1)
-                        Text(status(recording))
-                            .font(.caption)
-                            .foregroundStyle(recording.state == .failed ? P.flagged : P.muted)
-                            .lineLimit(2)
-                    }
+                    Text("\(busy.title): \(status(busy))")
+                        .font(.caption)
+                        .foregroundStyle(busy.state == .failed ? P.flagged : P.muted)
+                        .lineLimit(2)
                     Spacer()
-                    switch recording.state {
-                    case .filed:
-                        Button("Show") { controller.revealInFinder(recording) }
+                    if busy.state == .failed {
+                        Button("Retry") { controller.retry(busy.id) }
                             .buttonStyle(.link)
-                    case .failed:
-                        Button("Retry") { controller.retry(recording.id) }
-                            .buttonStyle(.link)
-                    default:
-                        EmptyView()
+                            .font(.caption)
                     }
+                }
+            }
+            HStack {
+                Button {
+                    MeetingRecorderPopover.shared.openMeetingsList()
+                } label: {
+                    Label("Meetings", systemImage: "text.bubble")
+                        .font(.callout)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(P.accent)
+                .help("Recorded meetings and their transcripts")
+                Spacer()
+                Button {
+                    showingMore.toggle()
+                } label: {
+                    Label(controller.voiceProfile == nil ? "Your voice" : (controller.ownerName.isEmpty ? "Me" : controller.ownerName), systemImage: "person.wave.2")
+                        .font(.callout)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(P.muted)
+                .help("Your name and voice, so your lines are labelled with your name")
+                .popover(isPresented: $showingMore, arrowEdge: .bottom) {
+                    voice
+                        .padding(14)
+                        .frame(width: 280)
                 }
             }
         }
@@ -448,6 +429,7 @@ struct MeetingRecorderView: View {
 final class MeetingRecorderPopover: NSObject, NSPopoverDelegate {
     static let shared = MeetingRecorderPopover()
     private var popover: NSPopover?
+    private weak var webView: WKWebView?
 
     /// `rect` is the button's frame in the page (CSS pixels from the top
     /// left of the web view).
@@ -470,6 +452,13 @@ final class MeetingRecorderPopover: NSObject, NSPopoverDelegate {
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: anchor, of: webView, preferredEdge: .maxY)
         self.popover = popover
+        self.webView = webView
+    }
+
+    /// Closes the recorder and opens the board's meetings list.
+    func openMeetingsList() {
+        popover?.performClose(nil)
+        webView?.evaluateJavaScript("document.getElementById('meetings-btn')?.click()")
     }
 
     func popoverDidClose(_ notification: Notification) {
