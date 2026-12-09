@@ -9,6 +9,8 @@ final class BoardPinchPerformanceTests: XCTestCase {
     func testPinchHitchesOnALargeBoard() {
         let app = XCUIApplication()
         app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
+        // Unsigned simulator builds have no iCloud entitlement.
+        app.launchEnvironment["AGENDA_DISABLE_CLOUDKIT"] = "1"
         app.launchArguments += [
             "-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES",
             "-AgendaPreviewBulk", "40",

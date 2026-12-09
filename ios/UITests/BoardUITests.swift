@@ -9,6 +9,8 @@ final class BoardUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
+        // Unsigned simulator builds have no iCloud entitlement.
+        app.launchEnvironment["AGENDA_DISABLE_CLOUDKIT"] = "1"
         app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
