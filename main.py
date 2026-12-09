@@ -47,6 +47,7 @@ import todo_structure
 import usage_collect
 import usage_ledger
 import usage_quota
+import usage_sync
 
 LOCAL_AI_HELPER = os.environ.get("AGENDA_LOCAL_AI_HELPER", "").strip()
 LLM_TITLE_THRESHOLD = 60  # chars; inputs longer than this trigger LLM generation
@@ -1045,6 +1046,32 @@ async def sync_board_order():
         "points_enabled": db.points_enabled(),
         **_sync_progress_fields(db.get_conn()),
     }
+
+
+@app.get("/api/sync/usage-limits")
+async def sync_usage_limits():
+    """The usage-limit dials' readings, for the iPhone (read-only)."""
+    def _read():
+        usage_quota.ingest_spool()
+        return usage_sync.limits_payload(usage_quota.state(), _now())
+    return await asyncio.to_thread(_read)
+
+
+@app.get("/api/sync/usage-summary")
+async def sync_usage_summary():
+    """The AI usage panel's data, for the iPhone (read-only)."""
+    def _read():
+        local = datetime.now().astimezone()
+        # Minutes behind UTC, as the board's page sends them.
+        tz = -int(local.utcoffset().total_seconds() // 60)
+        return usage_sync.summary_payload(
+            config=usage_ledger.get_config(),
+            by_project=lambda since, until: usage_ledger.by_project(since, until, tz),
+            colors=usage_ledger.project_colors(),
+            today=local.date(),
+            generated_at=_now(),
+        )
+    return await asyncio.to_thread(_read)
 
 
 def _sync_progress_fields(conn) -> dict[str, Any]:

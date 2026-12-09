@@ -335,6 +335,17 @@ final class AgendaSyncCoreTests: XCTestCase {
         XCTAssertEqual(decoded.rows["top_of_mind"], ["project-a"])
     }
 
+    func testUsageRecordCarriesTheMacPayloadUnchanged() throws {
+        let json = Data(#"{"schema_version":1,"generated_at":"t","content_hash":"abc","providers":{}}"#.utf8)
+        let record = AgendaCloudRecord.usage(json, id: AgendaCloudRecord.usageLimitsID)
+        XCTAssertEqual(record.recordType, AgendaCloudRecord.usageType)
+        XCTAssertEqual(record.recordID.recordName, "usage-limits-v1")
+        XCTAssertEqual(try AgendaCloudRecord.decodeUsage(record), json)
+        XCTAssertEqual(try AgendaUsageEnvelope(json: json).contentHash, "abc")
+        record[AgendaCloudRecord.schemaVersionKey] = 2 as CKRecordValue
+        XCTAssertThrowsError(try AgendaCloudRecord.decodeUsage(record))
+    }
+
     func testBoardOrderCarriesProgressFieldsAndComparesContent() throws {
         let json = Data("""
         {"schema_version": 2, "generated_at": "2026-12-08T10:00:00Z",

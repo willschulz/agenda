@@ -10,6 +10,10 @@ public enum AgendaCloudRecord {
     public static let boardOrderType = "AgendaBoardOrderV2"
     public static let mutationType = "AgendaMutationV2"
     public static let resultType = "AgendaResultV2"
+    /// AI usage for the iPhone (Mac to phone, read-only): the usage-limit
+    /// readings and the usage panel's summary, each its own record.
+    public static let usageType = "AgendaUsageV1"
+    public static let usageSchemaVersion = 1
     public static let payloadKey = "payload"
     public static let schemaVersionKey = "schemaVersion"
     public static let stableIDKey = "stableID"
@@ -28,6 +32,40 @@ public enum AgendaCloudRecord {
 
     public static var boardOrderID: CKRecord.ID {
         CKRecord.ID(recordName: "board-order-v2", zoneID: zoneID)
+    }
+
+    public static var usageLimitsID: CKRecord.ID {
+        CKRecord.ID(recordName: "usage-limits-v1", zoneID: zoneID)
+    }
+
+    public static var usageSummaryID: CKRecord.ID {
+        CKRecord.ID(recordName: "usage-summary-v1", zoneID: zoneID)
+    }
+
+    /// A usage record carrying `json` (the Mac's `/api/sync/usage-*`
+    /// response) as its payload, unchanged.
+    public static func usage(
+        _ json: Data,
+        id: CKRecord.ID,
+        existingRecord: CKRecord? = nil
+    ) -> CKRecord {
+        let record = existingRecord ?? CKRecord(recordType: usageType, recordID: id)
+        record[payloadKey] = json as CKRecordValue
+        record[schemaVersionKey] = usageSchemaVersion as CKRecordValue
+        record[stableIDKey] = id.recordName as CKRecordValue
+        return record
+    }
+
+    public static func decodeUsage(_ record: CKRecord) throws -> Data {
+        guard
+            record.recordType == usageType,
+            let version = record[schemaVersionKey] as? Int,
+            version == usageSchemaVersion,
+            let payload = record[payloadKey] as? Data
+        else {
+            throw AgendaCloudRecordError.unsupportedSchema
+        }
+        return payload
     }
 
     public static func stateRecordID(

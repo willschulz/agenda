@@ -153,6 +153,32 @@ final class BoardUITests: XCTestCase {
         XCTAssertLessThan(card.frame.minX, before.minX - 100)
     }
 
+    func testHeaderButtonsHideUntilMore() {
+        let more = app.buttons["agenda-options"]
+        XCTAssertFalse(app.buttons["open-meetings"].exists)
+        XCTAssertFalse(app.buttons["open-search"].exists)
+        shot("header-closed")
+        more.tap()
+        shot("header-opening")
+        for id in ["open-meetings", "open-search", "open-usage", "sync-now"] {
+            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 2), id)
+        }
+        sleep(1)
+        shot("header-open")
+        // Today's dot stays in view beside the buttons.
+        XCTAssertLessThan(app.descendants(matching: .any)["progress-dots"].firstMatch.frame.minX + 40, app.buttons["open-meetings"].frame.minX)
+        app.buttons["sync-now"].tap()
+        XCTAssertTrue(app.buttons["open-search"].exists)
+        app.buttons["open-search"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["search-field"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["open-search"].exists)
+        app.buttons["search-done"].tap()
+        more.tap()
+        XCTAssertTrue(app.buttons["open-search"].waitForExistence(timeout: 2))
+        more.tap()
+        XCTAssertTrue(waitForAbsence(app.buttons["open-search"]))
+    }
+
     func testDragOntoLaterParksTodo() {
         let row = app.staticTexts["Write the release notes"]
         let later = app.buttons["later-agenda"]

@@ -191,6 +191,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     /// Mac: date to the desired state.
     @Published private(set) var pendingDayOverrides: [String: Bool] = [:]
     @Published private(set) var heldDeletionBatch: AgendaHeldDeletionBatch?
+    /// The Mac's AI usage (read-only): the dials' readings and the panel.
+    @Published private(set) var usageLimits: AgendaUsageLimits?
+    @Published private(set) var usageSummary: AgendaUsageSummary?
 
     private let container: ModelContainer
     private var context: ModelContext { container.mainContext }
@@ -216,6 +219,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         }
         reloadTombstoneIndex()
         reloadBoardOrder()
+        reloadUsage()
         heldDeletionBatch = metadataValue(key: Self.heldDeletionKey).flatMap {
             try? JSONDecoder().decode(AgendaHeldDeletionBatch.self, from: $0)
         }
@@ -283,6 +287,51 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             snapshot.schemaVersion == agendaContractSchemaVersion
         else { return }
         publishBoardOrder(snapshot)
+    }
+
+    // MARK: AI usage from the Mac
+
+    /// Keep a usage record (the limits or the summary), unless the cached
+    /// one is newer. Unreadable records are ignored: usage is optional.
+    func applyUsage(_ record: CKRecord) {
+        guard let json = try? AgendaCloudRecord.decodeUsage(record) else { return }
+        applyUsage(json: json, recordName: record.recordID.recordName)
+    }
+
+    func applyUsage(json: Data, recordName: String) {
+        guard let incoming = try? AgendaUsageEnvelope(json: json) else { return }
+        if let cached = metadataValue(key: recordName),
+           let current = try? AgendaUsageEnvelope(json: cached) {
+            if current.contentHash == incoming.contentHash { return }
+            if current.generatedAt > incoming.generatedAt { return }
+        }
+        guard publishUsage(json: json, recordName: recordName) else { return }
+        upsertMetadata(key: recordName, value: json)
+        try? context.save()
+    }
+
+    @discardableResult
+    private func publishUsage(json: Data, recordName: String) -> Bool {
+        let decoder = JSONDecoder()
+        switch recordName {
+        case AgendaCloudRecord.usageLimitsID.recordName:
+            guard let value = try? decoder.decode(AgendaUsageLimits.self, from: json) else { return false }
+            if usageLimits != value { usageLimits = value }
+        case AgendaCloudRecord.usageSummaryID.recordName:
+            guard let value = try? decoder.decode(AgendaUsageSummary.self, from: json) else { return false }
+            if usageSummary != value { usageSummary = value }
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func reloadUsage() {
+        for id in [AgendaCloudRecord.usageLimitsID, AgendaCloudRecord.usageSummaryID] {
+            if let json = metadataValue(key: id.recordName) {
+                publishUsage(json: json, recordName: id.recordName)
+            }
+        }
     }
 
     // MARK: Day overrides from the phone
@@ -373,6 +422,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if metadataBool(key: "account-quarantined") {
             lastError = "iCloud account changed; remote work is quarantined."
             return false
+        }
+        for record in cycle.records where record.recordType == AgendaCloudRecord.usageType {
+            applyUsage(record)
         }
         var tombstones: [AgendaTombstoneRecord] = []
         var unreadableTombstone = false
