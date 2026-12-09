@@ -160,15 +160,15 @@ final class BoardUITests: XCTestCase {
         shot("header-closed")
         more.tap()
         shot("header-opening")
-        for id in ["open-meetings", "open-search", "open-usage", "sync-now"] {
+        for id in ["open-meetings", "open-search", "open-usage"] {
             XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 2), id)
         }
         sleep(1)
         shot("header-open")
         // Today's dot stays in view beside the buttons.
         XCTAssertLessThan(app.descendants(matching: .any)["progress-dots"].firstMatch.frame.minX + 40, app.buttons["open-meetings"].frame.minX)
-        app.buttons["sync-now"].tap()
-        XCTAssertTrue(app.buttons["open-search"].exists)
+        // Syncing is automatic: no sync button.
+        XCTAssertFalse(app.buttons["sync-now"].exists)
         app.buttons["open-search"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["search-field"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["open-search"].exists)
