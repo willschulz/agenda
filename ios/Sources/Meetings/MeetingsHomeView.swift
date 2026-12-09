@@ -559,7 +559,7 @@ struct RecordingView: View {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 } label: {
                     VStack(spacing: 2) {
-                        Image(systemName: "star.fill").font(.title2)
+                        Image(systemName: "bookmark.fill").font(.title2)
                         if !bookmarks.isEmpty {
                             Text("\(bookmarks.count)").font(.caption2.weight(.bold))
                         }
@@ -673,18 +673,10 @@ struct RecordingView: View {
     }
 
     private var levelMeter: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(AgendaPalette.softBorder)
-                Capsule()
-                    .fill(recorder.level > 0.85 ? AgendaPalette.flagged : AgendaPalette.running)
-                    .frame(width: max(6, geometry.size.width * recorder.level))
-                    .animation(.linear(duration: 0.1), value: recorder.level)
-            }
-        }
-        .frame(height: 8)
-        .padding(.horizontal, 50)
-        .accessibilityHidden(true)
+        MeetingWaveform(history: recorder.history)
+            .frame(height: 44)
+            .padding(.horizontal, 30)
+            .accessibilityHidden(true)
     }
 
     private func finish() {

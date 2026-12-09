@@ -72,7 +72,10 @@ files the meeting directly, without iCloud. It never downloads the speaker
 models; without them, a Mac recording has one speaker.
 
 While one device records, the others offer **Join** (the Mac's recorder
-window, the iPhone's Meetings screen). A joined recording takes the
+window, the iPhone's Meetings screen). Each looks every 15 s while Agenda is
+open, and marks it with a red dot on the board's record button (Mac) or
+Meetings button (iPhone), so there's no need to open the recorder to find
+out. Both recorders show the same scrolling waveform while recording. A joined recording takes the
 meeting's title and project and shares its recording session, so Agenda
 lists the recordings as one meeting recorded twice, and the post-meeting
 review uses each to settle what the other heard badly. Live recordings

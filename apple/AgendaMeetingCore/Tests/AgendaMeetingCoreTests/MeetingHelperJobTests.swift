@@ -100,3 +100,14 @@ final class MeetingLiveSessionTests: XCTestCase {
         XCTAssertNil(transcript.sessionID)
     }
 }
+
+final class MeetingLevelHistoryTests: XCTestCase {
+    func testKeepsTheNewestLevelsClamped() {
+        var history = MeetingLevelHistory(capacity: 3)
+        XCTAssertEqual(history.levels, [0, 0, 0])
+        for level in [0.2, 1.5, -1, 0.5] { history.push(level) }
+        XCTAssertEqual(history.levels, [1, 0, 0.5])
+        history.reset()
+        XCTAssertEqual(history.levels, [0, 0, 0])
+    }
+}

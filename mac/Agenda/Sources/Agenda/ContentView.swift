@@ -55,6 +55,14 @@ struct ContentView: View {
                 "window.agendaSetRecording && window.agendaSetRecording(\(state != .idle))"
             )
         }
+        .onReceive(recorder.$joinable) { sessions in
+            // The board's record button offers Join while another device
+            // records (the device's name, or null).
+            let name = sessions.first.map { "\"\($0.deviceName.replacingOccurrences(of: "\"", with: ""))\"" } ?? "null"
+            webState.webView?.evaluateJavaScript(
+                "window.agendaSetJoinable && window.agendaSetJoinable(\(name))"
+            )
+        }
     }
 }
 
