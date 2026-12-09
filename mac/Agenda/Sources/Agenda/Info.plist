@@ -50,6 +50,11 @@
     <key>AgendaDefaultLaunchAtLogin</key>
     <true/>
 
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Agenda records meetings you start from Record a Meeting. The audio stays on this Mac and is transcribed on this Mac.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Agenda transcribes meetings you record with on-device speech recognition. The audio isn't sent anywhere.</string>
+
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsLocalNetworking</key>

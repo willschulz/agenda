@@ -77,6 +77,7 @@ fi
 if (( build == 1 )); then
     echo "==> Building release binary…"
     (cd "$PKG_DIR" && swift build -c release)
+    "$PKG_DIR/scripts/build-meeting-helper.sh"
 fi
 
 quit_sandbox

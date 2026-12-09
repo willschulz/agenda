@@ -124,6 +124,7 @@ done
 if (( DO_BUILD )); then
     echo "==> Building release binary…"
     (cd "$PKG_DIR" && swift build -c release)
+    "$PKG_DIR/scripts/build-meeting-helper.sh"
 fi
 
 # --- assemble -------------------------------------------------------------

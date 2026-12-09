@@ -19,6 +19,10 @@
     <!-- Network server: the embedded uvicorn listener on 127.0.0.1:8552. -->
     <key>com.apple.security.network.server</key>
     <true/>
+    <!-- Microphone: Record a Meeting. Under the hardened runtime, audio
+         input needs this entitlement as well as the user's permission. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
 
     <!-- Hardened runtime is required for notarization and is applied by
          scripts/package-release.sh through codesign's "runtime" option.

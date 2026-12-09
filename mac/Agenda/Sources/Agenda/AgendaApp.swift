@@ -58,6 +58,9 @@ struct AgendaApp: App {
                 }
                 .disabled(!updaterController.updater.canCheckForUpdates)
             }
+            CommandGroup(after: .newItem) {
+                RecordMeetingCommand()
+            }
             CommandGroup(after: .toolbar) {
                 Button("Reload") {
                     webState.reload()
@@ -65,6 +68,12 @@ struct AgendaApp: App {
                 .keyboardShortcut("r", modifiers: .command)
             }
         }
+
+        Window("Record a Meeting", id: MeetingRecorderWindow.id) {
+            MeetingRecorderView()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.topTrailing)
 
         Settings {
             SettingsView(updater: updaterController.updater)

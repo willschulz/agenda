@@ -28,6 +28,7 @@ final class LocalServerController: ObservableObject {
         if await supervisor.waitUntilReady() {
             activeURL = supervisor.localURL
             startCloudKitIfAvailable()
+            MeetingRecorderController.shared.configure(localAPI: supervisor.localURL)
         }
     }
 
