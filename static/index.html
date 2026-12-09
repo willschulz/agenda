@@ -9176,7 +9176,10 @@ async function usageRenderWindowDetails() {
         el('th', {}, ['Project']), el('th', { class: 'num' }, ['Share']),
         ...tableSources.map(src => el('th', { class: 'num' }, [sourceLabel(src)])),
         ...(billing.configured ? [el('th', { class: 'num' }, ['Actual cost'])] : []),
-        el('th', { class: 'num' }, ['API estimate']), el('th', { class: 'num' }, ['Output tokens']),
+        // With subscriptions entered, the API-price estimate is not what you
+        // pay; it only weights the split, so the table shows actual cost alone.
+        ...(billing.configured ? [] : [el('th', { class: 'num' }, ['API estimate'])]),
+        el('th', { class: 'num' }, ['Output tokens']),
       ])]),
       el('tbody', {}, rows.map(r => {
         const key = r.project_id == null ? 'none' : String(r.project_id);
@@ -9197,7 +9200,7 @@ async function usageRenderWindowDetails() {
             r.by_source && r.by_source[src] ? fmtShare(r.by_source[src].share_bp) : '–',
           ])),
           ...(billing.configured ? [el('td', { class: 'num' }, [fmtUsd(r.allocated_micros)])] : []),
-          el('td', { class: 'num' }, [fmtUsd(r.estimate_micros)]),
+          ...(billing.configured ? [] : [el('td', { class: 'num' }, [fmtUsd(r.estimate_micros)])]),
           el('td', { class: 'num' }, [r.output_tokens.toLocaleString()]),
         ]);
       })),
