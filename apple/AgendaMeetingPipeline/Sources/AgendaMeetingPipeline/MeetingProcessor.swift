@@ -11,8 +11,12 @@ public struct MeetingProcessingRequest: Sendable {
     public var projectStableID: String?
     public var projectName: String?
     public var attendees: [String]
-    /// 2 for a one-on-one; nil to let clustering decide.
+    /// 1 for a recording with nobody else ("Just me": dictation, notes to
+    /// self), 2 for a one-on-one; nil to let clustering decide.
     public var expectedSpeakers: Int?
+
+    /// Just me: no diarization, and every word is the owner's.
+    public var isOwnerOnly: Bool { expectedSpeakers == 1 }
     public var ownerLabel: String
     public var ownerProfile: MeetingVoiceProfile?
     public var bookmarks: [MeetingBookmark]
@@ -145,6 +149,13 @@ public struct MeetingProcessor: Sendable {
         progress: Progress? = nil
     ) async -> MeetingProcessingArtifacts {
         var artifacts = artifacts
+        if request.isOwnerOnly {
+            // Nobody else to find. Skipping the models also saves time and
+            // battery; switching to one-on-one or group later runs them.
+            artifacts.diarization = nil
+            artifacts.diarizationError = nil
+            return artifacts
+        }
         progress?(.preparingSpeakers, 0)
         do {
             try await diarizer.prepare()
@@ -187,7 +198,13 @@ public struct MeetingProcessor: Sendable {
         var warnings: [String] = []
         var speakers: [MeetingSpeaker]
         let turns: [MeetingTurn]
-        if let diarization = artifacts.diarization, !diarization.segments.isEmpty {
+        var diarizationEngine = artifacts.diarization?.engine
+        if request.isOwnerOnly {
+            let solo = MeetingSpeakerLabeler.ownerOnly(words: artifacts.words, ownerLabel: request.ownerLabel)
+            speakers = solo.speakers
+            turns = solo.turns
+            diarizationEngine = "none (just me)"
+        } else if let diarization = artifacts.diarization, !diarization.segments.isEmpty {
             let labelled = MeetingSpeakerLabeler.label(
                 diarization: diarization,
                 ownerProfile: request.ownerProfile,
@@ -231,7 +248,7 @@ public struct MeetingProcessor: Sendable {
             notes: request.notes,
             engine: MeetingEngineInfo(
                 transcription: artifacts.transcriptionEngine,
-                diarization: artifacts.diarization?.engine,
+                diarization: diarizationEngine,
                 locale: artifacts.locale,
                 processedAt: processedAt
             ),

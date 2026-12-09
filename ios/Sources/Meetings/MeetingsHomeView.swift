@@ -55,9 +55,8 @@ struct MeetingsHomeView: View {
                 } header: {
                     Text("Details · all optional")
                 } footer: {
-                    Text(draft.oneOnOne
-                        ? "Agenda will look for two voices: yours and \(draft.attendees.first ?? "the other person's"). You can add or change details while recording, or afterwards."
-                        : "Agenda will work out how many people spoke. You can add or change details while recording, or afterwards.")
+                    Text(modeExplanation + " You can add or change details while recording, or afterwards.")
+                        .accessibilityIdentifier("meeting-mode-footer")
                 }
                 if let problem {
                     Section {
@@ -199,9 +198,20 @@ struct MeetingsHomeView: View {
         .padding(.vertical, 8)
     }
 
+    private var modeExplanation: String {
+        switch draft.mode {
+        case .justMe:
+            return "Just you, for dictation or notes to yourself. Agenda won't look for other voices."
+        case .oneOnOne:
+            return "Agenda will look for two voices: yours and \(draft.attendees.first ?? "the other person's")."
+        case .group:
+            return "Agenda will work out how many people spoke."
+        }
+    }
+
     /// What pressing Record will start, in words.
     private var summary: String {
-        let title = MeetingDraft.resolvedTitle(draft.title, attendees: draft.attendees, startedAt: Date())
+        let title = draftTitle
         if let project = projectName {
             return "\(title) · \(project)"
         }
@@ -210,6 +220,13 @@ struct MeetingsHomeView: View {
 
     private var projectName: String? {
         sync.store.projects.first { $0.id == draft.projectID }?.name
+    }
+
+    private var draftTitle: String {
+        MeetingDraft.resolvedTitle(
+            draft.title, attendees: draft.attendees, startedAt: Date(),
+            expectedSpeakers: draft.expectedSpeakers
+        )
     }
 
     private func start() async {
@@ -221,7 +238,7 @@ struct MeetingsHomeView: View {
         draft.commitPendingName()
         MeetingProjectPicker.remember(draft.projectID)
         let (meeting, url) = library.beginRecording(
-            title: MeetingDraft.resolvedTitle(draft.title, attendees: draft.attendees, startedAt: Date()),
+            title: draftTitle,
             projectStableID: draft.projectID,
             projectName: projectName,
             attendees: draft.attendees,
@@ -237,7 +254,7 @@ struct MeetingsHomeView: View {
         do {
             let id = try library.importRecording(
                 from: url,
-                title: MeetingDraft.resolvedTitle(draft.title, attendees: draft.attendees, startedAt: Date()),
+                title: draftTitle,
                 projectStableID: draft.projectID,
                 projectName: projectName,
                 attendees: draft.attendees,
@@ -254,7 +271,8 @@ struct MeetingsHomeView: View {
 #if DEBUG
 extension MeetingsHomeView {
     /// Simulator self-tests: `-AgendaMeetingFixture /path/to/audio`
-    /// imports a recording once (as a one-on-one with "Alex");
+    /// imports a recording once (as a one-on-one with "Alex", or as Just
+    /// me with `-AgendaMeetingFixtureSpeakers 1`);
     /// `-AgendaMeetingEnrollFixture /path` builds the voice profile from a
     /// clip; `-AgendaOpenFirstMeeting YES` opens the newest meeting.
     /// Keep fixtures outside ~/Documents (a hidden privacy prompt blocks
@@ -268,13 +286,14 @@ extension MeetingsHomeView {
         }
         if let fixture = defaults.string(forKey: "AgendaMeetingFixture"),
            !library.meetings.contains(where: { $0.title == "Fixture meeting" }) {
+            let justMe = defaults.integer(forKey: "AgendaMeetingFixtureSpeakers") == 1
             _ = try? library.importRecording(
                 from: URL(fileURLWithPath: fixture),
                 title: "Fixture meeting",
                 projectStableID: sync.store.projects.first?.id,
                 projectName: sync.store.projects.first?.name,
-                attendees: ["Alex"],
-                expectedSpeakers: 2
+                attendees: justMe ? [] : ["Alex"],
+                expectedSpeakers: justMe ? 1 : 2
             )
         }
         if defaults.bool(forKey: "AgendaResetMeetings") {
@@ -545,7 +564,10 @@ struct RecordingView: View {
                     .background(RoundedRectangle(cornerRadius: 10).fill(AgendaPalette.elevated))
             }
             .padding(.horizontal)
-            Text("You can lock the screen; recording continues. Keep the phone between you and the other person, face up.")
+            Text(draft.mode == .justMe
+                ? "You can lock the screen; recording continues. Hold the phone near your mouth or set it down facing you."
+                : "You can lock the screen; recording continues. Keep the phone between you and the other person, face up.")
+                .accessibilityIdentifier("recording-hint")
                 .font(.caption)
                 .foregroundStyle(AgendaPalette.faint)
                 .multilineTextAlignment(.center)
@@ -609,7 +631,8 @@ struct RecordingView: View {
         let projectName = sync.store.projects.first { $0.id == draft.projectID }?.name
         library.updateDraft(meetingID) { meeting in
             meeting.title = MeetingDraft.resolvedTitle(
-                draft.title, attendees: draft.attendees, startedAt: meeting.startedAt
+                draft.title, attendees: draft.attendees, startedAt: meeting.startedAt,
+                expectedSpeakers: draft.expectedSpeakers
             )
             if meeting.projectStableID != draft.projectID {
                 MeetingProjectPicker.remember(draft.projectID)

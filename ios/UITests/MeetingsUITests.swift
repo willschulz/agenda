@@ -44,7 +44,7 @@ final class MeetingsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["person-Robin"].waitForExistence(timeout: 2))
         XCTAssertEqual(app.staticTexts["record-summary"].label, "Meeting with Alex, Robin")
         // Two other people: no longer a one-on-one.
-        XCTAssertEqual(app.switches["meeting-one-on-one"].value as? String, "0")
+        XCTAssertTrue(app.buttons["Group"].isSelected)
 
         alex.tap()
         XCTAssertEqual(app.staticTexts["record-summary"].label, "Meeting with Robin")
@@ -54,6 +54,41 @@ final class MeetingsUITests: XCTestCase {
         title.typeText("Budget check-in")
         XCTAssertEqual(app.staticTexts["record-summary"].label, "Budget check-in")
         shot("details")
+    }
+
+    func testJustMeIsANoteToYourself() {
+        XCTAssertTrue(app.buttons["One-on-one"].isSelected, "One-on-one stays the default")
+        let alex = app.buttons["person-Alex"]
+        alex.tap()
+        XCTAssertEqual(alex.value as? String, "In this meeting")
+
+        // Just me clears the other participants and titles the recording a note.
+        app.buttons["Just me"].tap()
+        XCTAssertTrue(app.buttons["Just me"].isSelected)
+        XCTAssertEqual(alex.value as? String, "")
+        XCTAssertTrue(app.staticTexts["record-summary"].label.hasPrefix("Note "))
+        XCTAssertTrue(app.staticTexts["meeting-mode-footer"].label.contains("Just you"))
+        shot("just-me")
+
+        // Adding someone makes it a one-on-one again.
+        alex.tap()
+        XCTAssertTrue(app.buttons["One-on-one"].isSelected)
+        XCTAssertEqual(app.staticTexts["record-summary"].label, "Meeting with Alex")
+        app.buttons["Just me"].tap()
+
+        addUIInterruptionMonitor(withDescription: "Microphone") { alert in
+            let allow = alert.buttons["Allow"]
+            guard allow.exists else { return false }
+            allow.tap()
+            return true
+        }
+        app.buttons["record-meeting"].tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
+        let hint = app.staticTexts["recording-hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 8))
+        XCTAssertFalse(hint.label.contains("other person"))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Note '")).firstMatch.exists)
+        shot("just-me-recording")
     }
 
     func testParticipantsCanBeAddedAfterwards() {

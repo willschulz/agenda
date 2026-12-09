@@ -247,12 +247,22 @@ final class MeetingLibrary: ObservableObject {
         }
     }
 
-    /// Re-runs speaker separation (e.g. after changing one-on-one/group or
+    /// Re-runs speaker separation (e.g. after changing just me/one-on-one/group or
     /// recording a voice profile). Discards hand edits to speakers.
     func redoSpeakers(_ id: String, expectedSpeakers: Int?) async {
         guard var meeting = meeting(id), let artifacts = meeting.artifacts,
               let audio = MeetingFiles.url(meeting, file: meeting.workingAudioFile)
         else { return }
+        if MeetingDraft.isGenerated(
+            meeting.title, attendees: meeting.attendees, startedAt: meeting.startedAt,
+            expectedSpeakers: meeting.expectedSpeakers
+        ) {
+            // "Meeting Dec 8…" becomes "Note Dec 8…" and back.
+            meeting.title = MeetingDraft.resolvedTitle(
+                "", attendees: meeting.attendees, startedAt: meeting.startedAt,
+                expectedSpeakers: expectedSpeakers
+            )
+        }
         meeting.expectedSpeakers = expectedSpeakers
         meeting.phase = .separatingSpeakers
         save(meeting)

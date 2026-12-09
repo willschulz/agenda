@@ -1,18 +1,65 @@
 import AgendaMeetingCore
 import SwiftUI
 
+/// Who is in a recording, which tells processing how many voices to look
+/// for.
+enum MeetingMode: String, CaseIterable, Identifiable {
+    /// Nobody else: dictation or notes to yourself.
+    case justMe
+    case oneOnOne
+    case group
+
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .justMe: return "Just me"
+        case .oneOnOne: return "One-on-one"
+        case .group: return "Group"
+        }
+    }
+
+    /// 1 for just me, 2 for a one-on-one; nil lets Agenda work out how
+    /// many people spoke.
+    var expectedSpeakers: Int? {
+        switch self {
+        case .justMe: return 1
+        case .oneOnOne: return 2
+        case .group: return nil
+        }
+    }
+
+    init(expectedSpeakers: Int?) {
+        switch expectedSpeakers {
+        case 1: self = .justMe
+        case 2: self = .oneOnOne
+        default: self = .group
+        }
+    }
+}
+
 /// The optional details of a meeting: what you can fill in before pressing
 /// Record, while recording, or afterwards. Everything here is optional.
 struct MeetingDraft: Equatable {
     var title = ""
     var projectID: String?
     var attendees: [String] = []
-    var oneOnOne = true
+    /// Change it with `select(_:)`, which keeps the participants in step.
+    var mode: MeetingMode = .oneOnOne
     /// A name typed into the participants field but not yet added.
     var pendingName = ""
 
-    /// 2 for a one-on-one; nil lets Agenda work out how many people spoke.
-    var expectedSpeakers: Int? { oneOnOne ? 2 : nil }
+    var expectedSpeakers: Int? { mode.expectedSpeakers }
+
+    /// Changes who's in the recording. Just me has no other participants,
+    /// so choosing it clears them.
+    mutating func select(_ mode: MeetingMode) {
+        self.mode = mode
+        if mode == .justMe {
+            attendees = []
+            pendingName = ""
+        }
+    }
 
     /// Adds the half-typed name, if any.
     mutating func commitPendingName() {
@@ -25,7 +72,11 @@ struct MeetingDraft: Equatable {
     mutating func add(_ name: String) {
         guard !attendees.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { return }
         attendees.append(name)
-        if attendees.count > 1 { oneOnOne = false }
+        if attendees.count > 1 {
+            mode = .group
+        } else if mode == .justMe {
+            mode = .oneOnOne
+        }
     }
 
     mutating func remove(_ name: String) {
@@ -33,19 +84,24 @@ struct MeetingDraft: Equatable {
     }
 
     /// The title stored on the meeting: the typed one, else one made from
-    /// the people, else the start time.
-    static func resolvedTitle(_ title: String, attendees: [String], startedAt: Date) -> String {
+    /// the people, else the start time ("Note …" when recording alone).
+    static func resolvedTitle(
+        _ title: String, attendees: [String], startedAt: Date, expectedSpeakers: Int? = nil
+    ) -> String {
         let typed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !typed.isEmpty { return typed }
         if !attendees.isEmpty {
             return "Meeting with " + attendees.joined(separator: ", ")
         }
-        return "Meeting " + startedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        let when = startedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        return (expectedSpeakers == 1 ? "Note " : "Meeting ") + when
     }
 
     /// Whether a stored title is one Agenda made up rather than one typed.
-    static func isGenerated(_ title: String, attendees: [String], startedAt: Date) -> Bool {
-        title == resolvedTitle("", attendees: attendees, startedAt: startedAt)
+    static func isGenerated(
+        _ title: String, attendees: [String], startedAt: Date, expectedSpeakers: Int? = nil
+    ) -> Bool {
+        title == resolvedTitle("", attendees: attendees, startedAt: startedAt, expectedSpeakers: expectedSpeakers)
     }
 }
 
@@ -122,10 +178,27 @@ struct MeetingDraftFields: View {
             .onChange(of: draft.projectID) { _, _ in pickingProject = false }
         }
         MeetingParticipantsField(draft: $draft)
-        Toggle("One-on-one", isOn: $draft.oneOnOne)
-            .accessibilityIdentifier("meeting-one-on-one")
+        MeetingModePicker(draft: $draft)
     }
 
+}
+
+/// Just me / One-on-one / Group, as one compact segmented control.
+struct MeetingModePicker: View {
+    @Binding var draft: MeetingDraft
+
+    var body: some View {
+        Picker("Who's talking", selection: Binding(
+            get: { draft.mode },
+            set: { draft.select($0) }
+        )) {
+            ForEach(MeetingMode.allCases) { mode in
+                Text(mode.name).tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("meeting-mode")
+    }
 }
 
 /// Participant pills: people in this meeting (tap to remove), people from

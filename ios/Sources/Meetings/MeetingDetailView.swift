@@ -137,8 +137,12 @@ struct MeetingDetailView: View {
         guard let meeting, peopleDraft.attendees != meeting.attendees else { return }
         let attendees = peopleDraft.attendees
         library.edit(meetingID) {
-            if MeetingDraft.isGenerated($0.title, attendees: $0.attendees, startedAt: $0.startedAt) {
-                $0.title = MeetingDraft.resolvedTitle("", attendees: attendees, startedAt: $0.startedAt)
+            if MeetingDraft.isGenerated(
+                $0.title, attendees: $0.attendees, startedAt: $0.startedAt, expectedSpeakers: $0.expectedSpeakers
+            ) {
+                $0.title = MeetingDraft.resolvedTitle(
+                    "", attendees: attendees, startedAt: $0.startedAt, expectedSpeakers: $0.expectedSpeakers
+                )
             }
             $0.attendees = attendees
         }
@@ -299,6 +303,9 @@ struct MeetingDetailView: View {
                 }
             }
             Menu {
+                Button("Just me (nobody else)") {
+                    Task { await library.redoSpeakers(meetingID, expectedSpeakers: 1) }
+                }
                 Button("One-on-one (2 voices)") {
                     Task { await library.redoSpeakers(meetingID, expectedSpeakers: 2) }
                 }
