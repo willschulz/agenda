@@ -229,7 +229,12 @@ def _stale_candidates(projects: list[dict], todos: list[dict], now: datetime) ->
         rank = _row_rank(project)
         latest_done = latest_done_by_project.get(project_id)
         days = (now - latest_done).days if latest_done else None
-        if rank <= 2 and (days is None or days >= 14):
+        # A project that has never had a completion isn't stalled until its
+        # oldest open todo has waited as long (a new project is just new).
+        if days is None:
+            ages = [a for a in (_days_since(t.get("created_at") or t.get("updated_at"), now) for t in open_todos) if a is not None]
+            waited = max(ages) if ages else 0
+        if rank <= 2 and ((days is None and waited >= 14) or (days is not None and days >= 14)):
             inactivity = f"{days} days" if days is not None else "the recorded history"
             candidates.append(
                 _candidate(

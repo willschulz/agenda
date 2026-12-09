@@ -6,7 +6,7 @@ Run on first launch (the native app does this automatically):
 Idempotent: if the projects table is non-empty, this script does nothing.
 A new board starts with the default rows and three always-useful projects in
 Top of Mind; everything else is the user's to add. Seeding also turns on the
-first-run welcome tour, which explains the rows and lets the user edit them.
+first-run Learn Agenda offer, which walks the user through setting it up.
 """
 
 from __future__ import annotations

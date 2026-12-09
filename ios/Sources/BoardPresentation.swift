@@ -22,7 +22,7 @@ enum AgendaCategory: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .topOfMind: "Top of Mind"
-        case .nearPublication: "Near Publication"
+        case .nearPublication: "Nearly Done"
         case .inDevelopment: "In Development"
         case .earlyStage: "Early Stage"
         case .sideProject: "Side Projects"

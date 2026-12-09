@@ -1,0 +1,698 @@
+{
+  "version": 2,
+  "offer": {
+    "title": "Let's set up your board",
+    "body": "A few minutes, right here on your own board. You'll add what's actually on your mind and shape the rows to fit your work. Everything you add is yours to keep.",
+    "start": "Let's go",
+    "later": "Not now"
+  },
+  "mapTitle": "Learn Agenda",
+  "mapIntro": "Short hands-on chapters on your own board. They only touch what you add along the way, so play freely.",
+  "finale": "That's everything: todos and their statuses, dragging, context, search, agents, Pulse and settings. Replay any chapter from <b>Settings › Learn Agenda</b>.",
+  "chapters": [
+    {
+      "id": "setup",
+      "firstRun": true,
+      "title": "Set up your board",
+      "summary": "Your first todos, your rows, and a project at every stage.",
+      "wrapUp": "That's your board: the people you owe a reply, something for you, and a project at every stage.",
+      "steps": [
+        {
+          "id": "correspondence",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:Correspondence}\"] .add-todo input",
+          "title": "Who do you need to write to?",
+          "body": "<b>Correspondence</b> holds every email and message you owe someone. Who's been waiting on you?",
+          "doThis": "Type it (say, <b>Reply to Sam about Friday</b>) and press <kbd>Return</kbd>",
+          "completeOn": "api:POST /api/todos {\"project_id\":{proj:Correspondence}}",
+          "show": { "do": "type", "text": "Reply to Sam about Friday ⏎" },
+          "onStart": ["close", "zoom:1", "top", "focus"],
+          "when": "!!P('Correspondence')",
+          "padding": 4
+        },
+        {
+          "id": "life-stuff",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:Life Stuff}\"] .add-todo input",
+          "onStart": ["focus"],
+          "title": "Now something for you",
+          "body": "<b>Life Stuff</b> is for everything outside work. What's one thing that would make your life better once it's done?",
+          "doThis": "Add it (say, <b>Book a haircut</b>) and press <kbd>Return</kbd>",
+          "completeOn": "api:POST /api/todos {\"project_id\":{proj:Life Stuff}}",
+          "show": { "do": "type", "text": "Book a haircut ⏎" },
+          "when": "!!P('Life Stuff')",
+          "padding": 4
+        },
+        {
+          "id": "zoom-out",
+          "title": "Now step back",
+          "body": "These cards sit in <b>Top of Mind</b>: the areas you check every day. It always stays at the top. Your projects go in the rows below it, so zoom out to see them.",
+          "doThis": "Pinch in on the trackpad, or press <kbd>⌘</kbd> <kbd>−</kbd>",
+          "completeOn": "js:Z <= 0.7",
+          "show": { "do": "key", "text": "⌘ −" },
+          "onStart": ["blur"],
+          "placement": "center"
+        },
+        {
+          "id": "rows-edit",
+          "anchor": "#rows-edit-bar [data-rows=\"done\"]",
+          "also": "#rows .rows-edit-row:not(.is-deleted) .row-name-input",
+          "title": "Name your rows",
+          "body": "Each row is a stage your projects move through, from the ones that need you most down to the someday pile. Name them after the stages <i>your</i> work goes through: click a name and type. <b>+</b> between rows adds one, drag <b>⠿</b> to move a row, and the bin removes one.",
+          "doThis": "Edit the rows, then click <b>Done</b>. If they already fit, just click Done.",
+          "completeOn": "event:rows-done=saved",
+          "show": { "do": "click", "at": "#rows-edit-bar [data-rows=\"done\"]" },
+          "onStart": ["rows"],
+          "placement": "corner",
+          "allowOutside": true,
+          "noScroll": true,
+          "padding": 4
+        },
+        {
+          "id": "projects",
+          "anchor": "section.row[data-category=\"{row:empty}\"] .add-card",
+          "onStart": ["zoom:0.7"],
+          "title": "Fill a row: {rowLabel:empty}",
+          "placement": "right",
+          "body": "What's at this stage for you right now? Add a project that belongs here.",
+          "doThis": "Click <b>New project</b>, type its name and press <kbd>Return</kbd> ({rowsFilled} of {rowsTotal} rows done)",
+          "completeOn": "js:'{row:empty}' === '__none__'",
+          "show": { "do": "click" },
+          "when": "'{row:empty}' !== '__none__'",
+          "allowOutside": true,
+          "padding": 6
+        },
+        {
+          "id": "zoom-in",
+          "title": "Zoom back in",
+          "body": "Every row has a project now. Zoom back in to work on them: the board remembers whichever size you leave it at.",
+          "doThis": "Pinch out, or press <kbd>⌘</kbd> <kbd>=</kbd> until it's full size",
+          "completeOn": "js:Z === 1",
+          "show": { "do": "key", "text": "⌘ =" },
+          "when": "Z < 1",
+          "onStart": ["close", "blur"],
+          "placement": "center"
+        }
+      ]
+    },
+    {
+      "id": "todos",
+      "title": "Todos",
+      "summary": "Start, finish, and mark what matters.",
+      "wrapUp": "Click the circle to start and finish, hold it for every other status, and hover a todo to set its deadline.",
+      "steps": [
+        {
+          "id": "add",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:@top}\"] .add-todo input",
+          "title": "Something you could finish today",
+          "body": "Add a small todo to <b>{name:@top}</b>, something you could actually get done today. Keep it short: if you paste a long paragraph, Agenda writes a short title and keeps the rest as a note.",
+          "doThis": "Type it and press <kbd>Return</kbd>",
+          "completeOn": "api:POST /api/todos",
+          "show": { "do": "type", "text": "Water the plants ⏎" },
+          "onStart": ["close", "top", "zoom:1", "focus"],
+          "padding": 4
+        },
+        {
+          "id": "start",
+          "anchor": ".todo[data-todo-id=\"{made:todo1}\"] .todo-check",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Start it",
+          "body": "The circle is your progress button. Click it once and the todo turns <b>purple: in progress</b>. Purple is yours alone; agents never set it.",
+          "doThis": "Click the circle next to <b>{text:todo1}</b>",
+          "completeOn": "js:I({made:todo1}).in_progress",
+          "show": { "do": "click" },
+          "padding": 4
+        },
+        {
+          "id": "meter",
+          "anchor": "#ip-effort-meter",
+          "title": "How much is in flight",
+          "body": "Everything you've started adds up here, against a limit you set in Settings. When it fills, finish something before you start something new.",
+          "when": "!!$('#ip-effort-meter')",
+          "padding": 6
+        },
+        {
+          "id": "finish",
+          "anchor": ".todo[data-todo-id=\"{made:todo1}\"] .todo-check",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Finish it",
+          "body": "When it's done, click the circle again. Keep an eye on the row of dots at the top while you do.",
+          "doThis": "Click the circle next to <b>{text:todo1}</b> again",
+          "completeOn": "js:I({made:todo1}).completed",
+          "show": { "do": "click" },
+          "padding": 4
+        },
+        {
+          "id": "dot",
+          "keepVisible": ".card:has(.todo[data-todo-id=\"{made:todo1}\"])",
+          "anchor": "#heatmap .hm-today",
+          "title": "Today's dot grew",
+          "body": "Each dot is a day: the more you finish, the bigger and brighter it gets. Hover one to see what got done. Finished todos stay on their card until tomorrow, then move to your history.",
+          "padding": 8
+        },
+        {
+          "id": "add-blocker",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:@top}\"] .add-todo input",
+          "onStart": ["focus"],
+          "title": "What's holding you up?",
+          "body": "Add a todo that other work is waiting on: the form that has to go in first, the answer you need before you can start.",
+          "doThis": "Add it to <b>{name:@top}</b>",
+          "completeOn": "api:POST /api/todos",
+          "show": { "do": "type", "text": "Send the signed form ⏎" },
+          "padding": 4
+        },
+        {
+          "id": "blocker",
+          "anchor": "#status-picker.visible, .todo[data-todo-id=\"{made:todo2}\"] .todo-check",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Hold for every other status",
+          "body": "Press and hold the circle for half a second. Mark this one a <b>Blocker</b>: it gets a red edge, and when you ask Pulse for a plan, blockers come first.",
+          "doThis": "Hold the circle next to <b>{text:todo2}</b>, then pick <b>Blocker</b>",
+          "completeOn": "js:I({made:todo2}).is_blocker",
+          "show": { "do": "hold" },
+          "allowOutside": true,
+          "padding": 4
+        },
+        {
+          "id": "deadline",
+          "reveal": true,
+          "anchor": ".todo[data-todo-id=\"{made:todo2}\"] .todo-deadline-input, .todo[data-todo-id=\"{made:todo2}\"] .todo-deadline-btn",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Give it a deadline",
+          "body": "Hover a todo to reveal its controls. The clock sets a deadline, and it turns red as the day gets close. Pulse brings up deadlines that are near or past.",
+          "doThis": "Hover <b>{text:todo2}</b>, click the clock and pick a date",
+          "completeOn": "js:!!I({made:todo2}).deadline",
+          "show": { "do": "click" },
+          "allowOutside": true,
+          "onStart": ["close"],
+          "padding": 2
+        },
+        {
+          "id": "effort",
+          "countIf": "typeof pointsOn === 'function' && pointsOn()",
+          "anchor": ".effort-picker, .todo[data-todo-id=\"{made:todo2}\"] .effort-badge",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Points for bigger jobs",
+          "body": "Effort points weigh big jobs more than small ones (1, 2, 3, 5, 8, 13). They feed the dots and the in-flight meter. Rather count tasks? Turn points off in Settings.",
+          "doThis": "Click the points badge on <b>{text:todo2}</b> and pick <b>5</b>",
+          "completeOn": "api:PATCH /api/todos/{made:todo2} {\"effort\":5}",
+          "show": { "do": "click" },
+          "when": "typeof pointsOn === 'function' && pointsOn() && !!document.querySelector('.todo[data-todo-id=\"{made:todo2}\"] .effort-badge')",
+          "allowOutside": true,
+          "padding": 4
+        },
+        {
+          "id": "insert",
+          "anchor": ".todo-insert-gap.open input, .card[data-project-id=\"{madeProj:todo2}\"] .todo-insert-gap",
+          "title": "Add one in between",
+          "body": "Hover the line between two todos and a <b>+</b> appears: click it to add a todo right there. Hover further right and it adds a <b>sub-item</b> under the todo above instead.",
+          "doThis": "Click between two todos, type anything, and press <kbd>Return</kbd>",
+          "completeOn": "api:POST /api/todos",
+          "show": { "do": "click" },
+          "when": "!!document.querySelector('.card[data-project-id=\"{madeProj:todo2}\"] .todo-insert-gap')",
+          "allowOutside": true,
+          "keepClear": ".card",
+          "placement": "right",
+          "padding": 8
+        }
+      ]
+    },
+    {
+      "id": "organize",
+      "title": "Organize",
+      "summary": "Drag to reorder, nest, park in Later, and move projects.",
+      "wrapUp": "Everything moves by dragging: up and down to reorder, onto a todo to nest, onto Later… to park, and cards between rows as projects mature.",
+      "steps": [
+        {
+          "id": "add-a",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:@top}\"] .add-todo input",
+          "title": "Two todos to move around",
+          "body": "In Agenda, you organize by dragging. Add two quick todos to <b>{name:@top}</b> to try it out. Real ones are fine.",
+          "doThis": "Add one todo",
+          "completeOn": "api:POST /api/todos",
+          "show": { "do": "type", "text": "Renew the library card ⏎" },
+          "onStart": ["close", "top", "zoom:1", "focus"],
+          "padding": 4
+        },
+        {
+          "id": "add-b",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:@top}\"] .add-todo input",
+          "onStart": ["focus"],
+          "title": "…and one more",
+          "body": "Any small thing will do.",
+          "doThis": "Add a second todo",
+          "completeOn": "api:POST /api/todos",
+          "show": { "do": "type", "text": "Return the drill ⏎" },
+          "padding": 4
+        },
+        {
+          "id": "reorder",
+          "keepClear": ".card",
+          "placement": "right",
+          "still": true,
+          "anchor": ".card[data-project-id=\"{madeProj:todo1}\"] .todos",
+          "title": "Drag to reorder",
+          "body": "Order is priority: the top todo is the next thing to do. Grab a todo by its circle and drag it up or down.",
+          "doThis": "Drag <b>{text:todo2}</b> to a new place in the list",
+          "completeOn": "api:POST /api/todos/reorder",
+          "show": { "do": "drag", "from": ".todo[data-todo-id=\"{made:todo2}\"] .todo-check", "to": ".todo[data-todo-id=\"{made:todo1}\"]", "toEdge": "top" },
+          "allowOutside": true
+        },
+        {
+          "id": "nest",
+          "keepClear": ".card",
+          "placement": "right",
+          "still": true,
+          "anchor": ".card[data-project-id=\"{madeProj:todo1}\"] .todos",
+          "title": "Drop onto a todo to nest it",
+          "body": "Drop a todo onto the <b>middle</b> of another and it becomes a sub-item. Near the top or bottom edge, it goes before or after instead.",
+          "doThis": "Drag <b>{text:todo2}</b> onto the middle of <b>{text:todo1}</b>",
+          "completeOn": "js:I({made:todo2}).parent_id === {made:todo1}",
+          "show": { "do": "drag", "from": ".todo[data-todo-id=\"{made:todo2}\"] .todo-check", "to": ".todo[data-todo-id=\"{made:todo1}\"] .todo-text" },
+          "allowOutside": true
+        },
+        {
+          "id": "subitems",
+          "anchor": ".todo[data-todo-id=\"{made:todo1}\"] .subtodo-toggle",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Sub-items fold away",
+          "body": "The ring counts a todo's sub-items and fills as they're done. Click it to fold them away or open them up.",
+          "doThis": "Click the ring on <b>{text:todo1}</b>",
+          "completeOn": "appear:.todo[data-todo-id=\"{made:todo1}\"] > .subtodos-wrap.open",
+          "show": { "do": "click" },
+          "onStart": ["collapse:{made:todo1}"],
+          "padding": 4
+        },
+        {
+          "id": "later",
+          "keepVisible": ".todo[data-todo-id=\"{made:todo1}\"]",
+          "anchor": ".card[data-project-id=\"{madeProj:todo1}\"] .followups-toggle",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Park it in Later…",
+          "body": "Not now, but you don't want to forget it? Drop it onto <b>Later…</b> at the bottom of the card. Parked todos stay out of your way until you open the list.",
+          "doThis": "Drag <b>{text:todo1}</b> onto <b>Later…</b>",
+          "completeOn": "js:I({made:todo1}).for_later",
+          "show": { "do": "drag", "from": ".todo[data-todo-id=\"{made:todo1}\"] .todo-check", "to": ".card[data-project-id=\"{madeProj:todo1}\"] .followups-toggle" },
+          "allowOutside": true,
+          "onStart": ["later:{madeProj:todo1}"]
+        },
+        {
+          "id": "open-later",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{madeProj:todo1}\"] .followups-toggle",
+          "title": "Open Later…",
+          "body": "The count shows how much is parked. Open it any time, and drag things back up when they're ready.",
+          "doThis": "Click <b>Later…</b>",
+          "completeOn": "appear:.card[data-project-id=\"{madeProj:todo1}\"] .followups-list.open",
+          "show": { "do": "click" },
+          "padding": 4
+        },
+        {
+          "id": "move-project",
+          "onStart": ["zoom:0.7"],
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:@stage}\"] .card-grip",
+          "title": "Move a project as it matures",
+          "body": "When a project reaches its next stage, move its card. Grab it by the handle at its top-left and drop it into another row; its todos come along.",
+          "doThis": "Drag <b>{name:@stage}</b> into another row",
+          "completeOn": "api:PATCH /api/projects/* {\"category\":\"*\"}",
+          "show": { "do": "drag", "from": ".card[data-project-id=\"{proj:@stage}\"] .card-grip", "to": "#rows > section.row:last-of-type .add-card" },
+          "when": "'{proj:@stage}' !== '__missing__'",
+          "allowOutside": true,
+          "padding": 6
+        }
+      ]
+    },
+    {
+      "id": "context",
+      "title": "Context",
+      "summary": "Northstars, lab notes and paths: what you and your agents need to know.",
+      "wrapUp": "Projects and todos carry their own memory: northstars for lasting goals, lab notes for what happened, paths for where things live.",
+      "steps": [
+        {
+          "id": "open-project",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:@top}\"] .card-ctx-btn",
+          "title": "Open a project's context",
+          "body": "Each card has a notes button. It opens everything Agenda knows about the project.",
+          "doThis": "Click the notes button on <b>{name:@top}</b>",
+          "completeOn": "appear:#project-modal[open]",
+          "show": { "do": "click" },
+          "onStart": ["close", "top", "zoom:1"],
+          "padding": 4
+        },
+        {
+          "id": "northstar",
+          "anchor": "#f-northstar-input",
+          "title": "Northstars: the lasting goals",
+          "body": "A northstar is a goal or principle that holds for the whole project. Agents read these first, before anything else.",
+          "doThis": "Type a goal for <b>{name:@top}</b> and click <b>Add</b>",
+          "completeOn": "js:$$('#northstars-list > *').length > M.northstars",
+          "onStart": ["mark:northstars=#northstars-list > *"],
+          "padding": 3
+        },
+        {
+          "id": "note",
+          "anchor": "#f-note-input",
+          "title": "Lab notes: what happened",
+          "body": "Dated notes, newest first. A newer note outranks an older one when they disagree. Agents leave notes here as they work, and so can you. <kbd>⌘</kbd><kbd>Return</kbd> adds it.",
+          "doThis": "Write a short note and add it",
+          "completeOn": "js:$$('#notes-list > *').length > M.notes",
+          "onStart": ["mark:notes=#notes-list > *"],
+          "padding": 3
+        },
+        {
+          "id": "paths",
+          "anchor": "#f-paths",
+          "title": "Paths: where the work lives",
+          "body": "Folders and files for this project, one per line. You won't see them on the card; they tell agents where to look.",
+          "padding": 3
+        },
+        {
+          "id": "save",
+          "anchor": "#f-save",
+          "title": "Save it",
+          "body": "Nothing is stored until you save, and Cancel throws your changes away.",
+          "doThis": "Click <b>Save</b>",
+          "completeOn": "api:PATCH /api/projects/*",
+          "padding": 3
+        },
+        {
+          "id": "todo-context",
+          "reveal": true,
+          "anchor": ".card[data-project-id=\"{proj:@top}\"] .todo .todo-context-btn",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Todos have notes too",
+          "body": "Hover a todo for its notes button. When a todo already has notes, the button stays visible: a sign there's history worth reading.",
+          "doThis": "Hover a todo in <b>{name:@top}</b> and open its notes",
+          "completeOn": "appear:#project-modal[open]",
+          "show": { "do": "click" },
+          "when": "!!document.querySelector('.card[data-project-id=\"{proj:@top}\"] .todo .todo-context-btn')",
+          "onStart": ["top"],
+          "allowOutside": true,
+          "padding": 2
+        },
+        {
+          "id": "close-todo",
+          "anchor": "#f-cancel",
+          "title": "A todo's own history",
+          "body": "Each todo keeps dated notes of its own: yours, and whatever agents write as they work, so the next session starts where the last one stopped. No changes this time, so Cancel is fine.",
+          "doThis": "Click <b>Cancel</b>",
+          "completeOn": "gone:#project-modal[open]",
+          "when": "!!$('#project-modal[open]')",
+          "padding": 3
+        }
+      ]
+    },
+    {
+      "id": "find",
+      "title": "Find things",
+      "summary": "Search by typing, look back at finished work, see what changed.",
+      "wrapUp": "Type anywhere to search, ✓ for the record of finished work, and the clock for whatever you touched last.",
+      "steps": [
+        {
+          "id": "type-to-search",
+          "still": true,
+          "anchor": "#search-pane:not(.hidden), #search-btn",
+          "title": "Just start typing",
+          "body": "No need to click anything: with nothing selected, typing anywhere on the board opens search. It looks through every todo and its notes.",
+          "doThis": "Type a word from one of your todos",
+          "completeOn": "js:!!$('#search-results .search-result-item')",
+          "show": { "do": "key", "text": "s · a · m" },
+          "allowOutside": true,
+          "onStart": ["close", "top", "blur"]
+        },
+        {
+          "id": "open-result",
+          "anchor": "#search-results .search-result-item",
+          "title": "Jump to it",
+          "body": "Results show where each todo lives. Click one and the board scrolls to it and makes it flash.",
+          "doThis": "Click a result",
+          "completeOn": "gone:#search-pane:not(.hidden)",
+          "show": { "do": "click" },
+          "padding": 3
+        },
+        {
+          "id": "completed",
+          "anchor": "#completed-view-btn",
+          "title": "What got done",
+          "body": "The ✓ button swaps the board for everything you've finished, project by project: useful for weekly notes and reviews.",
+          "doThis": "Click ✓",
+          "completeOn": "js:S.completedView",
+          "show": { "do": "click" },
+          "padding": 4
+        },
+        {
+          "id": "completed-view",
+          "anchor": "#rows",
+          "title": "Your record",
+          "body": "Everything you've finished, newest first. A card's history link shows older items.",
+          "placement": "center",
+          "dim": false
+        },
+        {
+          "id": "back-to-board",
+          "anchor": "#completed-view-btn",
+          "title": "Back to the board",
+          "body": "Click ✓ again to go back.",
+          "doThis": "Click ✓",
+          "completeOn": "js:!S.completedView",
+          "show": { "do": "click" },
+          "padding": 4
+        },
+        {
+          "id": "activity",
+          "anchor": "#activity-popover:not(.hidden), #activity-btn",
+          "title": "Recently touched",
+          "body": "The clock lists the todos you (or an agent) changed most recently. Click one to jump to it.",
+          "doThis": "Click the clock",
+          "completeOn": "appear:#activity-popover:not(.hidden)",
+          "show": { "do": "click" },
+          "padding": 4
+        },
+        {
+          "id": "activity-list",
+          "anchor": "#activity-popover",
+          "title": "Your trail",
+          "body": "What you've done in this tour is all here. Close it with ✕ or <kbd>Esc</kbd> when you're done.",
+          "padding": 4
+        }
+      ]
+    },
+    {
+      "id": "agents",
+      "title": "Working with agents",
+      "summary": "Running and needs review: what it looks like when an agent helps.",
+      "wrapUp": "Teal is an agent at work, purple is you, a star means an agent wants your eyes, and the number hands a task to any agent.",
+      "cleanup": ["PATCH /api/todos/{made:todo1} {\"running\":false,\"awaiting_review\":false}"],
+      "steps": [
+        {
+          "id": "add",
+          "keepClear": ".card",
+          "placement": "right",
+          "anchor": ".card[data-project-id=\"{proj:@top}\"] .add-todo input",
+          "title": "Something to hand off",
+          "body": "AI agents (Claude Code, Cursor, anything connected to Agenda) work from this same board. Add a todo you could hand to one.",
+          "doThis": "Add it (say, <b>Summarize last week's notes</b>)",
+          "completeOn": "api:POST /api/todos",
+          "show": { "do": "type", "text": "Summarize last week's notes ⏎" },
+          "onStart": ["close", "top", "zoom:1", "focus"],
+          "padding": 4
+        },
+        {
+          "id": "running",
+          "anchor": ".todo[data-todo-id=\"{made:todo1}\"]",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Teal: an agent is on it",
+          "body": "This is what you'll see when an agent picks up a todo (we're only pretending here). It marks the todo <b>running</b> when it starts and clears it when it stops. Purple, from earlier, is yours; agents never touch it.",
+          "onStart": ["api:PATCH /api/todos/{made:todo1} {\"running\":true}"],
+          "padding": 4
+        },
+        {
+          "id": "review",
+          "anchor": ".todo[data-todo-id=\"{made:todo1}\"]",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "A star: your turn",
+          "body": "When an agent finishes something that needs your judgment, it marks it <b>Needs Review</b> and leaves a note in the todo saying what to look at.",
+          "onStart": ["api:PATCH /api/todos/{made:todo1} {\"running\":false,\"awaiting_review\":true}"],
+          "padding": 4
+        },
+        {
+          "id": "accept",
+          "anchor": "#status-picker.visible, .todo[data-todo-id=\"{made:todo1}\"] .todo-check",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Read, then decide",
+          "body": "Once you've looked, hold the circle to put it back to <b>Open</b> (or anything else), or click it to finish.",
+          "doThis": "Hold the circle next to <b>{text:todo1}</b> and pick <b>Open</b>",
+          "completeOn": "js:!I({made:todo1}).awaiting_review",
+          "show": { "do": "hold" },
+          "allowOutside": true,
+          "padding": 4
+        },
+        {
+          "id": "task-number",
+          "reveal": true,
+          "anchor": ".todo[data-todo-id=\"{made:todo1}\"] .todo-id-label",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Hand a task to an agent",
+          "body": "Every todo has a number. Click it to copy <b>Task #N</b> and the title, then paste it into your agent: it finds the todo, reads the notes and northstars, and gets going.",
+          "doThis": "Hover <b>{text:todo1}</b> and click its number",
+          "completeOn": "appear:#toast.show",
+          "show": { "do": "click" },
+          "allowOutside": true,
+          "padding": 3
+        },
+        {
+          "id": "agent-tools",
+          "anchor": "#setting-mcp",
+          "title": "Connect your agents",
+          "body": "This is where agents get access. Copy the command into a terminal for Claude Code, or the config into another tool. Everything stays on this Mac.",
+          "onStart": ["settings", "scroll:#setting-mcp"],
+          "when": "!!$('#setting-mcp')",
+          "padding": 6
+        }
+      ]
+    },
+    {
+      "id": "pulse",
+      "title": "Pulse",
+      "summary": "A local, private look at what to do today and what's gone stale.",
+      "wrapUp": "Pulse runs entirely on this Mac: a plan for today, and the work that's quietly gone stale.",
+      "steps": [
+        {
+          "id": "open-pulse",
+          "anchor": "#pulse-popover:not(.hidden), #pulse-btn",
+          "title": "Ask for a pulse",
+          "body": "Pulse looks over your board and suggests where to start. It runs on your Mac, using Apple's on-device model where there is one; nothing leaves the machine.",
+          "doThis": "Click the sparkle",
+          "completeOn": "appear:#pulse-popover:not(.hidden)",
+          "show": { "do": "click" },
+          "onStart": ["close", "top"],
+          "padding": 4
+        },
+        {
+          "id": "plan-today",
+          "anchor": "#pulse-popover",
+          "title": "Plan today",
+          "body": "A short list of todos worth doing today, drawn from deadlines, what's in progress, and your top rows. Click a suggestion to jump to it.",
+          "padding": 4
+        },
+        {
+          "id": "stale",
+          "anchor": "#pulse-popover [data-pulse-mode=\"stale_work\"]",
+          "title": "What's gone quiet",
+          "body": "<b>Stale work</b> finds todos nobody has touched in a while, so they can be finished, parked or dropped.",
+          "doThis": "Click <b>Stale work</b>",
+          "completeOn": "appear:#pulse-popover .pulse-mode.active[data-pulse-mode=\"stale_work\"]",
+          "show": { "do": "click" },
+          "padding": 3
+        },
+        {
+          "id": "usage",
+          "anchor": "#usage-btn",
+          "title": "AI usage, per project",
+          "body": "If you use AI coding tools, the bars button estimates what each project costs in tokens, from logs already on this Mac. Turn it on in Settings if you want it.",
+          "onStart": ["close"],
+          "padding": 4
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "Make it yours",
+      "summary": "Points, rows, sort order, and finding this tour again.",
+      "wrapUp": "Rows, sort order, points and goals are all yours to set, and this tour is in Settings whenever you want it.",
+      "steps": [
+        {
+          "id": "open-settings",
+          "anchor": "#settings-btn",
+          "title": "Settings",
+          "body": "Goals, points, rows and agent tools all live here.",
+          "doThis": "Click the gear",
+          "completeOn": "appear:#settings-pane:not(.hidden)",
+          "show": { "do": "click" },
+          "onStart": ["close", "top"],
+          "padding": 4
+        },
+        {
+          "id": "points",
+          "also": "#setting-daily-goal, #setting-ip-limit",
+          "anchor": "#settings-pane .settings-group:has(#setting-points-enabled)",
+          "title": "Points, goals and limits",
+          "body": "Turn effort points on or off, and set your daily goal and the in-flight limit you saw on the meter.",
+          "padding": 4
+        },
+        {
+          "id": "edit-rows",
+          "anchor": "#setting-edit-rows",
+          "title": "Your rows, any time",
+          "body": "<b>Edit Rows…</b> zooms the board out so you can rename, add, move and remove rows right where they are. Removing a row asks where its projects should go.",
+          "doThis": "Click <b>Edit Rows…</b>",
+          "completeOn": "appear:body.rows-editing",
+          "show": { "do": "click" },
+          "onStart": ["scroll:#setting-edit-rows"],
+          "padding": 4
+        },
+        {
+          "id": "rows-done",
+          "anchor": "#rows-edit-bar [data-rows=\"done\"]",
+          "title": "Done when you are",
+          "body": "Change anything you like. Your iPhone gets the new rows too.",
+          "doThis": "Click <b>Done</b>",
+          "completeOn": "event:rows-done",
+          "show": { "do": "click" },
+          "noScroll": true,
+          "allowOutside": true,
+          "padding": 4
+        },
+        {
+          "id": "sort",
+          "anchor": "#setting-board-sort",
+          "title": "How cards are ordered",
+          "body": "<b>By activity</b> puts the projects you've worked on most recently first in each row. Choose <b>Manually</b> to drag cards into your own order.",
+          "onStart": ["settings", "scroll:#setting-board-sort"],
+          "padding": 4
+        },
+        {
+          "id": "replay",
+          "anchor": "#setting-replay-tour",
+          "title": "Come back any time",
+          "body": "<b>Learn Agenda…</b> brings these chapters back. They work on your own board and only touch what you add along the way.",
+          "onStart": ["settings", "scroll:#setting-replay-tour"],
+          "padding": 4
+        },
+        {
+          "id": "iphone",
+          "title": "Agenda on your iPhone",
+          "body": "With the iPhone app, your board syncs through your own iCloud account: no server, no sign-up. Your Mac stays in charge, and the phone works offline.",
+          "onStart": ["close"]
+        }
+      ]
+    }
+  ]
+}

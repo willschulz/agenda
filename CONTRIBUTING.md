@@ -18,7 +18,7 @@ safely. A first feature usually looks like this:
    describe the feature the way you'd describe it to a colleague: what you
    want to see, and why.
 4. **Look at it.** The agent runs a private copy of Agenda at
-   `http://127.0.0.1:8551` with a practice board. Click around, and keep
+   `http://127.0.0.1:8551` with its own starter board. Click around, and keep
    asking for changes until it's right.
 5. **Optional: connect your agent to your own board.** Agenda's
    [MCP server](agent-integration/docs/MCP.md) lets the agent track the work

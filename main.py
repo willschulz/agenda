@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
@@ -929,6 +929,18 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.middleware("http")
+async def _revalidate_static(request: Request, call_next):
+    """Make browsers (and the Mac app's web view) check static files on every
+    load. Without this, Safari reuses a cached stylesheet or script after an
+    update and the page runs old code; the check is a cheap 304 when nothing
+    changed."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
+@app.middleware("http")
 async def _read_only_guard(request: Request, call_next):
     """Prevent replica fallback from accumulating unsyncable local writes."""
     if READ_ONLY and request.method != "GET":
@@ -962,7 +974,20 @@ async def _board_version_header(request: Request, call_next):
 
 @app.get("/", include_in_schema=False)
 async def index():
-    return FileResponse(STATIC_DIR / "index.html")
+    # Stamp each local stylesheet and script with its modification time, so a
+    # browser that cached an older copy loads the new one after an update.
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+    def stamp(match: re.Match) -> str:
+        path = STATIC_DIR / match.group(2)
+        try:
+            version = int(path.stat().st_mtime)
+        except OSError:
+            return match.group(0)
+        return f'{match.group(1)}/static/{match.group(2)}?v={version}"'
+
+    html = re.sub(r'((?:href|src)=")/static/([^"?]+\.(?:css|js))"', stamp, html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/manifest.webmanifest", include_in_schema=False)
@@ -2364,7 +2389,7 @@ async def apply_board_rows(payload: BoardRowsPlan):
 
 @app.post("/api/onboarding/complete")
 async def complete_onboarding():
-    """Dismiss the first-run welcome tour."""
+    """Clear the first-run Learn Agenda offer."""
     db.set_onboarding_pending(False)
     _notify_change()
     return db.get_settings()
@@ -2372,7 +2397,7 @@ async def complete_onboarding():
 
 @app.post("/api/onboarding/restart")
 async def restart_onboarding():
-    """Show the welcome tour again (Settings → Show welcome tour)."""
+    """Offer the first-run Learn Agenda setup again on next load."""
     db.set_onboarding_pending(True)
     _notify_change()
     return db.get_settings()

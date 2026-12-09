@@ -4,7 +4,7 @@
 #
 # Builds a separate "Agenda Sandbox.app" from this checkout and launches it
 # with a brand-new, empty data folder, so you see exactly what a new user
-# sees: the seeded starter board and the welcome tour. It can run alongside
+# sees: the seeded starter board and the Learn Agenda setup. It can run alongside
 # your normal Agenda.
 #
 # What keeps it isolated (see Sources/Agenda/AgendaRuntime.swift):
