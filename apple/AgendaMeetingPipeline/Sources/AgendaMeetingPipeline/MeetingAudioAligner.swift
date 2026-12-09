@@ -1,15 +1,11 @@
 import Accelerate
+import AgendaMeetingCore
 import AVFoundation
 import Foundation
 
-/// Puts recordings of one meeting on one timeline.
-///
-/// Device clocks agree to within a second or so, but recordings start when
-/// someone presses Record, so the offset between two files has to come from
-/// the sound itself. Both devices hear the same speech turning on and off,
-/// so their loudness envelopes (10 ms frames) line up at the true offset:
-/// the lag with the highest correlation, searched around what the clocks
-/// say.
+/// Reads recordings' loudness envelopes (10 ms frames) for lining them up
+/// on one timeline (`MeetingTimeline` in AgendaMeetingCore does the
+/// matching, so it can be tested without audio files).
 public enum MeetingAudioAligner {
     public static let frameRate = 100.0
 
@@ -48,48 +44,15 @@ public enum MeetingAudioAligner {
     }
 
     /// The offset of `other` relative to `reference`, searched within
-    /// `prior ± window` seconds. `prior` comes from the clocks.
+    /// `prior ± window` seconds (`prior` from the clocks), or everywhere
+    /// if that finds nothing clear (`MeetingTimeline.offset`).
     public static func offset(
         reference: [Float],
         other: [Float],
         prior: Double,
         window: Double = 15
     ) -> Offset? {
-        let ref = normalized(reference)
-        let oth = normalized(other)
-        guard ref.count > 200, oth.count > 200 else { return nil }
-        let center = Int((prior * frameRate).rounded())
-        let reach = Int(window * frameRate)
-        var best: (lag: Int, score: Double)?
-        for lag in (center - reach)...(center + reach) {
-            // other frame k sits at reference frame k + lag.
-            let k0 = max(0, -lag)
-            let k1 = min(oth.count, ref.count - lag)
-            let n = k1 - k0
-            guard n >= 300 else { continue }
-            var dot: Float = 0
-            ref.withUnsafeBufferPointer { r in
-                oth.withUnsafeBufferPointer { o in
-                    vDSP_dotpr(r.baseAddress! + k0 + lag, 1, o.baseAddress! + k0, 1, &dot, vDSP_Length(n))
-                }
-            }
-            let score = Double(dot) / Double(n)
-            if score > (best?.score ?? -.infinity) { best = (lag, score) }
-        }
-        guard let best else { return nil }
-        return Offset(seconds: Double(best.lag) / frameRate, score: best.score)
-    }
-
-    /// Zero mean, unit variance, with silence clipped to the noise floor so
-    /// room noise doesn't dominate the match.
-    static func normalized(_ levels: [Float]) -> [Float] {
-        guard !levels.isEmpty else { return [] }
-        let sorted = levels.sorted()
-        let floor = sorted[sorted.count / 10]
-        var x = levels.map { max($0, floor) }
-        var mean: Float = 0
-        var std: Float = 0
-        vDSP_normalize(x, 1, &x, 1, &mean, &std, vDSP_Length(x.count))
-        return x
+        MeetingTimeline.offset(reference: reference, other: other, rate: frameRate, prior: prior, window: window)
+            .map { Offset(seconds: $0.seconds, score: $0.score) }
     }
 }

@@ -323,6 +323,41 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
                 stamp="x", combined={}, markdown="",
             ))
 
+    async def test_a_dropped_zoom_folder_stays_out_of_combining(self):
+        # An iPhone and a Mac recorded the meeting, and its Zoom folder was
+        # dropped on the board too; later, a second iPhone recording
+        # overlaps only the (longer) Zoom recording.
+        phone = _transcript(title="Weekly sync")
+        mac = _transcript(title="Weekly sync", started="2026-03-04T15:30:05Z")
+        later = _transcript(title="Next one", started="2026-03-04T16:10:00Z")
+        ids = []
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            for external, source, transcript in (("p-1", "iphone", phone), ("m-1", "mac", mac), ("p-2", "iphone", later)):
+                result = await main.import_meeting(main.MeetingImport(
+                    meeting_id=external, source=source, revision=1, markdown="# x", transcript=transcript,
+                ))
+                ids.append(result["meeting_id"])
+            await self._drain()
+        zoom = main.meeting_store.create(
+            self.conn, title="Weekly sync (Zoom)", started_at="2026-03-04T15:29:00Z",
+            duration_seconds=5400, source="files", transcript="Me: hello",
+        )
+        self.conn.commit()
+        groups = (await main.pending_meeting_combines())["groups"]
+        # The device recordings are combined once; the Zoom recording isn't
+        # a device recording, and doesn't link the later iPhone recording
+        # to the earlier ones.
+        self.assertEqual([g["meeting_ids"] for g in groups], [sorted(ids[:2])])
+        self.assertNotIn(zoom, [r["meeting_id"] for g in groups for r in g["recordings"]])
+        shown = await main.get_meeting(zoom)
+        self.assertNotIn("combined", shown)
+        self.assertEqual(sorted(shown["overlaps"]), sorted(ids))
+        # Reviewing goes through the Zoom recording, listed once.
+        pending = (await main.pending_meeting_reviews())["meetings"]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["meeting_id"], zoom)
+        self.assertEqual(sorted(pending[0]["meeting_ids"]), sorted(ids + [zoom]))
+
     async def test_unknown_project_is_stored_untagged(self):
         body = main.MeetingImport(
             meeting_id="m-9", project_stable_id="not-a-project", revision=1,

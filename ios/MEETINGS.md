@@ -99,8 +99,12 @@ and without changing any of it:
 
 1. **Line up the audio.** Each recording's loudness (10 ms frames) is
    matched against the others' around the offset the clocks suggest; the
-   best match gives the offset to a hundredth of a second. If the audio
-   doesn't match clearly, the clocks are used.
+   best match gives the offset to a hundredth of a second. If nothing
+   matches there (a device clock that is minutes off), the whole meeting
+   is searched. A recording that was paused part way sits later after the
+   pause: the jump is found from the sound and put back as a gap, so what
+   follows still lines up. If the audio doesn't match clearly, the clocks
+   are used.
 2. **Line up the words.** The transcripts are aligned word by word, only
    matching words within 1.5 s of each other. Most words agree. Where they
    don't:
@@ -110,6 +114,10 @@ and without changing any of it:
      shows which device sits nearer them;
    - otherwise the one that heard that moment 6 dB more clearly wins;
    - otherwise the passage stays **open**, with every reading kept.
+
+   With three or more recordings, every recording's reading of a disputed
+   place is lined up word by word, and each word goes to the reading most
+   recordings agree on (two of three), then by the rules above.
 3. **Speakers.** Each recording's speakers are matched by the words they
    share, so a recording with speaker separation names the speakers for one
    without (a Mac without the speaker models), and each device's owner keeps
