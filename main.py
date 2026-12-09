@@ -3383,9 +3383,11 @@ async def list_meetings(
 @app.get("/api/meetings/{meeting_id}")
 async def get_meeting(meeting_id: int):
     """One meeting with its transcript, notes, chat, files, tags and review,
-    plus the combined transcript when it was recorded on several devices."""
+    the moments bookmarked while recording, plus the combined transcript
+    when it was recorded on several devices."""
     conn = db.get_conn()
     meeting = _meeting_or_404(conn, meeting_id)
+    meeting["bookmarks"] = meetings.bookmarks(meeting.get("folder"))
     combined = meeting_store.combined_for(conn, meeting_id)
     if combined is not None:
         meeting["combined"] = combined
