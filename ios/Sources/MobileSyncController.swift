@@ -128,7 +128,7 @@ final class MobileSyncController: ObservableObject {
             return
         }
 #endif
-        if ProcessInfo.processInfo.environment["AGENDA_DISABLE_CLOUDKIT"] == "1" {
+        if !AgendaCloudKit.isAvailable {
             status = "Offline test — showing only cached Agenda data"
             return
         }

@@ -24,7 +24,7 @@ final class AgendaAppDelegate: NSObject, UIApplicationDelegate {
                 self?.handleRefresh(task)
             }
         }
-        if ProcessInfo.processInfo.environment["AGENDA_DISABLE_CLOUDKIT"] != "1" {
+        if AgendaCloudKit.isAvailable {
             application.registerForRemoteNotifications()
         }
         return true
