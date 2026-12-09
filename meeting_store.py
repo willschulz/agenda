@@ -542,7 +542,55 @@ def get(conn: sqlite3.Connection, meeting_id: int, *, full: bool = True) -> Opti
         return None
     d = _row_to_dict(row, tags(conn, [meeting_id])[meeting_id], full)
     d["overlaps"] = overlaps(conn).get(d["id"], [])
+    if full:
+        d["known_corrections"] = known_corrections(
+            conn, meeting_id, "\n".join(row[k] or "" for k in ("transcript", "notes_text", "chat_text"))
+        )
     return d
+
+
+_CORRECTION_RE = re.compile(r"^(?P<src>.+) → (?P<dst>.*) \((?P<n>\d+)×\)$")
+
+
+def known_corrections(
+    conn: sqlite3.Connection, meeting_id: int, text: str, *, limit: int = 40
+) -> list[dict[str, Any]]:
+    """Fixes made in earlier meeting reviews that would apply here again.
+
+    The recognizer mishears the same names and terms meeting after meeting
+    (and Apple's on-device speech models ignore vocabulary hints), so each
+    review's corrections are the best glossary there is. Returns those whose
+    wrong form occurs in ``text`` (whole word, any case, not already the
+    right form) and whose right form is a name or term (has a capital or a
+    digit), newest meeting first: suggestions for the reviewer, never
+    applied automatically.
+    """
+    if not text:
+        return []
+    rows = conn.execute(
+        "SELECT id, review_json FROM meetings WHERE id != ? AND trashed_at IS NULL "
+        "AND review_json LIKE '%corrections%' ORDER BY started_at DESC, id DESC",
+        (meeting_id,),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        for item in _loads(row["review_json"], {}).get("corrections", []):
+            m = _CORRECTION_RE.match(str(item))
+            if not m:
+                continue
+            src, dst = m["src"].strip(), m["dst"].strip()
+            key = (src.lower(), dst)
+            if not src or key in seen or not any(c.isupper() or c.isdigit() for c in dst):
+                continue
+            seen.add(key)
+            regex = re.compile(r"(?<!\w)" + re.escape(src) + r"(?!\w)", re.IGNORECASE)
+            count = sum(1 for hit in regex.finditer(text) if hit.group(0) != dst)
+            if count:
+                out.append({"from": src, "to": dst, "count": count, "meeting_id": int(row["id"])})
+                if len(out) >= limit:
+                    return out
+    return out
 
 
 def list_meetings(
@@ -847,8 +895,9 @@ def apply_corrections(
         regex = re.compile(pattern, flags)
         count = 0
         for key, value in texts.items():
-            texts[key], n = regex.subn(lambda _m: dst, value)
-            count += n
+            # Text that already reads right isn't a fix: don't count it.
+            count += sum(1 for hit in regex.finditer(value) if hit.group(0) != dst)
+            texts[key] = regex.sub(lambda _m: dst, value)
         results.append({"from": src, "to": dst, "count": count})
     applied = [r for r in results if r["count"]]
     if not applied:
