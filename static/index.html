@@ -4436,6 +4436,18 @@ function insightsForTarget(targetType, targetId) {
   );
 }
 
+// Pulse lists every suggestion, but the board shows one under a todo or card
+// only when it says something the board doesn't already show: a deadline
+// that's close or past, or work that has sat (the stale-work review, which
+// says for how long). Not "is in Top of Mind" (the row says that), "marked as
+// a blocker" or "waiting for review" (the todo shows that).
+function isInlineInsight(item) {
+  return item.kind === 'deadline' || item.kind === 'stale' || item.mode === 'stale_work';
+}
+function inlineInsightFor(targetType, targetId) {
+  return insightsForTarget(targetType, targetId).find(isInlineInsight) || null;
+}
+
 function centerAndFlashInsightTarget(selector) {
   document.getElementById('pulse-popover').classList.add('hidden');
   requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -5928,7 +5940,7 @@ function renderCard(project) {
 
   const addTodo = renderAddTodoInput(project, card);
   card.appendChild(el('div', { class: 'card-header' }, [grip, title, deadlineRow, headerBtns, searchRow, addTodo].filter(Boolean)));
-  const projectInsight = insightsForTarget('project', project.id)[0];
+  const projectInsight = inlineInsightFor('project', project.id);
   if (projectInsight) card.appendChild(renderNativeInsight(projectInsight));
 
   // Build the main and human-parked Later trees.
@@ -6672,7 +6684,7 @@ function renderTodoNode(node, group, card) {
 
   right.appendChild(actions);
   row.appendChild(right);
-  const todoInsight = insightsForTarget('todo', t.id)[0];
+  const todoInsight = inlineInsightFor('todo', t.id);
   if (todoInsight) row.appendChild(renderNativeInsight(todoInsight));
 
   // Children subtodos container + suggested sub-items (both inside subtodos-wrap)
