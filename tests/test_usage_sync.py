@@ -3,7 +3,7 @@ import unittest
 from datetime import date
 
 import usage_quota
-import usage_sync
+import usage_ledger
 
 H = 3600
 NOW = 1_800_000_000.0
@@ -29,7 +29,7 @@ class LimitsPayloadTests(unittest.TestCase):
         usage_quota.ingest_snapshot(self.conn, _snap(40, self.reset, NOW - 60))
 
     def _payload(self, now):
-        return usage_sync.limits_payload(usage_quota.state(self.conn, now=now), "t")
+        return usage_ledger.sync_limits_payload(usage_quota.state(self.conn, now=now), "t")
 
     def test_carries_the_reading_without_time_dependent_fields(self):
         five = self._payload(NOW)["providers"]["claude"][0]
@@ -72,7 +72,7 @@ class SummaryPayloadTests(unittest.TestCase):
         return run
 
     def test_off_sends_only_that_it_is_off(self):
-        out = usage_sync.summary_payload(
+        out = usage_ledger.sync_summary_payload(
             config={"enabled": False}, by_project=lambda *_: self.fail("not called"),
             colors={}, today=date(2026, 12, 8), generated_at="t")
         self.assertFalse(out["enabled"])
@@ -80,7 +80,7 @@ class SummaryPayloadTests(unittest.TestCase):
 
     def test_history_and_windows_ending_today(self):
         calls = []
-        out = usage_sync.summary_payload(
+        out = usage_ledger.sync_summary_payload(
             config={"enabled": True, "last_scan_at": "x"}, by_project=self._by_project(calls),
             colors={4: "#ff0000"}, today=date(2026, 12, 8), generated_at="t")
         self.assertEqual(calls[0], ("2025-11-04", "2026-12-08"))
@@ -92,7 +92,7 @@ class SummaryPayloadTests(unittest.TestCase):
         self.assertEqual([r["project_id"] for r in win["projects"]], [4, None])
         self.assertEqual(win["totals"]["events"], 12)
         self.assertEqual(out["colors"], {"4": "#ff0000"})
-        again = usage_sync.summary_payload(
+        again = usage_ledger.sync_summary_payload(
             config={"enabled": True, "last_scan_at": "x"}, by_project=self._by_project([]),
             colors={4: "#ff0000"}, today=date(2026, 12, 8), generated_at="later")
         self.assertEqual(out["content_hash"], again["content_hash"])
