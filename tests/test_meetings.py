@@ -361,6 +361,70 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pending[0]["meeting_id"], zoom)
         self.assertEqual(sorted(pending[0]["meeting_ids"]), sorted(ids + [zoom]))
 
+    async def test_dropped_zoom_audio_is_transcribed_then_combined(self):
+        # The phone recorded the meeting; Zoom's local recording (audio and
+        # video, no captions) was dropped on the board by its loose files,
+        # so its date is the audio file's modification time (the end).
+        phone = _transcript(title="Weekly sync")
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            result = await main.import_meeting(main.MeetingImport(
+                meeting_id="p-1", source="iphone", revision=1, markdown="# x", transcript=phone,
+            ))
+            await self._drain()
+        folder = Path(self.temp.name) / "drop"
+        folder.mkdir()
+        (folder / "audio1790540693.m4a").write_bytes(b"x" * 50)
+        (folder / "video1790540693.mp4").write_bytes(b"x" * 500)
+        ended = "2026-03-04T16:00:35+00:00"
+        zoom = main.meeting_store.create(
+            self.conn, title="audio1790540693", started_at=ended, duration_seconds=0,
+            source="files", transcript="", folder=str(folder),
+            files=[{"path": "audio1790540693.m4a", "kind": "media", "size": 50}],
+        )
+        self.conn.execute("UPDATE meetings SET created_at = ? WHERE id = ?", ("2026-03-04T16:05:00+00:00", zoom))
+        self.conn.commit()
+        # Not a recording to combine until it has a transcript.
+        self.assertEqual((await main.pending_meeting_combines())["groups"], [])
+        pending = (await main.pending_meeting_transcriptions())["meetings"]
+        self.assertEqual([p["meeting_id"] for p in pending], [zoom])
+        self.assertEqual(pending[0]["recorded_on"], "zoom")
+        self.assertTrue(pending[0]["audio"].endswith("audio1790540693.m4a"))  # audio, not the video
+
+        helper_output = {
+            **_transcript(title="ignored", started="2030-01-01T00:00:00Z"),
+            "durationSeconds": 0,  # the helper isn't told a drop's length
+            "recordedOn": "mac",
+            "sessionID": "not-this-one",
+            "turns": [{"speakerKey": "S1", "start": 7, "end": 9, "text": "Shall we start?"},
+                      {"speakerKey": "S2", "start": 1830, "end": 1835, "text": "Bye."}],
+        }
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            await main.save_meeting_transcription(zoom, main.MeetingTranscriptionResult(
+                transcript=helper_output, markdown="# Weekly sync",
+            ))
+            await self._drain()
+        meta = json.loads((folder / "meeting.json").read_text())
+        self.assertEqual(meta["recordedOn"], "zoom")
+        self.assertEqual(meta["audioFile"], "audio1790540693.m4a")
+        self.assertEqual(meta["title"], "audio1790540693")
+        self.assertNotIn("sessionID", meta)
+        self.assertEqual(meta["startedAt"], "2026-03-04T15:30:00Z")  # end time minus duration
+        self.assertEqual(meta["durationSeconds"], 1835)
+        shown = await main.get_meeting(zoom)
+        self.assertIn("[0:00:07] Me: Shall we start?", shown["transcript"])
+        self.assertEqual((await main.pending_meeting_transcriptions())["meetings"], [])
+        with self.assertRaises(main.HTTPException):
+            await main.save_meeting_transcription(zoom, main.MeetingTranscriptionResult(transcript=helper_output))
+
+        groups = (await main.pending_meeting_combines())["groups"]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(groups[0]["meeting_ids"], sorted([result["meeting_id"], zoom]))
+        by_id = {r["meeting_id"]: r for r in groups[0]["recordings"]}
+        self.assertEqual(by_id[zoom]["device"], "Zoom")
+        self.assertTrue(by_id[zoom]["audio"].endswith("audio1790540693.m4a"))
+        # Backfill doesn't import the drop's meeting.json a second time.
+        self.assertEqual(main.backfill_meetings(Path(self.temp.name))["imported"], 0)
+
     async def test_unknown_project_is_stored_untagged(self):
         body = main.MeetingImport(
             meeting_id="m-9", project_stable_id="not-a-project", revision=1,

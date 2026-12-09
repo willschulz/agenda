@@ -128,6 +128,14 @@ shown above its transcript, and given to agents by `get_meeting`. The
 post-meeting review reads the combined transcript and asks only about its
 open passages. Filing a recording again recombines the group.
 
+A recording dropped on the board without a transcript (Zoom's local
+recording is audio and video, no captions) joins in too: the Mac's
+meeting helper transcribes its largest audio file like one of its own
+recordings (owner's voice profile included), files a `meeting.json` beside
+it, and from then on it combines with the iPhone's or Mac's recording of
+the same meeting, labelled "Zoom". On a 57-minute two-person meeting the
+iPhone and Zoom recordings agreed on 96% of words and left nothing open.
+
 Each transcript carries the recognizer's words with their times
 (`words`), so recordings line up word by word. Older iPhone transcripts
 have turns only: their words are spread evenly over each turn and matched

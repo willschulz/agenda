@@ -727,7 +727,11 @@ def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
 COMBINE_VERSION = 3
 
 # Recordings Agenda made itself, with a meeting.json the helper can read.
-DEVICE_SOURCES = {"iphone": "iPhone", "mac": "Mac"}
+# Dropped files ("files") join them once the Mac has transcribed their
+# audio (see pending_transcriptions), which also writes a meeting.json.
+DEVICE_SOURCES = {"iphone": "iPhone", "mac": "Mac", "files": "Recording"}
+# How a transcribed drop names itself in a combined transcript.
+DROP_DEVICES = {"zoom": "Zoom", "imported": "Recording"}
 
 
 def _recording_files(folder: str) -> Optional[dict[str, Any]]:
@@ -735,6 +739,14 @@ def _recording_files(folder: str) -> Optional[dict[str, Any]]:
     if base is None or not (base / "meeting.json").is_file():
         return None
     audio = sorted(base.glob("audio.*"))
+    if not audio:
+        # A transcribed drop keeps its file's own name (Zoom's audio123.m4a).
+        try:
+            named = _loads((base / "meeting.json").read_text(encoding="utf-8"), {}).get("audioFile")
+        except OSError:
+            named = None
+        if named and (base / named).is_file() and (base / named).resolve().is_relative_to(base.resolve()):
+            audio = [base / named]
     return {"meeting_json": str(base / "meeting.json"), "audio": str(audio[0]) if audio else None}
 
 
@@ -749,6 +761,9 @@ def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             tuple(DEVICE_SOURCES),
         ).fetchall()
     }
+    # A drop is a recording here only once it has been transcribed (it has a
+    # meeting.json); until then it mustn't link recordings through itself.
+    rows = {m: r for m, r in rows.items() if r["source"] != "files" or _recording_files(r["folder"])}
     links = overlaps(conn)
     seen: set[int] = set()
     groups = []
@@ -778,6 +793,9 @@ def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             if f["audio"]:
                 stamp.update(f"{Path(f['audio']).stat().st_size};".encode())
             device = DEVICE_SOURCES[rows[m]["source"]]
+            if rows[m]["source"] == "files":
+                recorded_on = _loads(meta.read_text(encoding="utf-8"), {}).get("recordedOn")
+                device = DROP_DEVICES.get(str(recorded_on), device)
             counts[device] += 1
             recordings.append({
                 "meeting_id": m,
@@ -795,6 +813,136 @@ def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "recordings": recordings,
         })
     return groups
+
+
+# ---------------------------------------------------------------------------
+# Dropped recordings with no transcript (a Zoom local recording: audio and
+# video, no captions). The Mac's meeting helper transcribes them like its
+# own recordings; the result is filed beside the drop as meeting.json.
+# ---------------------------------------------------------------------------
+
+AUDIO_EXTS = {".m4a", ".mp3", ".wav", ".aac", ".caf", ".aiff"}
+
+
+def _drop_audio(folder: Path) -> Optional[Path]:
+    """The recording in a dropped folder: its largest audio file."""
+    best = None
+    for path in folder.rglob("*"):
+        if path.is_file() and path.suffix.lower() in AUDIO_EXTS and not path.name.startswith("."):
+            size = path.stat().st_size
+            if best is None or size > best[0]:
+                best = (size, path)
+    return best[1] if best else None
+
+
+def _drop_recorded_on(folder: Path, audio: Path) -> str:
+    """"zoom" for a Zoom local recording, else "imported"."""
+    if any(folder.rglob("recording.conf")) or re.fullmatch(r"audio\d{6,}", audio.stem):
+        return "zoom"
+    return "imported"
+
+
+def _parse_time(value: Any) -> Optional[datetime]:
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo else when.astimezone()
+
+
+def pending_transcriptions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Dropped meetings with audio but no transcript, oldest first."""
+    out = []
+    for row in conn.execute(
+        "SELECT * FROM meetings WHERE source = 'files' AND trashed_at IS NULL "
+        "AND COALESCE(transcript, '') = '' ORDER BY started_at, id"
+    ).fetchall():
+        folder = Path(row["folder"] or "")
+        if not row["folder"] or not folder.is_dir() or (folder / "meeting.json").exists():
+            continue
+        audio = _drop_audio(folder)
+        if audio is None:
+            continue
+        names = [p.get("name") for p in _loads(row["participants_json"], []) if isinstance(p, dict)]
+        projects = [t["name"] for t in tags(conn, [int(row["id"])])[int(row["id"])] if t["status"] == "tagged"]
+        stat = audio.stat()
+        out.append({
+            "meeting_id": int(row["id"]),
+            "recording_id": row["stable_uuid"],
+            "title": row["title"],
+            "started_at": row["started_at"],
+            "audio": str(audio),
+            "audio_size": stat.st_size,
+            "audio_modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(timespec="seconds"),
+            "attendees": [n for n in names if n],
+            "project_name": projects[0] if projects else None,
+            "recorded_on": _drop_recorded_on(folder, audio),
+        })
+    return out
+
+
+def save_transcription(
+    conn: sqlite3.Connection, meeting_id: int, transcript: dict[str, Any], markdown: str
+) -> Optional[dict[str, Any]]:
+    """File the Mac's transcript of a dropped recording: meeting.json and
+    transcript.md beside the files, and the transcript into the row. Returns
+    None if the meeting is gone or already has a transcript."""
+    pending = next((p for p in pending_transcriptions(conn) if p["meeting_id"] == meeting_id), None)
+    if pending is None:
+        return None
+    row = conn.execute("SELECT * FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
+    folder = Path(row["folder"])
+    audio = Path(pending["audio"])
+    # The helper is told no length for a drop: take it from the speech.
+    ends = [float(t.get("end") or 0) for t in transcript.get("turns") or [] if isinstance(t, dict)]
+    duration = float(transcript.get("durationSeconds") or 0) or max(ends, default=0.0)
+    started = _parse_time(row["started_at"])
+    dropped = _parse_time(row["created_at"])
+    if started is not None and dropped is not None and duration > 0 \
+            and started + timedelta(seconds=duration) > dropped + timedelta(minutes=2):
+        # It can't have ended after it was dropped: the date came from the
+        # file's modification time, which is when the recording ended.
+        started = started - timedelta(seconds=duration)
+    meta = dict(transcript)
+    meta.update({
+        "durationSeconds": duration,
+        "meetingID": row["stable_uuid"],
+        "title": row["title"],
+        "recordedOn": pending["recorded_on"],
+        "audioFile": audio.relative_to(folder).as_posix(),
+    })
+    if started is not None:
+        meta["startedAt"] = started.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    meta.pop("sessionID", None)
+    from meetings import MEETING_FILE, TRANSCRIPT_FILE, _write_atomic, store_fields
+    _write_atomic(folder / MEETING_FILE, json.dumps(meta, indent=2, ensure_ascii=False).encode("utf-8"))
+    if not (folder / TRANSCRIPT_FILE).exists():
+        _write_atomic(folder / TRANSCRIPT_FILE, markdown.encode("utf-8"))
+    fields = store_fields(meta, str(folder), [])
+    files = _loads(row["files_json"], [])
+    known = {f.get("path") for f in files if isinstance(f, dict)}
+    for name in (MEETING_FILE, TRANSCRIPT_FILE):
+        if name not in known:
+            files.append({"path": name, "kind": "file", "size": None})
+    # Keep names already known (e.g. from Zoom's chat) beside the speakers.
+    participants = fields["participants"]
+    named = {p["name"] for p in participants}
+    for p in _loads(row["participants_json"], []):
+        if isinstance(p, dict) and p.get("name") and p["name"] not in named:
+            participants.append(p)
+    update_content(
+        conn, meeting_id,
+        transcript=fields["transcript"],
+        duration_seconds=fields["duration_seconds"] or row["duration_seconds"],
+        started_at=fields["started_at"],
+        participants=participants,
+        files=files,
+    )
+    conn.execute(
+        "UPDATE meetings SET external_id = COALESCE(external_id, ?) WHERE id = ?",
+        (row["stable_uuid"], meeting_id),
+    )
+    return get(conn, meeting_id, full=False)
 
 
 def pending_combines(conn: sqlite3.Connection) -> list[dict[str, Any]]:

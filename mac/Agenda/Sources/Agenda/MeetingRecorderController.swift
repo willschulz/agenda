@@ -52,6 +52,8 @@ final class MeetingRecorderController: ObservableObject {
     @Published private(set) var projects: [ProjectChoice] = []
     @Published private(set) var speakerModelsInstalled: Bool?
     @Published private(set) var voiceProfile: MeetingVoiceProfile? = MacRecordingStore.loadProfile()
+    /// A dropped recording being transcribed ("Weekly sync: Transcribing 40%").
+    @Published private(set) var dropProgress: String?
     @Published var problem: String?
     /// Recordings running on the user's other devices that this Mac can
     /// join (iCloud builds only).
@@ -122,12 +124,19 @@ final class MeetingRecorderController: ObservableObject {
             speakerModelsInstalled = await MeetingHelperRunner.status()?.speakerModels
         }
         startQueue()
-        combines.configure(localAPI: localAPI)
+        combines.onProgress = { [weak self] text in self?.dropProgress = text }
+        combines.configure(localAPI: localAPI) { [weak self] in
+            (self?.ownerName ?? "Me", self?.voiceProfile)
+        }
         Task { await refreshReviews() }
         reviewTimer?.invalidate()
         // Also catches meetings filed another way (a dropped Zoom folder).
         reviewTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refreshReviews() }
+            Task { @MainActor in
+                // A dropped recording with no transcript gets one.
+                self?.combines.check()
+                await self?.refreshReviews()
+            }
         }
     }
 

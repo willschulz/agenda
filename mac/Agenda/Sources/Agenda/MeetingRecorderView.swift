@@ -347,6 +347,13 @@ struct MeetingRecorderView: View {
                     }
                 }
             }
+            if let dropped = controller.dropProgress {
+                // A dropped recording (e.g. Zoom audio) being transcribed.
+                Text(dropped)
+                    .font(.caption)
+                    .foregroundStyle(P.muted)
+                    .lineLimit(2)
+            }
             HStack {
                 Button {
                     MeetingRecorderPopover.shared.openMeetingsList()

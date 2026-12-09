@@ -9,6 +9,10 @@ import Foundation
 /// `combine` on each such group, and stores the result. It runs when Agenda
 /// starts, after the Mac files a recording, and every few minutes (to catch
 /// recordings arriving from the iPhone).
+///
+/// First it transcribes dropped recordings that came without a transcript
+/// (a Zoom local recording is audio and video, no captions), so they can
+/// join the combining as one more recording of the meeting.
 @MainActor
 final class MeetingCombineQueue {
     static let checkInterval: TimeInterval = 5 * 60
@@ -20,9 +24,17 @@ final class MeetingCombineQueue {
     /// Groups whose combine failed, by key, with the stamp that failed: not
     /// retried until a recording in the group changes.
     private var failed: [String: String] = [:]
+    /// Dropped recordings whose transcription failed, by meeting id, with
+    /// the audio size that failed: not retried until the file changes.
+    private var failedTranscriptions: [Int: Int] = [:]
+    /// The owner's name and voice profile, for labelling a transcribed drop.
+    private var owner: () -> (name: String, profile: MeetingVoiceProfile?) = { ("Me", nil) }
+    /// Shown while a drop is transcribing ("Transcribing 40%").
+    var onProgress: ((String?) -> Void)?
 
-    func configure(localAPI: URL) {
+    func configure(localAPI: URL, owner: @escaping () -> (name: String, profile: MeetingVoiceProfile?)) {
         self.localAPI = localAPI
+        self.owner = owner
         guard MeetingHelperRunner.isSupported, timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: Self.checkInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.check() }
@@ -64,8 +76,92 @@ final class MeetingCombineQueue {
         var groups: [Group]
     }
 
+    private struct PendingTranscription: Decodable {
+        var meeting_id: Int
+        var recording_id: String
+        var title: String
+        var started_at: String
+        var audio: String
+        var audio_size: Int
+        var attendees: [String]
+        var project_name: String?
+    }
+
+    private func transcribePending(localAPI: URL) async {
+        let url = localAPI.appendingPathComponent("api/meeting-transcriptions/pending")
+        struct Response: Decodable { var meetings: [PendingTranscription] }
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let pending = try? JSONDecoder().decode(Response.self, from: data)
+        else { return }
+        for item in pending.meetings where failedTranscriptions[item.meeting_id] != item.audio_size {
+            do {
+                try await transcribe(item, localAPI: localAPI)
+                failedTranscriptions[item.meeting_id] = nil
+            } catch {
+                failedTranscriptions[item.meeting_id] = item.audio_size
+                NSLog("Agenda meetings: couldn't transcribe dropped meeting %d: %@", item.meeting_id, error.localizedDescription)
+            }
+        }
+        onProgress?(nil)
+    }
+
+    private func transcribe(_ item: PendingTranscription, localAPI: URL) async throws {
+        let id = item.recording_id
+        let artifacts = MacRecordingStore.artifactsURL(id)
+        let dates = ISO8601DateFormatter()
+        let started = dates.date(from: item.started_at)
+            ?? { dates.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return dates.date(from: item.started_at) }()
+            ?? Date()
+        let (ownerName, profile) = owner()
+        let job = MeetingHelperJob(
+            meetingID: id,
+            audioPath: item.audio,
+            title: item.title,
+            startedAt: started,
+            durationSeconds: 0,
+            projectName: item.project_name,
+            attendees: item.attendees,
+            // One other named person: a one-on-one. Otherwise let
+            // clustering count the voices.
+            expectedSpeakers: item.attendees.count == 1 ? 2 : nil,
+            ownerLabel: ownerName.isEmpty ? "Me" : ownerName,
+            ownerProfile: profile,
+            localeIdentifier: Locale.current.identifier,
+            outputPath: MacRecordingStore.payloadURL(id).path,
+            artifactsPath: artifacts.path,
+            // Kept words (from a run whose filing failed) needn't be redone.
+            reuseArtifacts: FileManager.default.fileExists(atPath: artifacts.path)
+        )
+        try MeetingCloudRecord.encoder().encode(job).write(to: MacRecordingStore.jobURL(id), options: .atomic)
+        let title = item.title
+        try await MeetingHelperRunner.run(["process", MacRecordingStore.jobURL(id).path]) { event in
+            guard event.kind == "progress", let stage = event.stage else { return }
+            let percent = Int(((event.fraction ?? 0) * 100).rounded())
+            Task { @MainActor [weak self] in
+                self?.onProgress?("\(title): \(stage)" + (percent > 0 ? " \(percent)%" : ""))
+            }
+        }
+        let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: MacRecordingStore.payloadURL(id)))
+        guard let payload = payload as? [String: Any], let transcript = payload["transcript"] else {
+            throw MeetingHelperRunner.Failure(message: "The meeting helper wrote no transcript.")
+        }
+        let body: [String: Any] = ["transcript": transcript, "markdown": payload["markdown"] ?? ""]
+        var request = URLRequest(url: localAPI.appendingPathComponent("api/meeting-transcriptions/\(item.meeting_id)"))
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // 409: removed, or transcribed some other way meanwhile.
+        guard status == 200 || status == 409 else {
+            throw MeetingHelperRunner.Failure(message: "Agenda's server answered \(status).")
+        }
+    }
+
     private func runPending() async {
         guard let localAPI else { return }
+        await transcribePending(localAPI: localAPI)
         let url = localAPI.appendingPathComponent("api/meeting-combines/pending")
         guard let (data, response) = try? await URLSession.shared.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
