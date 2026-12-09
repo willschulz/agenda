@@ -3350,6 +3350,38 @@ async def save_meeting_combine(key: str, payload: MeetingCombineResult):
     return {"ok": True}
 
 
+# A dropped recording with no transcript (a Zoom local recording is audio
+# and video, no captions) is transcribed on the Mac like its own recordings:
+# the app asks which, runs its meeting helper, and stores the result here.
+# Filed with a meeting.json, it then combines with the iPhone's or Mac's
+# recording of the same meeting.
+
+
+@app.get("/api/meeting-transcriptions/pending")
+async def pending_meeting_transcriptions():
+    """Dropped meetings with audio but no transcript."""
+    return {"meetings": meeting_store.pending_transcriptions(db.get_conn())}
+
+
+class MeetingTranscriptionResult(BaseModel):
+    transcript: dict[str, Any]
+    markdown: str = Field("", max_length=5_000_000)
+
+
+@app.put("/api/meeting-transcriptions/{meeting_id}")
+async def save_meeting_transcription(meeting_id: int, payload: MeetingTranscriptionResult):
+    """Store the Mac's transcript of a dropped recording."""
+    conn = db.get_conn()
+    meeting = meeting_store.save_transcription(conn, meeting_id, payload.transcript, payload.markdown)
+    if meeting is None:
+        raise HTTPException(status_code=409, detail="that meeting no longer needs a transcript")
+    meeting_store.refresh_suggestions(conn, meeting_id, auto_tag=False)
+    # The summary made at drop time had no transcript to read.
+    _spawn_meeting_task(_summarize_meeting(meeting_id, note=False))
+    _notify_change()
+    return meeting
+
+
 @app.get("/api/meeting-reviews/pending")
 async def pending_meeting_reviews(limit: int = 20):
     """Meetings waiting for their post-meeting review, each once (several
