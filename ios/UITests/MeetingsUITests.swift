@@ -8,6 +8,8 @@ final class MeetingsUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
+        // Unsigned simulator builds have no iCloud entitlement.
+        app.launchEnvironment["AGENDA_DISABLE_CLOUDKIT"] = "1"
         app.launchArguments += [
             "-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES",
             "-AgendaOpenMeetings", "YES", "-AgendaResetMeetings", "YES",

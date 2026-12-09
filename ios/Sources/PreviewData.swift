@@ -17,8 +17,9 @@ enum AgendaPreviewData {
     @MainActor
     static func seed(_ store: MobileAgendaStore) async {
         do {
-            let records = try projects.map { try AgendaCloudRecord.project(projectRecord($0)) }
-                + (todos + history).map { try AgendaCloudRecord.todo(todoRecord($0)) }
+            let (bulkProjects, bulkTodos) = bulk(UserDefaults.standard.integer(forKey: "AgendaPreviewBulk"))
+            let records = try (projects + bulkProjects).map { try AgendaCloudRecord.project(projectRecord($0)) }
+                + (todos + history + bulkTodos).map { try AgendaCloudRecord.todo(todoRecord($0)) }
             await store.applyFetchedCycle(
                 AgendaCloudFetchCycle(records: records, physicalDeletions: [], zoneDeleted: false)
             )
@@ -34,6 +35,28 @@ enum AgendaPreviewData {
         } catch {
             print("AgendaMobile: preview seed failed: \(error)")
         }
+    }
+
+    /// `-AgendaPreviewBulk N`: N more projects of 12 todos each, spread
+    /// over the rows, for checking the board at a real board's size.
+    private static func bulk(_ count: Int) -> ([ProjectViewValue], [TodoViewValue]) {
+        guard count > 0 else { return ([], []) }
+        let rows = ["top_of_mind", "in_development", "near_publication", "early_stage", "side_project"]
+        var projects: [ProjectViewValue] = []
+        var todos: [TodoViewValue] = []
+        for index in 0..<count {
+            let id = "bulk-\(index)"
+            projects.append(project(id, "Project \(index + 1)", category: rows[index % rows.count], order: 100 + index))
+            for item in 0..<12 {
+                todos.append(todo(
+                    "\(id)-\(item)", id,
+                    "Sample task \(item + 1) for project \(index + 1), long enough to wrap onto a second line",
+                    inProgress: item == 1, flagged: item == 3, effort: item % 4 == 0 ? 2 : nil,
+                    order: item * 10, notes: item % 3 == 0 ? ["A note"] : []
+                ))
+            }
+        }
+        return (projects, todos)
     }
 
     private static func projectRecord(_ value: ProjectViewValue) throws -> AgendaProjectRecord {

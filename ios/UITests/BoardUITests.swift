@@ -9,6 +9,8 @@ final class BoardUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
+        // Unsigned simulator builds have no iCloud entitlement.
+        app.launchEnvironment["AGENDA_DISABLE_CLOUDKIT"] = "1"
         app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
@@ -40,9 +42,8 @@ final class BoardUITests: XCTestCase {
 
     func testTapTextEditsInPlace() {
         app.staticTexts["Write the release notes"].tap()
-        let field = app.textViews["todo-text-field"].exists
-            ? app.textViews["todo-text-field"] : app.textFields["todo-text-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 2))
+        let field = app.descendants(matching: .any)["todo-text-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
         shot("editing")
         field.typeText(" for 1.0\n")
         XCTAssertTrue(app.staticTexts["Write the release notes for 1.0"].waitForExistence(timeout: 3))
@@ -163,6 +164,32 @@ final class BoardUITests: XCTestCase {
         app.otherElements["card-Agenda"].pinch(withScale: 0.5, velocity: -1.5)
         sleep(1)
         shot("dark-overview")
+    }
+
+    // MARK: Ending an edit
+
+    func testTapAwayEndsEditingAndSaves() {
+        app.staticTexts["Write the release notes"].tap()
+        let field = app.descendants(matching: .any)["todo-text-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        field.typeText(" today")
+        // Dead space: beside the row's title, away from any control.
+        app.staticTexts["Top of Mind"].coordinate(withNormalizedOffset: CGVector(dx: 3, dy: 0.5)).tap()
+        XCTAssertTrue(waitForAbsence(app.keyboards.firstMatch))
+        XCTAssertFalse(field.exists)
+        XCTAssertTrue(app.staticTexts["Write the release notes today"].waitForExistence(timeout: 3))
+        shot("tap-away-saved")
+    }
+
+    func testAddButtonKeepsTypingForTheNextTodo() {
+        let field = app.textFields["add-todo-Agenda"]
+        field.tap()
+        field.typeText("First new todo")
+        app.buttons["Add todo"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["First new todo"].waitForExistence(timeout: 3))
+        sleep(1)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
     }
 
     // MARK: Progress dots and running

@@ -1,11 +1,42 @@
+import os
 import SwiftUI
 import UIKit
+
+/// Marks each pinch as an animation interval, so Instruments and the
+/// pinch performance UI test can count dropped frames during it.
+@MainActor
+enum AgendaBoardSignposts {
+    private static let signposter = OSSignposter(subsystem: "com.willschulz.Agenda.iOS", category: "Board")
+    private static var interval: OSSignpostIntervalState?
+
+    static func pinchBegan() {
+        if let interval { signposter.endInterval("pinch", interval) }
+        interval = signposter.beginAnimationInterval("pinch")
+    }
+
+    static func pinchEnded() {
+        guard let interval else { return }
+        signposter.endInterval("pinch", interval)
+        Self.interval = nil
+    }
+}
 
 /// Finds the UIScrollViews behind the board's SwiftUI scroll views, so a
 /// zoom can keep the spot under the fingers where it was.
 @MainActor
 final class AgendaScrollRegistry {
     weak var vertical: UIScrollView?
+
+    /// The view holding the board's content inside the vertical scroll
+    /// view. A finger pinch transforms its layer directly, so SwiftUI does
+    /// no work per frame.
+    var content: UIView? {
+        guard let vertical else { return nil }
+        let candidates = vertical.subviews.filter {
+            !$0.isHidden && $0.frame.minX == 0 && $0.frame.minY == 0 && $0.bounds.height > 0
+        }
+        return candidates.count == 1 ? candidates[0] : nil
+    }
     private let rows = NSMapTable<NSString, UIScrollView>.strongToWeakObjects()
 
     func registerRow(_ key: String, _ scrollView: UIScrollView) {
@@ -63,18 +94,15 @@ struct AgendaBoardView: View {
     let presentation: AgendaBoardPresentation
 
     @AppStorage("agenda.mobile.boardZoom") private var storedZoom = 1.0
-    @State private var livePinch: CGFloat = 1
-    @State private var pinchAnchor: CGPoint = .zero
+    /// The pinch in progress. Only the small views that draw it read it, so
+    /// a pinch frame redraws a transform, not the whole board.
+    @State private var live = AgendaLivePinch()
     @State private var isPinching = false
     @State private var showZoomPill = false
     @State private var pillTask: Task<Void, Never>?
     @State private var registry = AgendaScrollRegistry()
     @State private var lastSnapped = false
     @State private var pinch = AgendaPinchHandler()
-    /// Scroll positions when the pinch began. The live preview scales the
-    /// content (not the screen) around the fingers, so rows and cards
-    /// outside the old view come into sight as the board shrinks.
-    @State private var pinchStart = AgendaPinchStart()
 
     private var zoom: CGFloat { clamp(CGFloat(storedZoom)) }
 
@@ -140,7 +168,7 @@ struct AgendaBoardView: View {
                 }
                 .padding(.top, scale.s(14))
                 .padding(.bottom, scale.s(40) + 60)
-                .transformEffect(livePinchTransform)
+                .modifier(AgendaLivePinchEffect(live: live))
                 .background(
                     AgendaScrollProbe { scrollView in
                         registry.vertical = scrollView
@@ -163,16 +191,28 @@ struct AgendaBoardView: View {
                 // at this scale, around the middle of the screen.
                 let held = UserDefaults.standard.double(forKey: "AgendaHoldPinch")
                 if held > 0 {
-                    pinchAnchor = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                    live.anchor = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
                     isPinching = true
-                    livePinch = held
+                    live.scale = held
+                    if UserDefaults.standard.bool(forKey: "AgendaHoldPinchOnLayer") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                            live.start = AgendaPinchStart(registry: registry)
+                            live.layerView = registry.content
+                            live.applyToLayer()
+                        }
+                    }
                 }
                 #endif
             }
             .onChange(of: geometry.size.width) { _, width in viewportWidth = width }
             .overlay(alignment: .bottom) {
                 if showZoomPill || isPinching {
-                    zoomPill(viewport: geometry.size)
+                    AgendaZoomPill(live: live, zoom: zoom, clamp: clamp) {
+                        animateZoom(
+                            to: 1,
+                            anchor: CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                        )
+                    }
                         .padding(.bottom, 18)
                         .transition(.opacity)
                 }
@@ -196,27 +236,23 @@ struct AgendaBoardView: View {
         .accessibilityIdentifier("agenda-board")
     }
 
-    /// Scale the content around the point under the fingers (in content
-    /// coordinates), which matches scaling the screen around that point.
-    private var livePinchTransform: CGAffineTransform {
-        guard abs(livePinch - 1) > 0.0001 else { return .identity }
-        let shift = pinchStart.translation(scale: livePinch, anchor: pinchAnchor)
-        return CGAffineTransform(translationX: shift.x, y: shift.y)
-            .scaledBy(x: livePinch, y: livePinch)
-    }
-
     // MARK: Pinch
 
     private func configurePinch() {
         pinch.began = { location in
+            AgendaBoardSignposts.pinchBegan()
             isPinching = true
-            pinchAnchor = location
-            pinchStart = AgendaPinchStart(registry: registry)
-            board.editingTodoID = nil
+            live.anchor = location
+            live.drift = .zero
+            live.start = AgendaPinchStart(registry: registry)
+            live.layerView = registry.content
+            if board.editingTodoID != nil { board.editingTodoID = nil }
             lastSnapped = abs(zoom - 1) < 0.001
             for row in registry.allRows { row.panGestureRecognizer.isEnabled = false }
         }
-        pinch.changed = { magnification in
+        pinch.changed = { magnification, location in
+            // The board follows the fingers as they move, as well as apart.
+            live.drift = CGPoint(x: location.x - live.anchor.x, y: location.y - live.anchor.y)
             var factor = magnification
             let lower = AgendaBoardScale.minimumZoom / zoom
             let upper = maximumZoom / zoom
@@ -226,21 +262,22 @@ struct AgendaBoardView: View {
             let snapped = abs(zoom * factor - 1) < 0.04
             if snapped, !lastSnapped { AgendaHaptics.tick() }
             lastSnapped = snapped
-            livePinch = factor
+            live.scale = factor
+            live.applyToLayer()
         }
         pinch.ended = {
+            AgendaBoardSignposts.pinchEnded()
             for row in registry.allRows { row.panGestureRecognizer.isEnabled = true }
-            var target = clamp(zoom * livePinch)
+            var target = clamp(zoom * live.scale)
             if abs(target - 1) < 0.04 { target = 1 }
-            if abs(target - zoom * livePinch) > 0.001 {
+            if abs(target - zoom * live.scale) > 0.001 {
                 // Settle back inside the limits (or onto 100%) first.
-                withAnimation(.smooth(duration: 0.2)) {
-                    livePinch = target / zoom
-                } completion: {
-                    commitZoom(to: target, anchor: pinchAnchor)
+                live.scale = target / zoom
+                live.applyToLayer(animated: true) {
+                    commitZoom(to: target)
                 }
             } else {
-                commitZoom(to: target, anchor: pinchAnchor)
+                commitZoom(to: target)
             }
         }
     }
@@ -250,7 +287,6 @@ struct AgendaBoardView: View {
     /// the zoom, so this matches what the pinch preview showed.
     private func commitZoom(
         to target: CGFloat,
-        anchor: CGPoint,
         alignRow: (key: String, index: Int)? = nil
     ) {
         let oldZoom = zoom
@@ -259,19 +295,37 @@ struct AgendaBoardView: View {
         let oldY = vertical?.contentOffset.y ?? 0
         let rowOffsets = registry.allRows.map { ($0, $0.contentOffset.x) }
         // Land exactly where the preview showed the board.
-        let shift = AgendaPinchStart(registry: registry)
-            .translation(scale: ratio, anchor: anchor)
+        let shift = live.start.translation(scale: ratio, anchor: live.anchor, drift: live.drift)
+
+        // The relayout at the new size and the scroll corrections that keep
+        // the spot under the fingers can land on different frames. Cover the
+        // board with a picture of the preview until both are done, so the
+        // in-between frame never shows.
+        let cover = vertical?.superview.flatMap { host -> UIView? in
+            guard let vertical, let picture = vertical.snapshotView(afterScreenUpdates: false)
+            else { return nil }
+            picture.frame = vertical.frame
+            picture.isUserInteractionEnabled = false
+            host.addSubview(picture)
+            return picture
+        }
 
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             storedZoom = Double(target)
-            livePinch = 1
+            live.reset()
             isPinching = false
         }
+        live.releaseLayer()
         flashZoomPill()
 
         DispatchQueue.main.async {
+            defer {
+                // One more frame for the corrected layout to reach the
+                // screen, then let go of the cover.
+                DispatchQueue.main.async { cover?.removeFromSuperview() }
+            }
             if let vertical {
                 vertical.layoutIfNeeded()
                 let maxY = max(0, vertical.contentSize.height - vertical.bounds.height
@@ -316,13 +370,14 @@ struct AgendaBoardView: View {
             flashZoomPill()
             return
         }
-        pinchAnchor = anchor
-        pinchStart = AgendaPinchStart(registry: registry)
-        board.editingTodoID = nil
+        live.anchor = anchor
+        live.drift = .zero
+        live.start = AgendaPinchStart(registry: registry)
+        if board.editingTodoID != nil { board.editingTodoID = nil }
         withAnimation(.smooth(duration: 0.3)) {
-            livePinch = target / zoom
+            live.scale = target / zoom
         } completion: {
-            commitZoom(to: target, anchor: anchor, alignRow: alignRow)
+            commitZoom(to: target, alignRow: alignRow)
         }
     }
 
@@ -354,15 +409,109 @@ struct AgendaBoardView: View {
             withAnimation(.easeIn(duration: 0.3)) { showZoomPill = false }
         }
     }
+}
 
-    private func zoomPill(viewport: CGSize) -> some View {
-        let shown = clamp(zoom * livePinch)
-        return Button {
-            animateZoom(
-                to: 1,
-                anchor: CGPoint(x: viewport.width / 2, y: viewport.height / 2)
-            )
-        } label: {
+/// The pinch in progress: how far it has scaled, where the fingers started
+/// and have moved, and the scroll positions when it began. The preview
+/// scales the content (not the screen) around the fingers, so rows and cards
+/// outside the old view come into sight as the board shrinks.
+@Observable
+final class AgendaLivePinch {
+    var scale: CGFloat = 1
+    var anchor: CGPoint = .zero
+    var drift: CGPoint = .zero
+    var start = AgendaPinchStart()
+    /// During a finger pinch, the content view whose layer is transformed
+    /// directly; nil when SwiftUI draws the zoom (animated zooms, and the
+    /// fallback if the content view can't be found).
+    @ObservationIgnored weak var layerView: UIView?
+    @ObservationIgnored private(set) var drivesLayer = false
+
+    func reset() {
+        scale = 1
+        drift = .zero
+    }
+
+    /// Puts the current pinch on the content layer, bypassing SwiftUI.
+    func applyToLayer(animated: Bool = false, completion: (() -> Void)? = nil) {
+        guard let view = layerView else {
+            completion?()
+            return
+        }
+        if !drivesLayer {
+            drivesLayer = true
+        }
+        // UIKit transforms about the view's centre; the board's transform is
+        // about its top-left corner.
+        let t = contentTransform
+        let c = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        let layer = CGAffineTransform(
+            a: t.a, b: t.b, c: t.c, d: t.d,
+            tx: t.tx + (t.a - 1) * c.x, ty: t.ty + (t.d - 1) * c.y
+        )
+        if animated {
+            UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+                view.transform = layer
+            } completion: { _ in completion?() }
+        } else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            view.transform = layer
+            CATransaction.commit()
+            completion?()
+        }
+    }
+
+    /// Hands the zoom back to SwiftUI (called once the layout is at the new
+    /// zoom and a cover hides the switch).
+    func releaseLayer() {
+        defer { layerView = nil }
+        guard drivesLayer else { return }
+        drivesLayer = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layerView?.transform = .identity
+        CATransaction.commit()
+        layerView = nil
+    }
+
+    /// What SwiftUI draws: identity while a finger pinch drives the layer.
+    var transform: CGAffineTransform {
+        // Read the pinch first, so SwiftUI keeps observing it.
+        let transform = contentTransform
+        return layerView == nil ? transform : .identity
+    }
+
+    /// Scale the content around the point under the fingers (in content
+    /// coordinates), which matches scaling the screen around that point.
+    var contentTransform: CGAffineTransform {
+        guard abs(scale - 1) > 0.0001 || drift != .zero else { return .identity }
+        let shift = start.translation(scale: scale, anchor: anchor, drift: drift)
+        return CGAffineTransform(translationX: shift.x, y: shift.y)
+            .scaledBy(x: scale, y: scale)
+    }
+}
+
+/// Applies the live pinch. Its own view, so a pinch frame only re-evaluates
+/// this, never the board's rows and cards.
+private struct AgendaLivePinchEffect: ViewModifier {
+    let live: AgendaLivePinch
+
+    func body(content: Content) -> some View {
+        content.transformEffect(live.transform)
+    }
+}
+
+/// The zoom percentage shown while zooming; tap for 100%.
+private struct AgendaZoomPill: View {
+    let live: AgendaLivePinch
+    let zoom: CGFloat
+    let clamp: (CGFloat) -> CGFloat
+    let reset: () -> Void
+
+    var body: some View {
+        let shown = clamp(zoom * live.scale)
+        Button(action: reset) {
             Text("\(Int((shown * 100).rounded()))%")
                 .font(.footnote.monospacedDigit().weight(.semibold))
                 .foregroundStyle(AgendaPalette.text)
@@ -413,9 +562,9 @@ struct AgendaPinchStart {
 
     /// Content point c is drawn at `translation + c * scale` (in the
     /// content's own coordinates).
-    func translation(scale: CGFloat, anchor: CGPoint) -> CGPoint {
-        var x = (anchor.x + offset.x) * (1 - scale)
-        var y = (anchor.y + offset.y) * (1 - scale)
+    func translation(scale: CGFloat, anchor: CGPoint, drift: CGPoint = .zero) -> CGPoint {
+        var x = (anchor.x + offset.x) * (1 - scale) + drift.x
+        var y = (anchor.y + offset.y) * (1 - scale) + drift.y
         // Top: the board's first row may not move below where it rests.
         let top = offset.y + insetTop
         if contentHeight * scale <= visibleHeight {
@@ -521,7 +670,8 @@ struct AgendaCardSnap: ScrollTargetBehavior {
 @MainActor
 final class AgendaPinchHandler: NSObject, UIGestureRecognizerDelegate {
     var began: (CGPoint) -> Void = { _ in }
-    var changed: (CGFloat) -> Void = { _ in }
+    /// Scale so far, and where the fingers are now (relative to the screen).
+    var changed: (CGFloat, CGPoint) -> Void = { _, _ in }
     var ended: () -> Void = {}
     private weak var installedOn: UIScrollView?
 
@@ -539,13 +689,21 @@ final class AgendaPinchHandler: NSObject, UIGestureRecognizerDelegate {
         case .began:
             let point = recognizer.location(in: scrollView)
             scrollView.panGestureRecognizer.isEnabled = false
-            began(CGPoint(
+            let start = CGPoint(
+                x: point.x - scrollView.contentOffset.x,
+                y: point.y - scrollView.contentOffset.y
+            )
+            began(start)
+            changed(recognizer.scale, start)
+        case .changed:
+            // A lifted finger moves the midpoint to the other finger: hold
+            // still rather than jump.
+            guard recognizer.numberOfTouches >= 2 else { return }
+            let point = recognizer.location(in: scrollView)
+            changed(recognizer.scale, CGPoint(
                 x: point.x - scrollView.contentOffset.x,
                 y: point.y - scrollView.contentOffset.y
             ))
-            changed(recognizer.scale)
-        case .changed:
-            changed(recognizer.scale)
         case .ended, .cancelled, .failed:
             scrollView.panGestureRecognizer.isEnabled = true
             ended()
