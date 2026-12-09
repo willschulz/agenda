@@ -253,6 +253,7 @@ def _todo_to_dict(row) -> dict[str, Any]:
     d["running"] = bool(d.get("running", 0))
     d["awaiting_review"] = bool(d.get("awaiting_review", 0))
     d["completed"] = bool(d["completed"])
+    d["touched"] = db.todo_is_touched(d)
     d["title_status"] = d.get("title_status") or ""
     d["suggestions_status"] = d.get("suggestions_status") or ""
     try:
