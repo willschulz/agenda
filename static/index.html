@@ -1058,6 +1058,13 @@
   .meeting-row-tags { color: var(--text-faint); }
   .meeting-new-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
   .meeting-empty { color: var(--text-muted); font-size: 13px; padding: 16px 10px; }
+  .meeting-trash-head {
+    margin-top: 14px; padding: 10px 10px 4px; border-top: 1px solid var(--border);
+    font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint);
+  }
+  .meeting-trash-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; opacity: .75; }
+  .meeting-trash-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
+  .meeting-trash-row .meeting-row-title { font-weight: 500; }
   .meeting-title {
     flex: 1; min-width: 0; font: inherit; font-size: 15px; font-weight: 600; color: var(--text);
     border: 1px solid transparent; border-radius: 6px; background: none; padding: 3px 6px; margin-right: 8px;
@@ -3423,7 +3430,8 @@
   </div>
   <div class="meeting-body" id="meeting-modal-body"></div>
   <div class="modal-footer">
-    <button type="button" class="btn btn-archive" id="meeting-delete">Remove</button>
+    <button type="button" class="btn btn-archive" id="meeting-delete"
+            title="Restorable for 30 days from Meetings ▸ Trash">Move to Trash</button>
     <span style="flex: 1;"></span>
     <button type="button" class="btn" id="meeting-reveal">Show files</button>
     <button type="button" class="btn btn-primary" id="meeting-done" autofocus>Done</button>
@@ -4243,19 +4251,15 @@ async function meetingTag(meetingId, projectId, tagged) {
   document.getElementById('meeting-reveal').addEventListener('click', async () => {
     try { await api('POST', `/api/meetings/${_meetingModalId}/reveal`); } catch (err) { toast(err.message); }
   });
+  // Agenda's trash: hidden everywhere, restorable for 30 days from the
+  // meetings list, then removed and its folder moved to the Trash.
   document.getElementById('meeting-delete').addEventListener('click', async () => {
     const id = _meetingModalId;
-    const btn = document.getElementById('meeting-delete');
-    if (btn.dataset.armed !== '1') {
-      btn.dataset.armed = '1';
-      btn.textContent = 'Remove from Agenda?';
-      setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Remove'; }, 3000);
-      return;
-    }
-    btn.dataset.armed = ''; btn.textContent = 'Remove';
-    try { await api('DELETE', `/api/meetings/${id}`); } catch (err) { toast(err.message); return; }
+    try { await api('POST', `/api/meetings/${id}/trash`); } catch (err) { toast(err.message); return; }
     dlg.close();
-    toast('Meeting removed from Agenda; its files are still in the folder');
+    toast('Moved to Trash: restore it from Meetings ▸ Trash within 30 days');
+    const list = document.getElementById('meetings-modal');
+    if (list.open) renderMeetingsList();
   });
 })();
 
@@ -4294,6 +4298,28 @@ async function renderMeetingsList() {
     : [el('li', { class: 'meeting-empty' }, [q || pid
         ? 'No meetings match.'
         : 'No meetings yet. Drag a Zoom recording folder, a transcript or notes onto the board (onto a project\'s header to tag it).'])]));
+  if (q || pid) return;
+  let trash;
+  try { trash = await api('GET', '/api/meeting-trash'); } catch { return; }
+  if (!trash.meetings.length) return;
+  list.append(
+    el('li', { class: 'meeting-trash-head' }, [
+      `Trash · removed for good ${trash.keep_days} days after trashing`,
+    ]),
+    ...trash.meetings.map(m => el('li', { class: 'meeting-trash-row' }, [
+      el('span', { class: 'meeting-trash-text' }, [
+        el('span', { class: 'meeting-row-title' }, [m.title]),
+        el('span', { class: 'meeting-row-meta' }, [
+          `${_meetingWhen(m)} · ${m.days_left === 0 ? 'removed today' : `${m.days_left} day${m.days_left === 1 ? '' : 's'} left`}`,
+        ]),
+      ]),
+      el('button', { type: 'button', class: 'btn-sm', onclick: async () => {
+        try { await api('POST', `/api/meetings/${m.id}/restore`); } catch (err) { toast(err.message); return; }
+        toast(`Restored “${m.title}”`);
+        renderMeetingsList();
+      } }, ['Restore']),
+    ])),
+  );
 }
 
 // Record a meeting: Agenda for Mac records natively. Its web view sets

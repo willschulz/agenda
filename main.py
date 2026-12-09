@@ -3038,6 +3038,7 @@ async def _run_video_expiry_loop() -> None:
     while True:
         try:
             await asyncio.to_thread(expire_meeting_videos)
+            await asyncio.to_thread(purge_trashed_meetings)
         except Exception:
             log.exception("meeting video check failed")
         await asyncio.sleep(VIDEO_CHECK_INTERVAL_SECONDS)
@@ -3309,6 +3310,64 @@ async def delete_meeting(meeting_id: int):
     if not meeting_store.delete(conn, meeting_id):
         raise HTTPException(status_code=404, detail="meeting not found")
     _notify_change()
+
+
+@app.post("/api/meetings/{meeting_id}/trash")
+async def trash_meeting(meeting_id: int):
+    """Move a meeting to Agenda's trash: hidden everywhere, restorable for
+    30 days, then removed and its folder moved to the Trash."""
+    conn = db.get_conn()
+    if not meeting_store.trash(conn, meeting_id):
+        raise HTTPException(status_code=404, detail="meeting not found")
+    _notify_change()
+    return {"ok": True, "keep_days": meeting_store.TRASH_KEEP_DAYS}
+
+
+@app.post("/api/meetings/{meeting_id}/restore")
+async def restore_meeting(meeting_id: int):
+    """Take a meeting back out of Agenda's trash."""
+    conn = db.get_conn()
+    if not meeting_store.restore(conn, meeting_id):
+        raise HTTPException(status_code=404, detail="meeting not found")
+    _notify_change()
+    return {"ok": True}
+
+
+@app.get("/api/meeting-trash")
+async def meeting_trash():
+    """Meetings in Agenda's trash, with when each is removed for good."""
+    purge_trashed_meetings()
+    return {"meetings": meeting_store.trashed(db.get_conn()), "keep_days": meeting_store.TRASH_KEEP_DAYS}
+
+
+def purge_trashed_meetings(now: Optional[datetime] = None) -> int:
+    """Meetings trashed more than 30 days ago: move their folder (only one
+    inside Agenda's meetings folder) to the Trash, then remove them from
+    Agenda so they aren't imported again. Returns how many."""
+    conn = db.get_conn()
+    base = meetings.default_base().resolve()
+    removed = 0
+    for item in meeting_store.trash_due(conn, now):
+        folder = Path(item["folder"] or "")
+        try:
+            inside = folder.is_dir() and folder.resolve().is_relative_to(base) and folder.resolve() != base
+            if inside:
+                trash = _trash_dir()
+                trash.mkdir(parents=True, exist_ok=True)
+                target = trash / folder.name
+                n = 2
+                while target.exists():
+                    target = trash / f"{folder.name} {n}"
+                    n += 1
+                shutil.move(str(folder), str(target))
+        except OSError as exc:
+            log.warning("meeting M%s: could not move its folder to the Trash: %s", item["id"], exc)
+            continue
+        meeting_store.delete(conn, item["id"])
+        removed += 1
+    if removed:
+        _notify_change()
+    return removed
 
 
 class MeetingTag(BaseModel):

@@ -24,7 +24,7 @@ import re
 import sqlite3
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -87,7 +87,11 @@ LATER_COLUMNS = {
     # Recordings of one meeting made on several devices share a session id
     # (one device started recording, the others joined it).
     "session_id": "TEXT",
+    # Set while a meeting is in Agenda's trash: it is hidden everywhere,
+    # can be restored, and is removed for good after TRASH_KEEP_DAYS.
+    "trashed_at": "TEXT",
 }
+TRASH_KEEP_DAYS = 30
 VIDEO_EXTS = {".mp4", ".mov", ".m4v"}
 VIDEO_KEEP_DAYS = 30
 SCREEN_TEXT_CHARS = 400
@@ -300,7 +304,8 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
     counts as reviewed once any of its recordings is."""
     rows = {
         int(r["id"]): r for r in conn.execute(
-            "SELECT id, title, started_at, duration_seconds, source, review_status FROM meetings"
+            "SELECT id, title, started_at, duration_seconds, source, review_status FROM meetings "
+            "WHERE trashed_at IS NULL"
         ).fetchall()
     }
     links = overlaps(conn)
@@ -357,6 +362,62 @@ def delete(conn: sqlite3.Connection, meeting_id: int) -> bool:
         )
     conn.execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
     return True
+
+
+def trash(conn: sqlite3.Connection, meeting_id: int) -> bool:
+    """Move a meeting to Agenda's trash (restorable for TRASH_KEEP_DAYS)."""
+    now = _now()
+    cur = conn.execute(
+        "UPDATE meetings SET trashed_at = ?, updated_at = ? WHERE id = ? AND trashed_at IS NULL",
+        (now, now, meeting_id),
+    )
+    return cur.rowcount > 0 or conn.execute(
+        "SELECT 1 FROM meetings WHERE id = ?", (meeting_id,)
+    ).fetchone() is not None
+
+
+def restore(conn: sqlite3.Connection, meeting_id: int) -> bool:
+    cur = conn.execute(
+        "UPDATE meetings SET trashed_at = NULL, updated_at = ? WHERE id = ?",
+        (_now(), meeting_id),
+    )
+    return cur.rowcount > 0
+
+
+def trashed(conn: sqlite3.Connection, now: Optional[datetime] = None) -> list[dict[str, Any]]:
+    """Meetings in the trash, most recently trashed first, with the date
+    each is removed for good."""
+    now = now or datetime.now(timezone.utc)
+    out = []
+    for r in conn.execute(
+        "SELECT id, title, started_at, duration_seconds, source, trashed_at FROM meetings "
+        "WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC, id DESC"
+    ).fetchall():
+        until = datetime.fromisoformat(r["trashed_at"]) + timedelta(days=TRASH_KEEP_DAYS)
+        out.append({
+            "id": int(r["id"]),
+            "title": r["title"],
+            "started_at": r["started_at"],
+            "duration_seconds": r["duration_seconds"],
+            "source": r["source"],
+            "trashed_at": r["trashed_at"],
+            "removed_after": until.replace(microsecond=0).isoformat(),
+            "days_left": max(0, math.ceil((until - now).total_seconds() / 86400)),
+        })
+    return out
+
+
+def trash_due(conn: sqlite3.Connection, now: Optional[datetime] = None) -> list[dict[str, Any]]:
+    """Trashed meetings past TRASH_KEEP_DAYS: id and folder."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=TRASH_KEEP_DAYS)).replace(microsecond=0).isoformat()
+    return [
+        {"id": int(r["id"]), "folder": r["folder"]}
+        for r in conn.execute(
+            "SELECT id, folder FROM meetings WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+            (cutoff,),
+        ).fetchall()
+    ]
 
 
 def was_removed(conn: sqlite3.Connection, external_id: str) -> bool:
@@ -444,6 +505,7 @@ def _row_to_dict(row: sqlite3.Row, tag_rows: list[dict[str, Any]], full: bool) -
         "duration_seconds": row["duration_seconds"],
         "source": row["source"],
         "session_id": row["session_id"] if "session_id" in row.keys() else None,
+        "trashed_at": row["trashed_at"] if "trashed_at" in row.keys() else None,
         "folder": row["folder"],
         "participants": _loads(row["participants_json"], []),
         "review_status": row["review_status"],
@@ -512,6 +574,7 @@ def list_meetings(
                 "OR lower(notes_text) LIKE ? OR lower(participants_json) LIKE ?)"
             )
             params.extend([f"%{w}%"] * 7)
+    where.append("trashed_at IS NULL")
     sql = "SELECT * FROM meetings"
     if where:
         sql += " WHERE " + " AND ".join(where)
@@ -581,7 +644,7 @@ def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
     spans = []
     sessions: dict[str, list[int]] = {}
     for r in conn.execute(
-        "SELECT id, started_at, duration_seconds, session_id FROM meetings"
+        "SELECT id, started_at, duration_seconds, session_id FROM meetings WHERE trashed_at IS NULL"
     ).fetchall():
         if r["session_id"]:
             sessions.setdefault(r["session_id"], []).append(int(r["id"]))
@@ -634,7 +697,7 @@ def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = {
         int(r["id"]): r for r in conn.execute(
             "SELECT id, external_id, title, started_at, source, folder FROM meetings "
-            "WHERE source IN (%s)" % ",".join("?" * len(DEVICE_SOURCES)),
+            "WHERE trashed_at IS NULL AND source IN (%s)" % ",".join("?" * len(DEVICE_SOURCES)),
             tuple(DEVICE_SOURCES),
         ).fetchall()
     }

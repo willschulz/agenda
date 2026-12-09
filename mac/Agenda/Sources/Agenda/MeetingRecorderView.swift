@@ -14,6 +14,11 @@ struct MeetingRecorderView: View {
     @State private var showingMore = false
     @State private var titleDraft = ""
     @State private var copiedReview: Int?
+    @State private var lastTrashed: MeetingRecorderController.PendingReview?
+
+    init(lastTrashed: MeetingRecorderController.PendingReview? = nil) {
+        _lastTrashed = State(initialValue: lastTrashed)
+    }
     @FocusState private var titleFocused: Bool
 
     private typealias P = AgendaMacPalette
@@ -324,7 +329,7 @@ struct MeetingRecorderView: View {
     private var more: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
-            if !controller.toReview.isEmpty {
+            if !controller.toReview.isEmpty || lastTrashed != nil {
                 toReview
                 Divider()
             }
@@ -410,7 +415,41 @@ struct MeetingRecorderView: View {
                     .foregroundStyle(P.accent)
                     .fixedSize()
                     .help("Copy a prompt that has an agent review this meeting: fix the transcript, ask you about anything unclear, and file todos and lab notes in the right projects")
+                    Button {
+                        Task {
+                            if await controller.trash(meeting) { lastTrashed = meeting }
+                        }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption)
+                            .foregroundStyle(P.faint)
+                            .frame(width: 20, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Move to Trash: for test or accidental recordings. Restorable for 30 days from Past Meetings ▸ Trash.")
+                    .accessibilityLabel("Move \(meeting.title) to Trash")
                 }
+            }
+            if let trashed = lastTrashed {
+                HStack(spacing: 6) {
+                    Image(systemName: "trash")
+                        .font(.caption)
+                        .foregroundStyle(P.faint)
+                    Text("“\(trashed.title)” moved to Trash")
+                        .font(.caption)
+                        .foregroundStyle(P.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Undo") {
+                        lastTrashed = nil
+                        Task { await controller.restore(trashed) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(P.accent)
+                }
+                .help("Trashed meetings can be restored for 30 days from Past Meetings ▸ Trash")
             }
             if controller.toReview.count > 5 {
                 Text("and \(controller.toReview.count - 5) more in Past Meetings")
