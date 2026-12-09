@@ -64,6 +64,12 @@ struct ContentView: View {
                 "window.agendaSetJoinable && window.agendaSetJoinable(\(name))"
             )
         }
+        .onReceive(recorder.$toReview) { pending in
+            // A count on the record button while meetings wait for review.
+            webState.webView?.evaluateJavaScript(
+                "window.agendaSetReviewCount && window.agendaSetReviewCount(\(pending.count))"
+            )
+        }
     }
 }
 

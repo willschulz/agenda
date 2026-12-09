@@ -3233,6 +3233,14 @@ async def save_meeting_combine(key: str, payload: MeetingCombineResult):
     return {"ok": True}
 
 
+@app.get("/api/meeting-reviews/pending")
+async def pending_meeting_reviews(limit: int = 20):
+    """Meetings waiting for their post-meeting review, each once (several
+    recordings of one meeting are one entry), with the prompt that starts
+    the review in an agent."""
+    return {"meetings": meeting_store.pending_reviews(db.get_conn(), limit=max(1, min(limit, 100)))}
+
+
 @app.get("/api/meetings")
 async def list_meetings(
     project_id: Optional[int] = None,

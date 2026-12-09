@@ -245,3 +245,12 @@ unclear references, who owns what, whether something was decided), then
 drafts the summary, decisions, ideas, action items and lab notes for your
 approval, writes them to Agenda (your todos in place; other people's in the
 project's Others section), and offers to start agents on your action items.
+
+So none are forgotten, the Mac's recorder (the header mic) lists every
+meeting that hasn't been reviewed yet under **To review**, with a count on
+the mic. Each has **Copy prompt**: paste it into Claude Code or any agent
+connected to Agenda's MCP server, and it runs this review on that meeting.
+The prompt only names the meeting and points at `start_meeting_review`, so
+it always follows the current review steps. Recordings of one meeting (on
+several devices, or with Zoom's files) are listed once, and the meeting
+leaves the list when the agent marks it reviewed.

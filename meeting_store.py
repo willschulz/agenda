@@ -250,6 +250,100 @@ def record_review(
         sets.append("reviewed_at = ?")
         values.append(now if status == "reviewed" else None)
     conn.execute(f"UPDATE meetings SET {', '.join(sets)} WHERE id = ?", (*values, meeting_id))
+    if status in REVIEW_STATUSES:
+        # Recordings of one meeting on several devices are reviewed together.
+        conn.execute(
+            "UPDATE meetings SET review_status = ?, reviewed_at = ?, updated_at = ? "
+            "WHERE session_id IS NOT NULL AND session_id = "
+            "(SELECT session_id FROM meetings WHERE id = ?) AND id != ?",
+            (status, now if status == "reviewed" else None, now, meeting_id, meeting_id),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Meetings waiting for their post-meeting review
+# ---------------------------------------------------------------------------
+
+# Dropped meeting folders (e.g. Zoom's) have the most reliable speaker
+# labels, so one of them is the meeting's main recording when present.
+SOURCE_LABELS = {"iphone": "iPhone", "mac": "Mac", "files": "a meeting folder"}
+
+
+def review_prompt(meeting: dict[str, Any], sources: list[str]) -> str:
+    """What to hand an agent so it runs the post-meeting review. The steps
+    themselves come from the MCP server's start_meeting_review, so the
+    prompt stays short and always follows the current workflow."""
+    when = ""
+    started = meeting.get("started_at") or ""
+    try:
+        when = datetime.fromisoformat(started).strftime("%b %-d, %-I:%M %p")
+    except ValueError:
+        when = started[:16]
+    recorded = " and ".join(sources)
+    return (
+        f"Run Agenda's post-meeting review of meeting M{meeting['id']} "
+        f"(\"{meeting.get('title') or 'Untitled'}\", {when}"
+        + (f", recorded on {recorded}" if recorded else "")
+        + ").\n\n"
+        f"Call the Agenda MCP tool start_meeting_review with meeting_id {meeting['id']} "
+        "and follow the workflow it returns, step by step: read everything first, "
+        "correct the transcript, ask me about anything ambiguous before writing, "
+        "then show me the draft (projects, decisions, ideas, action items, lab notes) "
+        "and apply only what I approve. Nothing from the meeting should be dropped.\n\n"
+        "If you don't have Agenda's MCP tools, say so and stop."
+    )
+
+
+def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str, Any]]:
+    """Unreviewed meetings, newest first, each once: recordings of the same
+    meeting (another device, or Zoom) are one entry, and the whole meeting
+    counts as reviewed once any of its recordings is."""
+    rows = {
+        int(r["id"]): r for r in conn.execute(
+            "SELECT id, title, started_at, duration_seconds, source, review_status FROM meetings"
+        ).fetchall()
+    }
+    links = overlaps(conn)
+    seen: set[int] = set()
+    out = []
+    for r in sorted(rows.values(), key=lambda r: (r["started_at"] or "", r["id"]), reverse=True):
+        start = int(r["id"])
+        if start in seen:
+            continue
+        members, todo = [], [start]
+        while todo:
+            m = todo.pop()
+            if m in seen or m not in rows:
+                continue
+            seen.add(m)
+            members.append(m)
+            todo.extend(links.get(m, []))
+        if any(rows[m]["review_status"] == "reviewed" for m in members):
+            continue
+        members.sort()
+        primary = next((m for m in members if rows[m]["source"] == "files"), None)
+        if primary is None and len(members) > 1:
+            combined = combined_for(conn, start)
+            primary = combined and combined.get("primary_meeting_id")
+        primary = primary or start
+        sources = []
+        for m in members:
+            label = SOURCE_LABELS.get(rows[m]["source"] or "", rows[m]["source"] or "")
+            if label and label not in sources:
+                sources.append(label)
+        main = dict(rows[primary])
+        out.append({
+            "meeting_id": primary,
+            "meeting_ids": members,
+            "title": main["title"],
+            "started_at": main["started_at"],
+            "duration_seconds": max((rows[m]["duration_seconds"] or 0) for m in members),
+            "sources": sources,
+            "prompt": review_prompt(main, sources),
+        })
+        if len(out) >= limit:
+            break
+    return out
 
 
 def delete(conn: sqlite3.Connection, meeting_id: int) -> bool:

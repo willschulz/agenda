@@ -14,8 +14,9 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `POST` | `/api/projects/<id>/notes` | Append a project lab-note rollup |
 | `POST` | `/api/meetings/import` | Store a meeting from Agenda for iPhone (used by the Mac app) |
 | `GET` | `/api/meetings?project_id=&q=&review_status=new&include_suggested=true&limit=` | Meetings newest first, without transcripts; `project_id` filters by tag |
+| `GET` | `/api/meeting-reviews/pending?limit=` | Meetings waiting for their post-meeting review, newest first, each once (recordings of one meeting grouped), with `prompt`: the text that starts the review in an agent |
 | `GET` | `/api/meetings/<id>` | One meeting: transcript, notes, chat, files, tags, suggestions, review |
-| `PATCH` | `/api/meetings/<id>` | Title, or the review: `summary`, `discussed`, `decisions`, `ideas`, `action_items`, `open_questions`, `review_status` (`new`/`reviewed`) |
+| `PATCH` | `/api/meetings/<id>` | Title, or the review: `summary`, `discussed`, `decisions`, `ideas`, `action_items`, `open_questions`, `review_status` (`new`/`reviewed`; applies to every recording of the same session) |
 | `DELETE` | `/api/meetings/<id>` | Remove a meeting from Agenda (its files stay on disk) |
 | `PUT` | `/api/meetings/<id>/projects/<project_id>` | Tag with a project (`{"status": "tagged"}`) or dismiss a suggestion (`"dismissed"`) |
 | `DELETE` | `/api/meetings/<id>/projects/<project_id>` | Remove a tag (not suggested again) |
