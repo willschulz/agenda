@@ -65,7 +65,7 @@ public struct MeetingSpeaker: Codable, Hashable, Sendable, Identifiable {
     public var ownerSimilarity: Double?
     public var speakingSeconds: Double
     /// How the label was chosen: "voice-profile", "attendee-list",
-    /// "default", or "user".
+    /// "default", "user", or "just-me" (a recording with nobody else).
     public var labelSource: String
 
     public var id: String { key }

@@ -250,6 +250,33 @@ public enum MeetingSpeakerLabeler {
         return Result(speakers: speakers, ownerNote: ownerKey == nil ? ownerNote : nil)
     }
 
+    /// The speaker key of a recording made alone ("Just me").
+    public static let ownerOnlyKey = "owner"
+
+    /// A recording with nobody else in it, such as dictated notes: every
+    /// word is the owner's, with or without a voice profile, and no
+    /// diarization is needed.
+    public static func ownerOnly(
+        words: [MeetingWord],
+        ownerLabel: String
+    ) -> (speakers: [MeetingSpeaker], turns: [MeetingTurn]) {
+        let end = (words.map(\.end).max() ?? 0) + 1
+        let start = min(0, words.map(\.start).min() ?? 0)
+        let turns = MeetingAligner.turns(
+            words: words,
+            segments: [MeetingSpeakerSegment(speakerKey: ownerOnlyKey, start: start, end: end)]
+        )
+        let label = ownerLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let owner = MeetingSpeaker(
+            key: ownerOnlyKey,
+            label: label.isEmpty ? "Me" : label,
+            isOwner: true,
+            speakingSeconds: turns.reduce(0) { $0 + max(0, $1.end - $1.start) },
+            labelSource: "just-me"
+        )
+        return ([owner], turns)
+    }
+
     /// "Speaker N" for a key, numbered by position in `keys`.
     public static func defaultLabel(for key: String, among keys: [String]) -> String {
         let position = (keys.firstIndex(of: key) ?? keys.count) + 1

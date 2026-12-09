@@ -111,6 +111,33 @@ final class MeetingSpeakerLabelerTests: XCTestCase {
         XCTAssertEqual(result.speakers.last?.labelSource, "attendee-list")
     }
 
+    func testJustMeGivesEveryWordToTheOwnerWithoutAProfile() {
+        let words = [
+            MeetingWord(text: " Remember", start: 0.4, end: 0.9),
+            MeetingWord(text: " the", start: 0.9, end: 1.0),
+            MeetingWord(text: " budget.", start: 1.0, end: 1.6),
+            MeetingWord(text: " Then", start: 9.0, end: 9.3),
+            MeetingWord(text: " call", start: 9.3, end: 9.6),
+            MeetingWord(text: " Robin.", start: 9.6, end: 10.1),
+        ]
+        let solo = MeetingSpeakerLabeler.ownerOnly(words: words, ownerLabel: "Sam")
+        XCTAssertEqual(solo.speakers.count, 1)
+        XCTAssertEqual(solo.speakers[0].label, "Sam")
+        XCTAssertTrue(solo.speakers[0].isOwner)
+        XCTAssertEqual(solo.speakers[0].labelSource, "just-me")
+        // A long pause still starts a new paragraph, all of it the owner's.
+        XCTAssertEqual(solo.turns.count, 2)
+        XCTAssertEqual(Set(solo.turns.map(\.speakerKey)), [MeetingSpeakerLabeler.ownerOnlyKey])
+        XCTAssertEqual(solo.turns.map(\.text), ["Remember the budget.", "Then call Robin."])
+        XCTAssertEqual(solo.speakers[0].speakingSeconds, 1.2 + 1.1, accuracy: 0.001)
+    }
+
+    func testJustMeWithNoWordsOrNameStillHasTheOwner() {
+        let solo = MeetingSpeakerLabeler.ownerOnly(words: [], ownerLabel: "  ")
+        XCTAssertEqual(solo.speakers.map(\.label), ["Me"])
+        XCTAssertTrue(solo.turns.isEmpty)
+    }
+
     func testNoConfidentMatchLeavesGenericLabels() {
         let d = diarization(
             ["S1": [0, 1, 0, 0], "S2": [0, 0, 1, 0]],
