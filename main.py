@@ -1636,7 +1636,17 @@ async def update_todo(todo_id: int, payload: TodoUpdate):
     row = conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="todo not found")
-    structural_change = payload.parent_id_set or payload.display_order is not None
+    # Moving a todo into or out of Later changes the card's layout, so it
+    # counts as structural: a phone reorder planned before the move then
+    # conflicts instead of writing back the todo's old Later state.
+    structural_change = (
+        payload.parent_id_set
+        or payload.display_order is not None
+        or (
+            payload.for_later is not None
+            and bool(payload.for_later) != bool(row["for_later"])
+        )
+    )
     if payload.parent_id_set and payload.parent_id is not None:
         parent = conn.execute(
             "SELECT id, project_id FROM todos WHERE id = ?",
