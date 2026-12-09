@@ -73,5 +73,9 @@ echo "==> Agenda dev server: $URL  (data: data/dev.db; Ctrl-C to stop)"
 if [[ "$open_browser" == 1 ]]; then
     ( sleep 2; open "$URL" ) &
 fi
+# exec: this script's PID is uvicorn's reload supervisor, so `kill <pid>` stops
+# the whole server. main.py ends open board streams on shutdown; the graceful
+# timeout is a backstop so a reload or stop never waits on an open request.
 PYTHONDONTWRITEBYTECODE=1 exec "$PY" -m uvicorn main:app --reload \
+    --timeout-graceful-shutdown 3 \
     --host 127.0.0.1 --port "$PORT"
