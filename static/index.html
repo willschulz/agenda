@@ -5817,6 +5817,24 @@ function paintDropIndicator(card, target) {
  * Move `draggedRow` in the DOM according to a resolveDropTarget result.
  * Called in onEnd after Sortable finishes the drag gesture.
  */
+/** The card a drop target belongs to. */
+function dropTargetCard(target) {
+  if (!target) return null;
+  const node = target.row || target.container || target.toggle;
+  return node ? node.closest('.card') : null;
+}
+
+/** Ask before a dragged todo changes projects. */
+function confirmCardMove(draggedRow, fromCard, toCard) {
+  const id = Number(draggedRow.dataset.todoId);
+  const source = findProjectById(Number(fromCard.dataset.projectId));
+  const todo = (source?.todos || []).find(t => t.id === id);
+  const name = (c) => findProjectById(Number(c.dataset.projectId))?.name || 'another project';
+  const text = todo?.text || 'this todo';
+  const short = text.length > 60 ? text.slice(0, 57) + '…' : text;
+  return confirm(`Move “${short}” from ${name(fromCard)} to ${name(toCard)}?`);
+}
+
 function commitExistingItemMove(draggedRow, target) {
   if (!target) return;
   if (target.kind === 'before') {
@@ -5922,6 +5940,15 @@ function initSortable(container, group, card) {
         c.classList.remove('drag-active');
         clearDropIndicators(c);
       });
+
+      // Moving a todo to another project is rare on purpose and easy to do
+      // by accident, so it asks first. Declining leaves the todo where it was.
+      const sourceCard = evt.from.closest('.card');
+      const destCard = dropTargetCard(target);
+      if (target && sourceCard && destCard && destCard !== sourceCard
+          && !confirmCardMove(evt.item, sourceCard, destCard)) {
+        return;
+      }
 
       if (target) commitExistingItemMove(evt.item, target);
 
