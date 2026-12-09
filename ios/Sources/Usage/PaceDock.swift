@@ -9,9 +9,6 @@ struct AgendaPaceGauge: View {
     @Environment(\.colorScheme) private var colorScheme
     let live: AgendaLiveWindow
     var width: CGFloat = 76
-    /// The percentage under the dial rather than inside its opening, which
-    /// is too narrow for it on the small dials.
-    var numberBelow = false
 
     private var outerW: CGFloat { width < 100 ? 2.5 : 4 }
     private var innerW: CGFloat { width < 100 ? 7 : 12 }
@@ -19,20 +16,25 @@ struct AgendaPaceGauge: View {
     private var height: CGFloat { width / 2 + innerW / 2 + 1 }
 
     var body: some View {
-        if numberBelow {
-            VStack(spacing: 2) {
-                dial
-                number
-            }
-        } else {
-            dial.overlay(alignment: .bottom) { number }
-        }
+        // The percentage sits in the arch's opening; the dials are sized so
+        // even "100%" clears the inner arc.
+        dial.overlay(alignment: .bottom) { number }
     }
 
+    /// The percentage, its "%" smaller than the digits so even "100%" has
+    /// room inside the arch.
     private var number: some View {
-        Text(live.isActive ? "\(Int(live.usedPct.rounded()))%" : "—")
-            .font(.system(size: width < 100 ? 14 : 22, weight: .semibold).monospacedDigit())
-            .foregroundStyle(AgendaPalette.text)
+        let size: CGFloat = width < 100 ? 13 : 22
+        let digits = Font.system(size: size, weight: .semibold).monospacedDigit()
+        let sign = Font.system(size: size * 0.72, weight: .semibold)
+        return Group {
+            if live.isActive {
+                Text("\(Int(live.usedPct.rounded()))").font(digits) + Text("%").font(sign)
+            } else {
+                Text("—").font(digits)
+            }
+        }
+        .foregroundStyle(AgendaPalette.text)
     }
 
     private var dial: some View {
@@ -180,13 +182,13 @@ struct AgendaPaceDock: View {
                 AgendaHaptics.tap()
                 expanded.toggle()
             } label: {
-                // A little larger than at first, with the
-                // percentages under the dials so they don't touch the arcs.
+                // Dials large enough for the percentage to sit inside the
+                // arch with room to spare.
                 HStack(spacing: 11) {
                     ForEach(groups, id: \.0.id) { _, windows in
                         ForEach(windows, id: \.window.id) { live in
-                            VStack(spacing: 1) {
-                                AgendaPaceGauge(live: live, width: 60, numberBelow: true)
+                            VStack(spacing: 3) {
+                                AgendaPaceGauge(live: live, width: 66)
                                 Text(live.window.short)
                                     .font(.system(size: 10.5, weight: .medium))
                                     .foregroundStyle(AgendaPalette.faint)

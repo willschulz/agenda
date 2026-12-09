@@ -15,7 +15,9 @@ enum AgendaUsagePreviewData {
             "provider": "claude", "provider_label": "Claude", "window": "five_hour",
             "label": "5-hour", "short": "Session", "window_seconds": 18000, "status": "fresh",
         ]
-        session["used_pct"] = 62.0
+        // `-AgendaPreviewSessionPct 100` checks the widest number in the dial.
+        let sessionPct = UserDefaults.standard.double(forKey: "AgendaPreviewSessionPct")
+        session["used_pct"] = sessionPct > 0 ? sessionPct : 62.0
         session["window_start"] = t - 2 * 3600
         session["resets_at"] = t + 3 * 3600
         session["seen_at"] = t - 120
