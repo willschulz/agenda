@@ -21,6 +21,7 @@ import json
 import os
 import re
 import uuid
+from bisect import bisect_right
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -536,6 +537,7 @@ class _Attributor:
             if project_id in self.project_names:
                 self.assignments[(r["source"], r["session_id"])] = (project_id, todo_id)
         self._cwd_cache: dict[str | None, int | None] = {}
+        self._marker_ts = {k: [m[0] for m in v] for k, v in self.markers.items()}
 
     def _by_cwd(self, cwd: str | None) -> int | None:
         if cwd not in self._cwd_cache:
@@ -575,6 +577,20 @@ class _Attributor:
             return project_id, None, "cwd"
         return None, None, "unattributed"
 
+    def uniform(self, source: str, session_id: str | None, first_ts: str, last_ts: str, cwd) -> bool:
+        """Whether every event of a session between two timestamps (same
+        folder) gets the same attribution, so their sums can be attributed once."""
+        key = (source, session_id or "")
+        if key in self.assignments or key not in self.markers:
+            return True
+        times = self._marker_ts[key]
+        # A marker in (first_ts, last_ts] switches todos partway through; the
+        # lead window before the first marker shows up as differing ends.
+        if bisect_right(times, first_ts) != bisect_right(times, last_ts):
+            return False
+        return (self.attribute(source, session_id, first_ts, cwd)
+                == self.attribute(source, session_id, last_ts, cwd))
+
 
 def _date_filter(since: str | None, until: str | None, offset: str):
     where, params = ["1=1"], {"offset": offset}
@@ -588,24 +604,61 @@ def _date_filter(since: str | None, until: str | None, offset: str):
 
 
 def _attributed_groups(conn, since, until, tz_offset_minutes):
-    """Return an attributor plus the raw event rows in the date range."""
+    """Return an attributor plus ((project_id, todo_id, method), row) pairs.
+
+    SQLite sums the events per session, folder, local day, model and marker
+    segment (how many of the session's markers precede the event), so Python
+    attributes a few thousand groups instead of every event. Within a
+    segment only the lead window before a session's first marker can change
+    attribution; groups that straddle it are read event by event. A row's
+    ``ts`` and ``last_ts`` are its first and last event; ``events`` counts them.
+    """
     attributor = _Attributor(conn)
     where, params = _date_filter(since, until, f"{-tz_offset_minutes} minutes")
-    cols = ", ".join(COUNT_FIELDS)
+    sums = ", ".join(f"COALESCE(SUM({f}), 0) AS {f}" for f in COUNT_FIELDS)
+    cols = ", ".join(f"COALESCE({f}, 0) AS {f}" for f in COUNT_FIELDS)
+    segment = (
+        "(SELECT COUNT(*) FROM usage_markers m WHERE m.source = e.source "
+        "AND m.session_id = e.session_id AND m.ts <= e.ts)"
+    )
+    # Day and segment are computed once per event here, then grouped on.
+    base = (
+        "SELECT e.*, date(e.ts, :offset) AS day, COALESCE(e.speed, 'standard') AS speed_n, "
+        f"{segment} AS segment FROM usage_events e WHERE {where}"
+    )
+    keys = "source, session_id, cwd, day, provider, model, speed_n AS speed, segment"
     rows = conn.execute(
-        f"SELECT source, session_id, ts, date(ts, :offset) AS day, cwd, provider, model, "
-        f"COALESCE(speed, 'standard') AS speed, {cols} FROM usage_events WHERE {where}",
+        f"SELECT {keys}, MIN(ts) AS ts, MAX(ts) AS last_ts, COUNT(*) AS events, {sums} "
+        f"FROM ({base}) GROUP BY source, session_id, cwd, day, provider, model, speed_n, segment",
         params,
     ).fetchall()
-    return attributor, rows
+    out, split = [], []
+    for r in rows:
+        if attributor.uniform(r["source"], r["session_id"], r["ts"], r["last_ts"], r["cwd"]):
+            out.append((attributor.attribute(r["source"], r["session_id"], r["ts"], r["cwd"]), r))
+        else:
+            split.append([r["source"], r["session_id"] or "", r["cwd"] or "", r["day"],
+                          r["provider"] or "", r["model"] or "", r["speed"], r["segment"]])
+    if split:
+        for r in conn.execute(
+            f"SELECT {keys}, ts, ts AS last_ts, 1 AS events, {cols} FROM ({base} "
+            "AND (e.session_id IS NULL OR e.session_id IN "
+            "(SELECT json_extract(value, '$[1]') FROM json_each(:split)))) "
+            "WHERE json_array(source, COALESCE(session_id, ''), COALESCE(cwd, ''), day, "
+            "COALESCE(provider, ''), COALESCE(model, ''), speed_n, segment) "
+            "IN (SELECT value FROM json_each(:split))",
+            {**params, "split": json.dumps(split)},
+        ).fetchall():
+            out.append((attributor.attribute(r["source"], r["session_id"], r["ts"], r["cwd"]), r))
+    return attributor, out
 
 
 def _accumulate(groups: dict, bucket_key, r) -> None:
     k = (bucket_key, r["provider"], r["model"], r["speed"])
     g = groups.setdefault(k, {f: 0 for f in COUNT_FIELDS} | {"events": 0})
-    g["events"] += 1
+    g["events"] += r["events"]
     for f in COUNT_FIELDS:
-        g[f] += r[f] or 0
+        g[f] += r[f]
 
 
 def _price_groups(pricing, groups: dict) -> dict[Any, dict[str, int]]:
@@ -637,13 +690,17 @@ def by_project(
     per_method: dict = {}
     per_source: dict = {}
     per_source_day: dict = {}
-    for r in rows:
-        pid, _tid, method = attributor.attribute(r["source"], r["session_id"], r["ts"], r["cwd"])
+    fine: dict = {}
+    for (pid, _tid, method), r in rows:
+        _accumulate(fine, (pid, method, r["source"], r["day"]), r)
+    for (key, provider, model, speed), tokens in fine.items():
+        pid, method, source, day = key
+        r = {**tokens, "provider": provider, "model": model, "speed": speed}
         _accumulate(per_project, pid, r)
-        _accumulate(per_day, (pid, r["day"]), r)
+        _accumulate(per_day, (pid, day), r)
         _accumulate(per_method, method, r)
-        _accumulate(per_source, (pid, r["source"]), r)
-        _accumulate(per_source_day, (pid, r["source"], r["day"]), r)
+        _accumulate(per_source, (pid, source), r)
+        _accumulate(per_source_day, (pid, source, day), r)
     projects = _price_groups(pricing, per_project)
     days = _price_groups(pricing, per_day)
     methods = _price_groups(pricing, per_method)
@@ -739,13 +796,12 @@ def for_todo(
     groups: dict = {}
     sessions_seen: set = set()
     last_ts = None
-    for r in rows:
-        _pid, tid, _m = attributor.attribute(r["source"], r["session_id"], r["ts"], r["cwd"])
+    for (_pid, tid, _m), r in rows:
         if tid not in family:
             continue
         _accumulate(groups, "todo", r)
         sessions_seen.add((r["source"], r["session_id"]))
-        last_ts = max(last_ts or r["ts"], r["ts"])
+        last_ts = max(last_ts or r["last_ts"], r["last_ts"])
     bucket = _price_groups(pricing, groups).get("todo", _empty_bucket())
     return {
         "todo_id": todo_id,
@@ -767,15 +823,14 @@ def unattributed_sessions(
     attributor, rows = _attributed_groups(conn, since, until, tz_offset_minutes)
     groups: dict = {}
     meta: dict = {}
-    for r in rows:
-        pid, _tid, _m = attributor.attribute(r["source"], r["session_id"], r["ts"], r["cwd"])
+    for (pid, _tid, _m), r in rows:
         if pid is not None:
             continue
         key = (r["source"], r["session_id"])
         _accumulate(groups, key, r)
-        m = meta.setdefault(key, {"first_ts": r["ts"], "last_ts": r["ts"], "cwds": set()})
+        m = meta.setdefault(key, {"first_ts": r["ts"], "last_ts": r["last_ts"], "cwds": set()})
         m["first_ts"] = min(m["first_ts"], r["ts"])
-        m["last_ts"] = max(m["last_ts"], r["ts"])
+        m["last_ts"] = max(m["last_ts"], r["last_ts"])
         if r["cwd"]:
             m["cwds"].add(r["cwd"])
     out = []

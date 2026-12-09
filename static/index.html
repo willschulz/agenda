@@ -8838,6 +8838,33 @@ function usageTableDays() {
   return usageState.tableDays;
 }
 
+/** GET a usage endpoint once per panel render; repeat asks reuse the answer.
+ *  renderUsagePanel clears the cache, so a scan or assignment refetches. */
+function usageGet(path) {
+  const cache = (usageState.cache ||= new Map());
+  if (!cache.has(path)) {
+    const p = api('GET', path);
+    p.catch(() => cache.delete(path));
+    cache.set(path, p);
+  }
+  return cache.get(path);
+}
+
+/** The three requests behind the window's details, for one window end. */
+function usageWindowPaths(endOffset, tableDays) {
+  const keys = usageDayKeys(endOffset);
+  const tz = `tz_offset_minutes=${new Date().getTimezoneOffset()}`;
+  const endDay = keys[keys.length - 1];
+  const range = `since=${keys[0]}&until=${endDay}&${tz}`;
+  const tableKeys = [usageShiftDay(endDay, tableDays - 1), endDay];
+  return {
+    keys, tableKeys,
+    window: `/api/usage/by-project?${range}`,
+    table: `/api/usage/by-project?since=${tableKeys[0]}&until=${endDay}&${tz}`,
+    unattributed: `/api/usage/unattributed?${range}`,
+  };
+}
+
 /** The ISO day `n` days before `day`. */
 function usageShiftDay(day, n) {
   const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() - n); return localISODate(d);
@@ -8940,6 +8967,7 @@ function usageUpdateNav() {
 }
 
 async function renderUsagePanel() {
+  usageState.cache = new Map();
   usageBody.replaceChildren(el('div', { class: 'usage-empty' }, ['Loading…']));
   document.getElementById('usage-nav')?.classList.add('hidden');
   let config;
@@ -8962,9 +8990,12 @@ async function renderUsagePanel() {
     );
     return;
   }
+  // Start the window's own requests now rather than after the history.
+  const early = usageWindowPaths(usageState.endOffset || 0, usageTableDays());
+  [early.window, early.table, early.unattributed].forEach(path => usageGet(path).catch(() => {}));
   try {
     const [history, colors] = await Promise.all([
-      api('GET', `/api/usage/by-project?tz_offset_minutes=${new Date().getTimezoneOffset()}`),
+      usageGet(`/api/usage/by-project?tz_offset_minutes=${new Date().getTimezoneOffset()}`),
       api('GET', '/api/usage/colors'),
     ]);
     usageState.history = history;
@@ -9074,19 +9105,14 @@ function usageHighlight(key) {
 async function usageRenderWindowDetails() {
   const p = usageState.parts;
   if (!p) return;
-  const keys = usageDayKeys(usageState.endOffset);
-  const tz = `tz_offset_minutes=${new Date().getTimezoneOffset()}`;
-  const endDay = keys[keys.length - 1];
-  const range = `since=${keys[0]}&until=${endDay}&${tz}`;
   const tableDays = usageTableDays();
-  const tableKeys = [usageShiftDay(endDay, tableDays - 1), endDay];
+  const paths = usageWindowPaths(usageState.endOffset, tableDays);
+  const { keys, tableKeys } = paths;
   const seq = (usageState.windowSeq = (usageState.windowSeq || 0) + 1);
   let current, interval, unattributed;
   try {
     [current, interval, unattributed] = await Promise.all([
-      api('GET', `/api/usage/by-project?${range}`),
-      api('GET', `/api/usage/by-project?since=${tableKeys[0]}&until=${endDay}&${tz}`),
-      api('GET', `/api/usage/unattributed?${range}`),
+      usageGet(paths.window), usageGet(paths.table), usageGet(paths.unattributed),
     ]);
   } catch {
     if (seq === usageState.windowSeq) p.table.replaceChildren(el('div', { class: 'usage-empty' }, ['Could not load usage.']));
@@ -9143,8 +9169,12 @@ async function usageRenderWindowDetails() {
     el('div', { class: 'usage-interval', role: 'group', 'aria-label': 'Table interval' }, USAGE_TABLE_DAYS.map(n =>
       el('button', {
         type: 'button', class: n === tableDays ? 'on' : '', 'aria-pressed': String(n === tableDays),
-        onclick: () => {
+        onclick: (e) => {
           if (n === usageState.tableDays) return;
+          for (const b of e.currentTarget.parentNode.children) {
+            b.classList.toggle('on', b === e.currentTarget);
+            b.setAttribute('aria-pressed', String(b === e.currentTarget));
+          }
           usageState.tableDays = n;
           localStorage.setItem('agenda.usageTableDays', String(n));
           usageRenderWindowDetails();
@@ -9226,6 +9256,11 @@ async function usageRenderWindowDetails() {
     }
   }
   p.sessions.replaceChildren(...out);
+
+  // Preload the other intervals, so the switch answers at once.
+  for (const n of USAGE_TABLE_DAYS) {
+    if (n !== tableDays) usageGet(usageWindowPaths(usageState.endOffset, n).table).catch(() => {});
+  }
 }
 
 /** "What you pay" list + add form. Amounts are what the user is billed. */
