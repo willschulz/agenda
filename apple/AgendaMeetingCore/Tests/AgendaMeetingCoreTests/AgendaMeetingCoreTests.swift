@@ -57,6 +57,57 @@ final class MeetingAlignerTests: XCTestCase {
         XCTAssertEqual(turns[0].text, "I think so and then")
     }
 
+    func testSpeakerChangeInMidSentenceMovesToTheSentenceEnd() {
+        // Shapes seen in a real meeting: the next speaker's segment starts
+        // while the previous one is finishing a sentence.
+        let w = words([
+            (" not", 0.0, 0.1), (" going", 0.1, 0.3), (" to", 0.3, 0.4), (" post", 0.4, 0.6),
+            (" it", 0.6, 0.8), (" online.", 0.8, 1.2),
+            (" Yeah,", 1.3, 1.8), (" I", 1.8, 1.9), (" agree.", 1.9, 2.3),
+        ])
+        let segments = [
+            MeetingSpeakerSegment(speakerKey: "A", start: 0, end: 0.66),
+            MeetingSpeakerSegment(speakerKey: "B", start: 0.5, end: 2.5),
+        ]
+        let turns = MeetingAligner.turns(words: w, segments: segments)
+        XCTAssertEqual(turns.map(\.text), ["not going to post it online.", "Yeah, I agree."])
+        XCTAssertEqual(turns.map(\.speakerKey), ["A", "B"])
+    }
+
+    func testStretchedLastWordStaysWithItsSentence() {
+        // "study." is timed over the pause after it, into the reply.
+        let w = words([
+            (" dirt", 0.0, 0.9), (" simple,", 0.9, 1.5), (" um,", 1.5, 2.1), (" study.", 2.1, 3.6),
+            (" Yeah,", 3.7, 4.4), (" more", 4.4, 4.6), (" data.", 4.6, 5.0),
+        ])
+        let segments = [
+            MeetingSpeakerSegment(speakerKey: "A", start: 0, end: 2.3),
+            MeetingSpeakerSegment(speakerKey: "B", start: 3.85, end: 5.2),
+        ]
+        let turns = MeetingAligner.turns(words: w, segments: segments)
+        XCTAssertEqual(turns.map(\.text), ["dirt simple, um, study.", "Yeah, more data."])
+    }
+
+    func testRealTurnChangesAreKept() {
+        // A clean change after a sentence end, and a reply that starts
+        // mid-sentence but well clear of the previous speaker, stay put.
+        let w = words([
+            (" Ready?", 0.0, 0.5), (" Yes.", 0.75, 1.2),
+            (" So", 1.4, 1.6), (" we", 1.6, 1.8),
+            (" Wait,", 3.0, 3.3), (" no.", 3.3, 3.6),
+        ])
+        let segments = [
+            MeetingSpeakerSegment(speakerKey: "A", start: 0, end: 0.6),
+            MeetingSpeakerSegment(speakerKey: "B", start: 0.7, end: 1.25),
+            MeetingSpeakerSegment(speakerKey: "A", start: 1.3, end: 1.9),
+            MeetingSpeakerSegment(speakerKey: "B", start: 2.9, end: 3.8),
+        ]
+        XCTAssertEqual(
+            MeetingAligner.turns(words: w, segments: segments).map(\.speakerKey),
+            ["A", "B", "A", "B"]
+        )
+    }
+
     func testLongPauseStartsNewParagraph() {
         let w = words([(" first.", 0, 1), (" second.", 10, 11)])
         let segments = [MeetingSpeakerSegment(speakerKey: "A", start: 0, end: 12)]
