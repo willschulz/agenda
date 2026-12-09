@@ -13,6 +13,9 @@ import Foundation
 //       writes the transcript and artifacts to the job's paths.
 //   agenda-meeting-helper enroll <clip> <name> <profile-out.json>
 //       Makes a voice profile from a clip of one person talking.
+//   agenda-meeting-helper combine <job.json>
+//       Combines recordings of one meeting (MeetingCombineJob) into one
+//       transcript, settling what it can from the recordings.
 //
 // The helper never downloads anything. Speaker separation runs only when
 // the speaker models are already on this Mac (in Application Support/
@@ -138,6 +141,35 @@ case "process":
             .encode(MeetingCloudRecord.Payload(transcript: transcript, markdown: markdown))
             .write(to: URL(fileURLWithPath: job.outputPath), options: .atomic)
         emit(MeetingHelperEvent(kind: "done", message: "\(transcript.wordCount) words, \(transcript.speakers.count) speaker(s)"))
+    } catch {
+        fail(error.localizedDescription)
+    }
+
+case "combine":
+    // Several recordings of one meeting -> one combined transcript, with
+    // what the recordings couldn't settle marked as open questions.
+    guard arguments.count == 1 else { fail("usage: combine <job.json>", code: 2) }
+    do {
+        let job = try MeetingCloudRecord.decoder().decode(
+            MeetingCombineJob.self,
+            from: Data(contentsOf: URL(fileURLWithPath: arguments[0]))
+        )
+        guard job.recordings.count >= 2 else { fail("combine needs at least two recordings") }
+        emit(MeetingHelperEvent(kind: "progress", stage: "Lining up recordings", fraction: 0))
+        let loaded = try MeetingCombineLoader.load(job)
+        emit(MeetingHelperEvent(kind: "progress", stage: "Comparing transcripts", fraction: 0.5))
+        var combined = MeetingCombiner.combine(
+            loaded.inputs, title: job.title, offsets: loaded.offsets, offsetSources: loaded.offsetSources
+        )
+        combined.warnings = loaded.warnings + combined.warnings
+        try MeetingCloudRecord.encoder().encode(combined).write(to: URL(fileURLWithPath: job.outputPath), options: .atomic)
+        try MeetingCombinedMarkdown.render(combined).write(
+            to: URL(fileURLWithPath: job.markdownPath), atomically: true, encoding: .utf8
+        )
+        emit(MeetingHelperEvent(
+            kind: "done",
+            message: "\(combined.passages.count) disagreement(s), \(combined.openPassages.count) open"
+        ))
     } catch {
         fail(error.localizedDescription)
     }

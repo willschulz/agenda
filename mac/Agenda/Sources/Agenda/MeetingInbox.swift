@@ -97,6 +97,11 @@ actor MeetingInbox {
                 }
                 if !changes.moreComing || !allFiled { break }
             }
+            if filedCount > 0 {
+                // A meeting from the iPhone may have been recorded on this
+                // Mac (or another device) too.
+                await MeetingRecorderController.shared.checkCombines()
+            }
             lastMessage = filedCount > 0
                 ? "Filed \(filedCount) meeting(s)"
                 : (allFiled ? "Up to date" : "Some meetings could not be filed yet")

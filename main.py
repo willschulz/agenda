@@ -3206,6 +3206,33 @@ async def backfill_meetings_endpoint():
 
 # --- Reading and tagging ----------------------------------------------------
 
+# --- Combined recordings ------------------------------------------------------
+# A meeting recorded on several devices (joined, or just overlapping) is
+# combined on the Mac by its meeting helper: the app asks which groups need
+# it, runs the helper, and stores the result here.
+
+
+@app.get("/api/meeting-combines/pending")
+async def pending_meeting_combines():
+    """Groups of recordings of one meeting with no up-to-date combined transcript."""
+    return {"groups": meeting_store.pending_combines(db.get_conn())}
+
+
+class MeetingCombineResult(BaseModel):
+    stamp: str = Field(..., max_length=100)
+    combined: dict[str, Any]
+    markdown: str = Field(..., max_length=5_000_000)
+
+
+@app.put("/api/meeting-combines/{key}")
+async def save_meeting_combine(key: str, payload: MeetingCombineResult):
+    """Store the combined transcript for a group (``key`` from pending)."""
+    if not meeting_store.save_combined(db.get_conn(), key, payload.stamp, payload.combined, payload.markdown):
+        raise HTTPException(status_code=409, detail="those recordings are no longer one group")
+    _notify_change()
+    return {"ok": True}
+
+
 @app.get("/api/meetings")
 async def list_meetings(
     project_id: Optional[int] = None,
@@ -3230,8 +3257,14 @@ async def list_meetings(
 
 @app.get("/api/meetings/{meeting_id}")
 async def get_meeting(meeting_id: int):
-    """One meeting with its transcript, notes, chat, files, tags and review."""
-    return _meeting_or_404(db.get_conn(), meeting_id)
+    """One meeting with its transcript, notes, chat, files, tags and review,
+    plus the combined transcript when it was recorded on several devices."""
+    conn = db.get_conn()
+    meeting = _meeting_or_404(conn, meeting_id)
+    combined = meeting_store.combined_for(conn, meeting_id)
+    if combined is not None:
+        meeting["combined"] = combined
+    return meeting
 
 
 class MeetingReview(BaseModel):

@@ -56,6 +56,7 @@ final class MeetingRecorderController: ObservableObject {
     private var timer: Timer?
     private var localAPI: URL?
     private var queueRunning = false
+    private let combines = MeetingCombineQueue()
     private var cloud: MeetingSessionCloud?
     private var heartbeat: Timer?
     private var watchTask: Task<Void, Never>?
@@ -101,6 +102,13 @@ final class MeetingRecorderController: ObservableObject {
             speakerModelsInstalled = await MeetingHelperRunner.status()?.speakerModels
         }
         startQueue()
+        combines.configure(localAPI: localAPI)
+    }
+
+    /// Combines recordings of one meeting made on several devices, if any
+    /// are waiting.
+    func checkCombines() {
+        combines.check()
     }
 
     // MARK: Projects
@@ -313,6 +321,8 @@ final class MeetingRecorderController: ObservableObject {
             // The filed folder now holds the audio.
             try? FileManager.default.removeItem(at: wav)
             try? FileManager.default.removeItem(at: compressed)
+            // Another device may have recorded this meeting too.
+            combines.check()
         } catch {
             recording.state = .failed
             recording.problem = error.localizedDescription

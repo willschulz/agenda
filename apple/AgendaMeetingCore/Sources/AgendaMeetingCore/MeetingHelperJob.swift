@@ -89,3 +89,39 @@ public struct MeetingHelperEvent: Codable, Sendable, Equatable {
         self.message = message
     }
 }
+
+/// What `agenda-meeting-helper combine` reads: the recordings of one
+/// meeting, as filed (written by Agenda's local server).
+public struct MeetingCombineJob: Codable, Sendable {
+    public struct Recording: Codable, Sendable {
+        public var recordingID: String
+        /// "iPhone", "Mac", ...
+        public var device: String
+        /// The filed `meeting.json` (or a payload holding `transcript`).
+        public var transcriptPath: String
+        /// `artifacts.json` with the recognizer's word timings, if kept.
+        public var artifactsPath: String?
+        public var audioPath: String?
+
+        public init(recordingID: String, device: String, transcriptPath: String, artifactsPath: String? = nil, audioPath: String? = nil) {
+            self.recordingID = recordingID
+            self.device = device
+            self.transcriptPath = transcriptPath
+            self.artifactsPath = artifactsPath
+            self.audioPath = audioPath
+        }
+    }
+
+    public var title: String
+    public var recordings: [Recording]
+    /// Where to write `MeetingCombined` (JSON) and its Markdown.
+    public var outputPath: String
+    public var markdownPath: String
+
+    public init(title: String, recordings: [Recording], outputPath: String, markdownPath: String) {
+        self.title = title
+        self.recordings = recordings
+        self.outputPath = outputPath
+        self.markdownPath = markdownPath
+    }
+}

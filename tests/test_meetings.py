@@ -213,6 +213,57 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await main.get_meeting(ids[1]))["overlaps"], [ids[0]])
         self.assertEqual((await main.get_meeting(ids[2]))["overlaps"], [])
 
+    async def test_recordings_of_one_meeting_are_combined_once(self):
+        phone = _transcript(title="Weekly sync")
+        mac = _transcript(title="Weekly sync", started="2026-03-04T15:30:05Z")
+        ids = []
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            for external, source, transcript in (("p-1", "iphone", phone), ("m-1", "mac", mac)):
+                result = await main.import_meeting(main.MeetingImport(
+                    meeting_id=external, source=source, revision=1, markdown="# x", transcript=transcript,
+                ))
+                ids.append(result["meeting_id"])
+            await self._drain()
+        groups = (await main.pending_meeting_combines())["groups"]
+        self.assertEqual(len(groups), 1)
+        group = groups[0]
+        self.assertEqual(group["meeting_ids"], sorted(ids))
+        self.assertEqual({r["device"] for r in group["recordings"]}, {"iPhone", "Mac"})
+        self.assertTrue(all(Path(r["meeting_json"]).is_file() for r in group["recordings"]))
+        self.assertNotIn("combined", await main.get_meeting(ids[0]))
+
+        combined = {
+            "recordings": [{"recordingID": "p-1", "device": "iPhone", "primary": True}],
+            "agreement": 0.9,
+            "passages": [
+                {"id": "P1", "start": 12.0, "speakerKey": "S1", "status": "open",
+                 "readings": [{"device": "iPhone", "text": "cross"}, {"device": "Mac", "text": "crossed"}]},
+                {"id": "P2", "start": 20.0, "speakerKey": "S1", "status": "settled", "readings": []},
+            ],
+        }
+        await main.save_meeting_combine(group["key"], main.MeetingCombineResult(
+            stamp=group["stamp"], combined=combined, markdown="# Weekly sync (combined)",
+        ))
+        self.assertEqual((await main.pending_meeting_combines())["groups"], [])
+        shown = (await main.get_meeting(ids[1]))["combined"]
+        self.assertEqual(shown["primary_meeting_id"], ids[0])
+        self.assertTrue(shown["current"])
+        self.assertEqual(shown["settled"], 1)
+        self.assertEqual(shown["open_questions"][0]["readings"], {"iPhone": "cross", "Mac": "crossed"})
+
+        # Filing a recording again makes the combined transcript stale.
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            await main.import_meeting(main.MeetingImport(
+                meeting_id="m-1", source="mac", revision=2, markdown="# y", transcript=mac,
+            ))
+            await self._drain()
+        self.assertEqual(len((await main.pending_meeting_combines())["groups"]), 1)
+        self.assertFalse((await main.get_meeting(ids[0]))["combined"]["current"])
+        with self.assertRaises(main.HTTPException):
+            await main.save_meeting_combine("999,1000", main.MeetingCombineResult(
+                stamp="x", combined={}, markdown="",
+            ))
+
     async def test_unknown_project_is_stored_untagged(self):
         body = main.MeetingImport(
             meeting_id="m-9", project_stable_id="not-a-project", revision=1,
