@@ -111,7 +111,11 @@ tracked work that agents can start on. Work in these steps, in order.
      may confirm, change or reverse.
 
 2. Fix the transcript before anything else uses it.
-   Build a glossary from the projects (people's names, datasets, tools,
+   Start from known_corrections in get_meeting: fixes earlier reviews made
+   whose wrong form appears here again. Apply the ones that fit this
+   meeting's context (drop the trailing "(… here; fixed in M…)"); skip any
+   where the wrong form is a real word used correctly here. Then build a
+   glossary from the projects (people's names, datasets, tools,
    terms in northstars, notes and todos) and the participant list. Find
    likely mis-transcriptions: names, jargon, acronyms, numbers. Apply the
    obvious ones now with correct_meeting_transcript ("wrong => right"; the
@@ -833,6 +837,12 @@ class Agenda:
                 }
             if m.get("corrections_applied"):
                 out["corrections_applied"] = m["corrections_applied"]
+            if m.get("known_corrections"):
+                # Earlier reviews fixed these; the same mishearings are here.
+                out["known_corrections"] = [
+                    f"{k['from']} => {k['to']} ({k['count']}× here; fixed in M{k['meeting_id']})"
+                    for k in m["known_corrections"]
+                ]
             if m.get("bookmarks"):
                 # Moments the user flagged while recording ({at, seconds, label}).
                 out["bookmarks"] = m["bookmarks"]
@@ -1170,7 +1180,7 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "get_meeting",
         "description": (
             "One meeting in full: participants, project tags and suggestions, review, notes, chat, "
-            "bookmarks the user set while recording, "
+            "bookmarks the user set while recording, known_corrections (fixes earlier reviews made that apply again), "
             "and the transcript ('[h:mm:ss] Speaker: text' lines). Long transcripts come in pages: "
             "call again with transcript_offset = transcript_next_offset until it's absent."
         ),

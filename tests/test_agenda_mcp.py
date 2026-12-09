@@ -267,6 +267,12 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertTrue(is_error)
         self.assertIn("wrong => right", msg)
         self.ok("record_meeting_review", meeting_id=mid, summary="Data handoff.")  # leave none unreviewed
+        # A later meeting with the same mishearing gets it as a suggestion.
+        later = self._meeting("[0:00:02] Sam: jordyn again.")
+        got = self.ok("get_meeting", meeting_id=later)
+        self.assertEqual(got["known_corrections"], [f"Jordyn => Jordan (1× here; fixed in M{mid})"])
+        self.assertIn("known_corrections", self.ok("start_meeting_review", meeting_id=later)["workflow"])
+        self.ok("record_meeting_review", meeting_id=later, summary="Again.")
 
     def test_update_project_context_needs_approval_and_appends(self):
         is_error, text = self.call("update_project_context", project_id=self.pid, user_approval=" ",

@@ -125,6 +125,32 @@ class MeetingAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Jordyn said the compost tee", original["transcript"])
         self.assertEqual(original["notes_text"], "Notes: ask Jordyn.")
 
+    def test_corrections_do_not_count_text_already_right(self):
+        mid = self._meeting(transcript="[0:00:01] Alex: OpenAlex and Openalex.")
+        results = meeting_store.apply_corrections(self.conn, mid, [{"from": "Openalex", "to": "OpenAlex"}])
+        self.assertEqual(results[0]["count"], 1)
+        self.assertEqual(meeting_store.get(self.conn, mid)["corrections_applied"], ["Openalex → OpenAlex (1×)"])
+
+    def test_known_corrections_suggest_earlier_fixes(self):
+        old = self._meeting(transcript="[0:00:01] Alex: Jordyn ran the Yuga survey. mythology.")
+        meeting_store.apply_corrections(self.conn, old, [
+            {"from": "Jordyn", "to": "Jordan"},
+            {"from": "Yuga", "to": "YouGov"},
+            {"from": "mythology", "to": "methodology"},  # ordinary word: never suggested
+            {"from": "Blue Sky", "to": "Bluesky"},
+        ])
+        new = self._meeting(
+            started="2026-03-05T10:00:00-05:00",
+            transcript="[0:00:02] Sam: jordyn and Jordan saw yuga data. Our mythology. Bluesky.",
+        )
+        got = meeting_store.get(self.conn, new)["known_corrections"]
+        self.assertEqual(
+            sorted((k["from"], k["to"], k["count"], k["meeting_id"]) for k in got),
+            [("Jordyn", "Jordan", 1, old), ("Yuga", "YouGov", 1, old)],
+        )
+        # A meeting never suggests its own fixes back to itself.
+        self.assertEqual(meeting_store.get(self.conn, old)["known_corrections"], [])
+
     async def test_corrections_endpoint(self):
         mid = self._meeting(transcript="[0:00:01] Sam: Green House data.")
         out = await main.correct_meeting(mid, main.MeetingCorrections(replacements=[
