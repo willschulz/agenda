@@ -497,6 +497,13 @@
   #record-meeting-btn.recording,
   #record-meeting-btn.recording:hover { color: #d43c2f; }
   #record-meeting-btn.recording svg rect { fill: currentColor; }
+  /* Another device is recording a meeting this Mac can join. */
+  #record-meeting-btn { position: relative; }
+  #record-meeting-btn.joinable::after {
+    content: ''; position: absolute; top: 1px; right: 1px;
+    width: 9px; height: 9px; border-radius: 50%;
+    background: #d43c2f; border: 2px solid var(--bg-elevated);
+  }
 
   /* ---- Search pane ---- */
   #search-pane {
@@ -4278,12 +4285,19 @@ async function renderMeetingsList() {
   if (!window.agendaCanRecordMeetings || !bridge) return;
   btn.hidden = false;
   btn.addEventListener('click', () => bridge.postMessage('open'));
-  window.agendaSetRecording = (on) => {
-    btn.classList.toggle('recording', !!on);
-    const label = on ? 'Recording: show the recorder' : 'Record a meeting (⇧⌘R)';
+  let recording = false;
+  let joinFrom = null;
+  const update = () => {
+    btn.classList.toggle('recording', recording);
+    btn.classList.toggle('joinable', !recording && !!joinFrom);
+    const label = recording ? 'Recording: show the recorder'
+      : joinFrom ? `Recording on ${joinFrom}: click to join`
+      : 'Record a meeting (⇧⌘R)';
     btn.title = label;
     btn.setAttribute('aria-label', label);
   };
+  window.agendaSetRecording = (on) => { recording = !!on; update(); };
+  window.agendaSetJoinable = (name) => { joinFrom = name || null; update(); };
   bridge.postMessage('state');
 })();
 

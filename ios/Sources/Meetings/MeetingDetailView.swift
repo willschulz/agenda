@@ -408,7 +408,7 @@ struct MeetingTurnRow: View {
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(AgendaPalette.faint)
                 if bookmarked {
-                    Image(systemName: "star.fill")
+                    Image(systemName: "bookmark.fill")
                         .font(.caption2)
                         .foregroundStyle(AgendaPalette.review)
                 }

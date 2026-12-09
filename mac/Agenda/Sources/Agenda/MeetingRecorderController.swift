@@ -29,6 +29,8 @@ final class MeetingRecorderController: ObservableObject {
     @Published private(set) var recorderState: RecorderState = .idle
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var level: Double = 0
+    /// Recent levels, drawn as a scrolling waveform (as on the iPhone).
+    @Published private(set) var history = MeetingLevelHistory()
     @Published private(set) var current: MacRecording?
     @Published private(set) var recordings: [MacRecording] = []
     @Published private(set) var progress: [String: String] = [:]
@@ -86,6 +88,9 @@ final class MeetingRecorderController: ObservableObject {
         if cloud == nil, !AgendaRuntime.isSandbox, LocalServerController.hasAgendaCloudKitEntitlement() {
             cloud = MeetingSessionCloud(containerIdentifier: agendaCloudContainerIdentifier)
             Task { await syncVoiceProfile() }
+            // Watch while Agenda runs, so the board's record button can
+            // offer Join without the recorder window being open.
+            watchForOtherDevices(true)
         }
         for var recording in recordings where recording.state == .recording || recording.state == .processing {
             guard current?.id != recording.id else { continue }
@@ -136,6 +141,7 @@ final class MeetingRecorderController: ObservableObject {
     func startRecording(joining: MeetingLiveSession? = nil) async {
         guard recorderState == .idle else { return }
         problem = nil
+        joinable = []
         guard isSupported else {
             problem = "Recording meetings needs macOS 14 or later."
             return
@@ -234,6 +240,7 @@ final class MeetingRecorderController: ObservableObject {
         current = nil
         recorderState = .idle
         level = 0
+        history.reset()
         elapsed = 0
         draftTitle = ""
         startQueue()
@@ -242,6 +249,7 @@ final class MeetingRecorderController: ObservableObject {
     private func tick() {
         elapsed = microphone.currentTime > 0 ? microphone.currentTime : elapsed
         level = level * 0.6 + microphone.level() * 0.4
+        if recorderState == .recording { history.push(level) }
     }
 
     // MARK: Processing and filing
@@ -419,8 +427,8 @@ final class MeetingRecorderController: ObservableObject {
         }
     }
 
-    /// The recorder window calls this while it is open: every 15 s it looks
-    /// for recordings on other devices to join.
+    /// Every 15 s while anyone watches (Agenda itself while it runs, and
+    /// the recorder window), looks for recordings on other devices to join.
     func watchForOtherDevices(_ on: Bool) {
         watchers += on ? 1 : -1
         guard cloud != nil else { return }

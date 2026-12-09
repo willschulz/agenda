@@ -1,3 +1,4 @@
+import AgendaMeetingCore
 import AVFoundation
 import Foundation
 import UIKit
@@ -27,6 +28,8 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
     @Published private(set) var elapsed: TimeInterval = 0
     /// 0...1, smoothed, for the level meter.
     @Published private(set) var level: Double = 0
+    /// Recent levels, drawn as a scrolling waveform.
+    @Published private(set) var history = MeetingLevelHistory()
     @Published private(set) var lastProblem: String?
 
     private var recorder: AVAudioRecorder?
@@ -106,6 +109,7 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         state = .idle
         level = 0
+        history.reset()
         let final = max(duration, elapsed)
         elapsed = 0
         return final
@@ -124,6 +128,7 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
             // -55 dB → 0, -10 dB → 1.
             let target = min(1, max(0, (power + 55) / 45))
             level = level * 0.6 + target * 0.4
+            history.push(level)
         } else {
             level *= 0.7
         }

@@ -89,11 +89,21 @@ final class MeetingDeviceLink: ObservableObject {
 
     /// While the Meetings screen is open, look every 15 s for recordings
     /// to join.
+    private var watchers = 0
+
+    /// Looks for recordings on other devices to join every 15 s while
+    /// anyone watches: the app while it's open, and the Meetings screen.
     func watch(_ on: Bool) {
-        watchTask?.cancel()
-        watchTask = nil
-        guard on, isEnabled else {
+        watchers = max(0, watchers + (on ? 1 : -1))
+        guard watchers > 0, isEnabled else {
+            watchTask?.cancel()
+            watchTask = nil
             joinable = []
+            return
+        }
+        guard watchTask == nil else {
+            // Already watching; look now (the Meetings screen just opened).
+            Task { await refresh() }
             return
         }
         watchTask = Task { [weak self] in
@@ -105,7 +115,11 @@ final class MeetingDeviceLink: ObservableObject {
     }
 
     func refresh() async {
-        guard isEnabled, announced == nil else { return }
+        guard isEnabled, announced == nil else {
+            // Recording here: nothing to join.
+            joinable = []
+            return
+        }
         let list = (try? await cloud.liveSessions()) ?? []
         joinable = MeetingLiveSessions.joinable(list, excludingDevice: deviceID)
     }

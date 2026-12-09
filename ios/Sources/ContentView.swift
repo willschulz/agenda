@@ -200,6 +200,7 @@ extension ContentView {
 
 struct AgendaTopBar: View {
     @EnvironmentObject private var sync: MobileSyncController
+    @EnvironmentObject private var meetings: MeetingLibrary
     /// Finished work by day, for the progress dots that lead the bar (in
     /// place of a title, as the Mac's header has its dots).
     let history: AgendaProgressHistory
@@ -212,8 +213,9 @@ struct AgendaTopBar: View {
             Button(action: showMeetings) {
                 Image(systemName: "waveform.and.mic")
                     .agendaRoundButton()
+                    .overlay(alignment: .topTrailing) { MeetingJoinDot(link: meetings.link) }
             }
-            .accessibilityLabel("Meetings")
+            .accessibilityLabel(meetings.link.joinable.isEmpty ? "Meetings" : "Meetings: a recording to join")
             .accessibilityIdentifier("open-meetings")
             Menu {
                 Section(sync.status) {

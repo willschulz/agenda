@@ -124,9 +124,9 @@ struct MeetingRecorderView: View {
                 Text(Self.clock(controller.elapsed))
                     .font(.system(.title2, design: .monospaced))
             }
-            ProgressView(value: controller.level)
-                .progressViewStyle(.linear)
-                .tint(.red)
+            MeetingWaveform(history: controller.history)
+                .frame(height: 40)
+                .accessibilityHidden(true)
             HStack {
                 if controller.recorderState == .recording {
                     Button { controller.pause() } label: { Label("Pause", systemImage: "pause.fill") }
@@ -281,7 +281,8 @@ extension Notification.Name {
 
 /// `window.webkit.messageHandlers.agendaRecordMeeting`: "open" shows the
 /// recorder window; "state" (sent when the page loads) re-sends whether a
-/// recording is running, so the button is red after a reload too.
+/// recording is running and whether one elsewhere can be joined, so the
+/// button shows both after a reload too.
 final class RecordMeetingBridge: NSObject, WKScriptMessageHandler {
     static let name = "agendaRecordMeeting"
 
@@ -293,8 +294,11 @@ final class RecordMeetingBridge: NSObject, WKScriptMessageHandler {
                 NSApp.activate(ignoringOtherApps: true)
                 NotificationCenter.default.post(name: .agendaOpenMeetingRecorder, object: nil)
             case "state":
-                let on = MeetingRecorderController.shared.recorderState != .idle
+                let controller = MeetingRecorderController.shared
+                let on = controller.recorderState != .idle
                 _ = try? await message.webView?.evaluateJavaScript("window.agendaSetRecording && window.agendaSetRecording(\(on))")
+                let name = controller.joinable.first.map { "\"\($0.deviceName.replacingOccurrences(of: "\"", with: ""))\"" } ?? "null"
+                _ = try? await message.webView?.evaluateJavaScript("window.agendaSetJoinable && window.agendaSetJoinable(\(name))")
             default:
                 break
             }
