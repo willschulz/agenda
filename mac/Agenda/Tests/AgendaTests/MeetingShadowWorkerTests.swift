@@ -161,6 +161,28 @@ final class MeetingShadowWorkerTests: XCTestCase {
         XCTAssertTrue(store.names.isEmpty)
     }
 
+    func testNothingIsWrittenWhileTheTrialIsOffAndClean() async throws {
+        let w = worker()
+        api.enabled = false
+        api.items = []
+        let first = await w.pass()
+        let second = await w.pass()
+        XCTAssertEqual(first + second, [])
+        XCTAssertTrue(api.reports.isEmpty)  // not even the capability report
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("shadows").path))
+        // On for a while (capability reported), then off again: silent.
+        api.enabled = true
+        await w.pass()
+        let sent = api.reports.count
+        XCTAssertGreaterThan(sent, 0)
+        api.enabled = false
+        try? FileManager.default.removeItem(at: root.appendingPathComponent("shadows"))
+        let off = await w.pass()
+        XCTAssertEqual(off, [])
+        XCTAssertEqual(api.reports.count, sent)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("shadows").path))
+    }
+
     func testABuildWithoutKeychainOnlySaysSoWhileTheTrialIsOn() async throws {
         let w = worker(.noKeychain)
         api.enabled = false

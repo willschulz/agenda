@@ -109,8 +109,9 @@ actor MeetingShadowWorker {
             return reports
         }
         guard let work = await api.work(device: device) else { return [] }
-        if work.items.isEmpty && !reportedCapability && !work.enabled {
-            // The trial is off and there's nothing to clean up: say nothing.
+        if work.items.isEmpty && !work.enabled {
+            // The trial is off and there's nothing to clean up: say nothing,
+            // write nothing (no folder, no report).
             return []
         }
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
