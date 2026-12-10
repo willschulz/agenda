@@ -182,7 +182,13 @@ public enum MeetingCloudRecord {
     public static func markShredded(_ record: CKRecord, at date: Date = Date()) {
         record[payloadKey] = nil
         record[audioKey] = nil
-        record[shadowPayloadKey] = nil
+        if record[shadowKeyNameKey] != nil {
+            // Only a record known to carry a shadow (fully fetched): writing
+            // a field the Production schema doesn't have yet would fail the
+            // whole strip. A record fetched with the plain fields keeps its
+            // sealed copy, which the key's destruction makes unreadable.
+            record[shadowPayloadKey] = nil
+        }
         record[audioFiledKey] = 1 as CKRecordValue
         record[fileErrorKey] = nil
         if record[shreddedAtKey] == nil {

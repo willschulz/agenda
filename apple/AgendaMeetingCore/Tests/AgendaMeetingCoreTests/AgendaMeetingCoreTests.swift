@@ -414,6 +414,8 @@ final class MeetingCloudRecordTests: XCTestCase {
         XCTAssertTrue(changed.isSuperset(of: [
             MeetingCloudRecord.payloadKey, MeetingCloudRecord.audioKey, MeetingCloudRecord.shreddedAtKey,
         ]), "changed keys: \(changed)")
+        // No shadow on it (the trial isn't on): the shadow field isn't written.
+        XCTAssertFalse(changed.contains(MeetingCloudRecord.shadowPayloadKey))
     }
 }
 
