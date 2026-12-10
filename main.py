@@ -42,6 +42,7 @@ import db
 import insights as native_insights
 import meetings
 import meeting_drop
+import meeting_shred
 import meeting_store
 import sync_recovery
 import sync_tombstones
@@ -870,6 +871,7 @@ async def lifespan(app: FastAPI):
     usage_task = asyncio.create_task(_run_usage_scan_loop())
     quota_task = asyncio.create_task(_run_quota_ingest_loop())
     video_task = asyncio.create_task(_run_video_expiry_loop())
+    shred_task = asyncio.create_task(_run_meeting_shred_loop())
     stale_running_task = asyncio.create_task(_run_stale_running_loop())
 
     async def _startup_backfill():
@@ -917,7 +919,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        for task in (backup_task, usage_task, quota_task, video_task, stale_running_task):
+        for task in (backup_task, usage_task, quota_task, video_task, shred_task, stale_running_task):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
@@ -3113,6 +3115,14 @@ async def import_meeting(payload: MeetingImport):
             "SELECT * FROM projects WHERE stable_uuid = ? AND sync_deleted_at IS NULL",
             (payload.project_stable_id,),
         ).fetchone()
+    shredded = meeting_shred.is_shredded_external(conn, payload.meeting_id)
+    if shredded is not None:
+        # Its raw content was shredded here: never write it again (an old
+        # device sending it again, or an iCloud record seen again). The Mac
+        # app strips the iCloud copy again.
+        meeting_shred.cloud_restrip(conn, payload.meeting_id)
+        return {"folder": "", "files": [], "created": False, "skipped": True, "shredded": True,
+                "meeting_id": shredded, "project_id": None}
     root = meetings.default_base()
     try:
         result = meetings.file_meeting(
@@ -3270,15 +3280,10 @@ async def finish_meeting_drop(drop_id: str):
     return {**meeting_store.get(conn, meeting_id, full=False), "files": len(files)}
 
 
-# --- Video: screen frames, then the video goes to the Trash ------------------
+# --- Video: screen frames, then the video is deleted --------------------------
 
 MEETING_FRAMES_TIMEOUT_SECONDS = 20 * 60
 VIDEO_CHECK_INTERVAL_SECONDS = 24 * 3600
-
-
-def _trash_dir() -> Path:
-    override = os.environ.get("AGENDA_TRASH_DIR")
-    return Path(override).expanduser() if override else Path.home() / ".Trash"
 
 
 async def _extract_meeting_frames(meeting_id: int) -> None:
@@ -3319,25 +3324,19 @@ async def _extract_meeting_frames(meeting_id: int) -> None:
 
 
 def _trash_video(meeting: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """Move the meeting's video to the Trash; returns the new video state."""
+    """Delete the meeting's video (for good: not to the Trash, where it
+    would stay until emptied); returns the new video state."""
     video = meeting.get("video") or {}
     path = Path(meeting["folder"] or "") / str(video.get("file") or "")
     stamp = now.replace(microsecond=0).isoformat()
     if not video.get("file") or not path.is_file():
-        return {"status": "missing", "trashed_at": None}
-    trash = _trash_dir()
-    trash.mkdir(parents=True, exist_ok=True)
-    target = trash / path.name
-    n = 2
-    while target.exists():
-        target = trash / f"{path.stem} {n}{path.suffix}"
-        n += 1
-    shutil.move(str(path), str(target))
-    return {"status": "trashed", "trashed_at": stamp}
+        return {"status": "missing", "deleted_at": None}
+    path.unlink()
+    return {"status": "deleted", "deleted_at": stamp}
 
 
 def expire_meeting_videos(now: Optional[datetime] = None) -> int:
-    """Move videos past their keep-until date to the Trash. Returns how many."""
+    """Delete videos past their keep-until date. Returns how many."""
     now = now or datetime.now(timezone.utc)
     conn = db.get_conn()
     moved = 0
@@ -3351,7 +3350,7 @@ def expire_meeting_videos(now: Optional[datetime] = None) -> int:
             log.warning("meeting M%s: could not trash video: %s", item["id"], exc)
             continue
         meeting_store.set_video(conn, item["id"], **state)
-        moved += state["status"] == "trashed"
+        moved += state["status"] == "deleted"
     if moved:
         _notify_change()
     return moved
@@ -3373,7 +3372,7 @@ class MeetingVideoAction(BaseModel):
 
 @app.post("/api/meetings/{meeting_id}/video")
 async def meeting_video(meeting_id: int, payload: MeetingVideoAction):
-    """Keep a meeting's video for good, or move it to the Trash now."""
+    """Keep a meeting's video for good, or delete it now."""
     conn = db.get_conn()
     meeting = _meeting_or_404(conn, meeting_id, full=False)
     if not meeting.get("video"):
@@ -3384,7 +3383,7 @@ async def meeting_video(meeting_id: int, payload: MeetingVideoAction):
         try:
             state = await asyncio.to_thread(_trash_video, meeting, datetime.now(timezone.utc))
         except OSError as exc:
-            raise HTTPException(status_code=507, detail=f"could not move the video to the Trash: {exc}")
+            raise HTTPException(status_code=507, detail=f"could not delete the video: {exc}")
         meeting_store.set_video(conn, meeting_id, **state)
     _notify_change()
     return meeting_store.get(conn, meeting_id, full=False)
@@ -3679,7 +3678,7 @@ async def delete_meeting(meeting_id: int):
 @app.post("/api/meetings/{meeting_id}/trash")
 async def trash_meeting(meeting_id: int):
     """Move a meeting to Agenda's trash: hidden everywhere, restorable for
-    30 days, then removed and its folder moved to the Trash."""
+    30 days, then its files and content are deleted for good."""
     conn = db.get_conn()
     if not meeting_store.trash(conn, meeting_id):
         raise HTTPException(status_code=404, detail="meeting not found")
@@ -3705,33 +3704,153 @@ async def meeting_trash():
 
 
 def purge_trashed_meetings(now: Optional[datetime] = None) -> int:
-    """Meetings trashed more than 30 days ago: move their folder (only one
-    inside Agenda's meetings folder) to the Trash, then remove them from
-    Agenda so they aren't imported again. Returns how many."""
+    """Meetings trashed more than 30 days ago: delete their files for good
+    (only a folder inside Agenda's meetings folder; not to the Trash) and
+    their content and review, through the shredder. A hidden tombstone row
+    stays, so neither the folder backfill nor an iPhone sending the meeting
+    again brings it back, and its iCloud copy gets stripped. Returns how
+    many."""
     conn = db.get_conn()
-    base = meetings.default_base().resolve()
     removed = 0
     for item in meeting_store.trash_due(conn, now):
-        folder = Path(item["folder"] or "")
         try:
-            inside = folder.is_dir() and folder.resolve().is_relative_to(base) and folder.resolve() != base
-            if inside:
-                trash = _trash_dir()
-                trash.mkdir(parents=True, exist_ok=True)
-                target = trash / folder.name
-                n = 2
-                while target.exists():
-                    target = trash / f"{folder.name} {n}"
-                    n += 1
-                shutil.move(str(folder), str(target))
-        except OSError as exc:
-            log.warning("meeting M%s: could not move its folder to the Trash: %s", item["id"], exc)
+            meeting_shred.shred(
+                conn, item["id"], reason="trash", forget_review=True, **_shred_paths(),
+                now=now.astimezone(timezone.utc) if now else None,
+            )
+        except meeting_shred.ShredError as exc:
+            log.warning("meeting M%s: could not delete its files: %s", item["id"], exc)
             continue
-        meeting_store.delete(conn, item["id"])
         removed += 1
     if removed:
         _notify_change()
     return removed
+
+
+# --- Shredding raw meeting content after review ----------------------------
+# See meeting_shred.py. Off until the user turns it on (after a preview).
+
+MEETING_SHRED_INTERVAL_SECONDS = 3600
+
+
+def _shred_paths() -> dict[str, Path]:
+    return {
+        "meetings_base": meetings.default_base(),
+        "recordings_dir": meeting_shred.default_recordings_dir(db.DB_PATH),
+    }
+
+
+def _apply_backup_exclusions(enabled: bool) -> list[str]:
+    paths = _shred_paths()
+    return meeting_shred.set_time_machine_exclusions(
+        meeting_shred.backup_exclusions(paths["meetings_base"], paths["recordings_dir"], db.DB_PATH),
+        exclude=enabled,
+    )
+
+
+def shred_due_meetings(now: Optional[datetime] = None) -> list[int]:
+    conn = db.get_conn()
+    done = meeting_shred.run_due(conn, now=now, log=log, **_shred_paths())
+    if done:
+        log.info("shredded the raw content of %d meeting(s): %s", len(done), done)
+        _notify_change()
+    return done
+
+
+async def _run_meeting_shred_loop() -> None:
+    try:
+        if meeting_shred.settings(db.get_conn())["enabled"]:
+            await asyncio.to_thread(_apply_backup_exclusions, True)
+    except Exception:
+        log.exception("meeting backup exclusions failed")
+    while True:
+        try:
+            await asyncio.to_thread(shred_due_meetings)
+        except Exception:
+            log.exception("meeting shred check failed")
+        await asyncio.sleep(MEETING_SHRED_INTERVAL_SECONDS)
+
+
+class MeetingShredSettings(BaseModel):
+    enabled: Optional[bool] = None
+    days_after_review: Optional[int] = Field(None, ge=0, le=meeting_shred.MAX_DAYS)
+
+
+@app.get("/api/meeting-shred/settings")
+async def meeting_shred_settings():
+    """Whether raw meeting content is shredded, and after how many days."""
+    return {
+        **meeting_shred.settings(db.get_conn()),
+        "unreviewed_min_days": meeting_shred.UNREVIEWED_MIN_DAYS,
+        "grace_hours": meeting_shred.ARMING_GRACE_HOURS,
+    }
+
+
+@app.patch("/api/meeting-shred/settings")
+async def update_meeting_shred_settings(payload: MeetingShredSettings):
+    """Change shredding. Turning it on, or shortening the days, starts a
+    grace period (nothing goes for ARMING_GRACE_HOURS)."""
+    conn = db.get_conn()
+    before = meeting_shred.settings(conn)["enabled"]
+    try:
+        out = meeting_shred.update_settings(conn, payload.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if out["enabled"] != before:
+        await asyncio.to_thread(_apply_backup_exclusions, out["enabled"])
+    _notify_change()
+    return {**out, "unreviewed_min_days": meeting_shred.UNREVIEWED_MIN_DAYS,
+            "grace_hours": meeting_shred.ARMING_GRACE_HOURS}
+
+
+@app.get("/api/meeting-shred/preview")
+async def meeting_shred_preview(enabled: Optional[bool] = None, days_after_review: Optional[int] = None):
+    """The dry run: every meeting with the date its raw content would be
+    shredded under the current settings, or under the ones given (nothing
+    is changed)."""
+    conn = db.get_conn()
+    current = meeting_shred.settings(conn)
+    try:
+        policy = meeting_shred.proposed(current, {"enabled": enabled, "days_after_review": days_after_review})
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    items = [i for i in meeting_shred.plan(conn, policy=policy) if not (i["trashed"] and i["status"] == "shredded")]
+    return {"settings": policy, "meetings": items}
+
+
+class MeetingShredNow(BaseModel):
+    confirm: bool = False
+
+
+@app.post("/api/meetings/{meeting_id}/shred")
+async def shred_meeting_now(meeting_id: int, payload: MeetingShredNow):
+    """Shred one meeting's raw content now (asks for confirm: true)."""
+    conn = db.get_conn()
+    _meeting_or_404(conn, meeting_id, full=False)
+    if not payload.confirm:
+        raise HTTPException(status_code=422, detail="shredding can't be undone: send confirm: true")
+    try:
+        await asyncio.to_thread(meeting_shred.shred, conn, meeting_id, reason="manual", **_shred_paths())
+    except meeting_shred.ShredError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))
+    _notify_change()
+    return meeting_store.get(conn, meeting_id, full=False)
+
+
+@app.get("/api/meeting-shred/cloud-pending")
+async def meeting_shred_cloud_pending():
+    """Shredded iPhone meetings whose iCloud copy still has to be stripped
+    (the Mac app's meeting inbox does it)."""
+    return {"meetings": meeting_shred.cloud_pending(db.get_conn())}
+
+
+class MeetingCloudStripped(BaseModel):
+    record_meeting_ids: list[str] = Field(..., max_length=500)
+
+
+@app.post("/api/meeting-shred/cloud-done")
+async def meeting_shred_cloud_done(payload: MeetingCloudStripped):
+    return {"updated": meeting_shred.cloud_done(db.get_conn(), payload.record_meeting_ids)}
 
 
 class MeetingTag(BaseModel):

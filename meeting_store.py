@@ -425,7 +425,7 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
     rows = {
         int(r["id"]): r for r in conn.execute(
             "SELECT id, title, started_at, duration_seconds, source, review_status FROM meetings "
-            "WHERE trashed_at IS NULL"
+            "WHERE trashed_at IS NULL AND shredded_at IS NULL"
         ).fetchall()
     }
     links = overlaps(conn)
@@ -504,7 +504,7 @@ def trashed(conn: sqlite3.Connection, now: Optional[datetime] = None) -> list[di
     out = []
     for r in conn.execute(
         "SELECT id, title, started_at, duration_seconds, source, trashed_at FROM meetings "
-        "WHERE trashed_at IS NOT NULL ORDER BY trashed_at DESC, id DESC"
+        "WHERE trashed_at IS NOT NULL AND shredded_at IS NULL ORDER BY trashed_at DESC, id DESC"
     ).fetchall():
         until = datetime.fromisoformat(r["trashed_at"]) + timedelta(days=TRASH_KEEP_DAYS)
         out.append({
@@ -527,7 +527,8 @@ def trash_due(conn: sqlite3.Connection, now: Optional[datetime] = None) -> list[
     return [
         {"id": int(r["id"]), "folder": r["folder"]}
         for r in conn.execute(
-            "SELECT id, folder FROM meetings WHERE trashed_at IS NOT NULL AND trashed_at <= ?",
+            "SELECT id, folder FROM meetings WHERE trashed_at IS NOT NULL AND shredded_at IS NULL "
+            "AND trashed_at <= ?",
             (cutoff,),
         ).fetchall()
     ]
@@ -629,6 +630,8 @@ def _row_to_dict(row: sqlite3.Row, tag_rows: list[dict[str, Any]], full: bool) -
         "projects": [t for t in tag_rows if t["status"] == "tagged"],
         "suggestions": [t for t in tag_rows if t["status"] == "suggested"],
         "has_transcript": bool(row["transcript"]),
+        "shredded_at": row["shredded_at"] if "shredded_at" in row.keys() else None,
+        "shred": _loads(row["shred_json"], {}) if "shred_json" in row.keys() else {},
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -879,7 +882,7 @@ def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = {
         int(r["id"]): r for r in conn.execute(
             "SELECT id, external_id, title, started_at, source, folder FROM meetings "
-            "WHERE trashed_at IS NULL AND source IN (%s)" % ",".join("?" * len(DEVICE_SOURCES)),
+            "WHERE trashed_at IS NULL AND shredded_at IS NULL AND source IN (%s)" % ",".join("?" * len(DEVICE_SOURCES)),
             tuple(DEVICE_SOURCES),
         ).fetchall()
     }
@@ -976,7 +979,7 @@ def pending_transcriptions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Dropped meetings with audio but no transcript, oldest first."""
     out = []
     for row in conn.execute(
-        "SELECT * FROM meetings WHERE source = 'files' AND trashed_at IS NULL "
+        "SELECT * FROM meetings WHERE source = 'files' AND trashed_at IS NULL AND shredded_at IS NULL "
         "AND COALESCE(transcript, '') = '' ORDER BY started_at, id"
     ).fetchall():
         folder = Path(row["folder"] or "")

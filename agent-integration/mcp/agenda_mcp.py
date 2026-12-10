@@ -839,6 +839,15 @@ class Agenda:
             out["discussed"] = m["discussed"]
         if m.get("dismissed"):
             out["not_about"] = [t["name"] for t in m["dismissed"]]
+        if m.get("shredded_at"):
+            # Its raw audio and transcript are gone: only the review is left.
+            out["shredded"] = (
+                f"Raw recording and transcript shredded on {m['shredded_at'][:10]}; "
+                "only the reviewed summary and lists remain."
+            )
+            labels = (m.get("shred") or {}).get("bookmark_labels") or []
+            if labels:
+                out["bookmark_labels"] = labels
         transcript = m.get("transcript") or ""
         combined = m.get("combined") or {}
         if combined.get("current") and combined.get("markdown"):

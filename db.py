@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
+import meeting_shred
 import meeting_store
 
 DB_PATH = Path(os.environ.get(
@@ -183,6 +184,9 @@ def create_backup(
         try:
             source.backup(destination)
             destination.execute("PRAGMA journal_mode = DELETE")
+            # With meeting shredding on, raw meeting content never enters
+            # a backup (meeting_shred.py).
+            meeting_shred.scrub_connection(destination)
             integrity = destination.execute("PRAGMA integrity_check").fetchone()
             if not integrity or integrity[0] != "ok":
                 raise sqlite3.DatabaseError(
@@ -1032,6 +1036,7 @@ def init_schema() -> None:
     _migrate_add_board_sort(conn)
     _migrate_add_todo_touched(conn)
     meeting_store.migrate(conn)
+    meeting_shred.migrate(conn)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 

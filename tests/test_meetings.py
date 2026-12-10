@@ -246,8 +246,13 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
             later = datetime.now(timezone.utc) + timedelta(days=31)
             self.assertEqual(main.purge_trashed_meetings(now=later), 1)
         self.assertFalse(folder.exists())
-        self.assertTrue((bin_dir / folder.name).is_dir())
+        self.assertFalse(bin_dir.exists())  # deleted for good, not moved to the Trash
         self.assertEqual((await main.meeting_trash())["meetings"], [])
+        # A hidden tombstone stays, so the meeting can't come back.
+        row = self.conn.execute("SELECT transcript, summary, shredded_at FROM meetings WHERE id = ?", (mid,)).fetchone()
+        self.assertEqual((row["transcript"], row["summary"]), ("", ""))
+        self.assertIsNotNone(row["shredded_at"])
+        self.assertEqual(main.backfill_meetings()["imported"], 0)
 
     async def test_meetings_to_review_list_each_meeting_once_with_a_prompt(self):
         ids = []
