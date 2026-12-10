@@ -460,11 +460,15 @@ def _note_digest(conn: sqlite3.Connection, row: sqlite3.Row, value: str) -> None
 def before_shred(conn: sqlite3.Connection, meeting_id: int, raw: meeting_shred.RawContent) -> None:
     """meeting_shred calls this just before deleting anything: remember
     what the plaintext was at the moment of shredding, so the shadow can be
-    checked against it afterwards (and its key then destroyed)."""
+    checked against it afterwards (and its key then destroyed).
+
+    Does nothing while the trial is off (its shadows are being discarded
+    anyway): hashing a meeting's files may take a while, and a shred must
+    not wait on the trial."""
+    if not settings(conn)["enabled"]:
+        return
     row = _row(conn, meeting_id)
     if row is None:
-        if not settings(conn)["enabled"]:
-            return
         meeting = conn.execute("SELECT * FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
         if meeting is None:
             return
@@ -514,9 +518,10 @@ def work(
     changed: seal ``members``; ``create_key`` says whether this device may
     make the key), ``verify`` (decrypt everything and report the digest),
     ``check_key`` (is the key there, is the shadow there), ``final`` (the
-    meeting was shredded: decrypt everything, report the digest, then
-    destroy), ``destroy`` / ``discard`` (delete key and shadow without a
-    check: after a final check, or when the meeting or the trial is gone).
+    meeting was shredded: decrypt everything and report the digest; keep
+    the key until that report is filed), ``destroy`` / ``discard`` (delete
+    key and shadow without a check: after a filed final check, or when the
+    meeting or the trial is gone).
     """
     now = now or _now()
     cfg = settings(conn)

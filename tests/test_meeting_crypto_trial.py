@@ -89,8 +89,8 @@ class FakeWorker:
                                                       "result": result, "digest": dig}, now))
             elif action == "final":
                 result, dig = self._open(key)
+                # Destroyed on the next pass, once this report is filed.
                 filed.append(trial.report(self.conn, {**base, "event": "final", "result": result, "digest": dig}, now))
-                self._destroy(key, base, now, filed)
             elif action in ("destroy", "discard"):
                 self._destroy(key, base, now, filed, item.get("reason"))
         return work, filed
@@ -251,6 +251,11 @@ class CryptoTrialTests(unittest.IsolatedAsyncioTestCase):
         work, filed = self.mac.run(T0 + timedelta(days=2, minutes=5))
         self.assertEqual([i["action"] for i in work["items"]], ["final"])
         self.assertEqual(filed[0], {"kind": "final_ok", "severity": "ok"})
+        # The key goes on the next pass, after the final check was filed (a
+        # lost report then can't turn into a false key_missing_at_shred).
+        self.assertIn(key, self.mac.keychain)
+        work, _ = self.mac.run(T0 + timedelta(days=2, minutes=20))
+        self.assertEqual([i["action"] for i in work["items"]], ["destroy"])
         self.assertNotIn(key, self.mac.keychain)
         self.assertNotIn(key, self.mac.shadows)
         row = trial._row(self.conn, mid)
@@ -285,6 +290,17 @@ class CryptoTrialTests(unittest.IsolatedAsyncioTestCase):
             "stale_at_shred": "coverage",
             "never_sealed_at_shred": "coverage",
         })
+
+    async def test_the_shred_hook_does_nothing_while_the_trial_is_off(self):
+        mid = await self._import()
+        trial.set_enabled(self.conn, True, T0)
+        self.mac.run(T0)
+        trial.set_enabled(self.conn, False, T0 + timedelta(hours=1))
+        with mock.patch.object(trial, "members_of", return_value=[]) as hashed:
+            self._shred(mid, T0 + timedelta(hours=2))
+        hashed.assert_not_called()
+        self.assertIsNotNone(meeting_store.get(self.conn, mid)["shredded_at"])
+        self.assertIsNone(trial._row(self.conn, mid)["final_digest"])
 
     async def test_a_failing_trial_hook_never_stops_a_shred(self):
         mid = await self._import()
