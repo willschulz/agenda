@@ -185,6 +185,16 @@ public struct MeetingProcessor: Sendable {
                     artifacts.diarization = refined
                 }
             }
+            // Short turns the diarizer folded into a neighbour's segment:
+            // re-check each sentence by its own voice.
+            if let diarization = artifacts.diarization, !artifacts.words.isEmpty,
+               let rechecked = try? await diarizer.recheckSentences(
+                   fileURL: request.audioURL,
+                   words: artifacts.words,
+                   diarization: diarization
+               ) {
+                artifacts.diarization = rechecked.diarization
+            }
         } catch {
             artifacts.diarization = nil
             artifacts.diarizationError = error.localizedDescription
