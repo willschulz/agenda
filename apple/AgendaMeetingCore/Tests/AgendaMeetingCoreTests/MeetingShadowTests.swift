@@ -51,6 +51,13 @@ final class MeetingShadowTests: XCTestCase {
         )
     }
 
+    /// The iPhone's key names never collide with the Mac's (`m-…`,
+    /// meeting_crypto_trial.key_name_for) for the same meeting.
+    func testIPhoneKeyNamesAreDistinctFromTheMacs() {
+        XCTAssertEqual(MeetingShadow.keyName(meetingID: "8F2A-11.x_y"), "p-8F2A-11.x_y")
+        XCTAssertEqual(MeetingShadow.keyName(meetingID: "a b/c"), "p-a_b_c")
+    }
+
     func testSealAndVerifyRoundTripIncludingMultiChunkAndEmptyMembers() throws {
         var big = Data(count: MeetingShadowFormat.chunkSize * 3 + 12345)
         big.withUnsafeMutableBytes { for i in 0..<$0.count { $0[i] = UInt8(truncatingIfNeeded: i * 31) } }

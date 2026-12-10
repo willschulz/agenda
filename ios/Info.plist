@@ -12,5 +12,9 @@
 		<string>fetch</string>
 		<string>remote-notification</string>
 	</array>
+	<key>AgendaMeetingKeyAccessGroup</key>
+	<string>NK3J94B5PX.com.willschulz.Agenda.meetingkeys</string>
+	<key>AgendaCloudKitEnvironment</key>
+	<string>$(AGENDA_CLOUDKIT_ENVIRONMENT)</string>
 </dict>
 </plist>

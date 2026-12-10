@@ -379,6 +379,41 @@ final class MeetingCloudRecordTests: XCTestCase {
         XCTAssertEqual(MeetingCloudRecord.filingStatus(record).shreddedAt, first)
     }
 
+    func testTheTrialSwitchRecordDefaultsToOff() {
+        XCTAssertFalse(MeetingCloudRecord.shredTrialEnabled(nil))
+        let record = CKRecord(recordType: MeetingCloudRecord.settingsRecordType,
+                              recordID: MeetingCloudRecord.settingsRecordID)
+        XCTAssertFalse(MeetingCloudRecord.shredTrialEnabled(record))
+        record[MeetingCloudRecord.shredTrialKey] = 1 as CKRecordValue
+        XCTAssertTrue(MeetingCloudRecord.shredTrialEnabled(record))
+        record[MeetingCloudRecord.shredTrialKey] = 0 as CKRecordValue
+        XCTAssertFalse(MeetingCloudRecord.shredTrialEnabled(record))
+        // Not a meeting: the Mac's inbox skips it.
+        XCTAssertNil(MeetingCloudRecord.inbound(record))
+    }
+
+    func testShadowFieldsTravelAndAreStrippedAtShred() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sealedURL = dir.appendingPathComponent("payload.sealed")
+        try Data("sealed".utf8).write(to: sealedURL)
+        let record = CKRecord(
+            recordType: MeetingCloudRecord.recordType,
+            recordID: MeetingCloudRecord.recordID(meetingID: "abc")
+        )
+        record[MeetingCloudRecord.meetingIDKey] = "abc" as CKRecordValue
+        MeetingCloudRecord.setShadow(record, sealedURL: sealedURL, keyName: "m-abc")
+        record[MeetingCloudRecord.shadowCheckKey] = #"{"result":"ok"}"# as CKRecordValue
+        let inbound = try XCTUnwrap(MeetingCloudRecord.inbound(record))
+        XCTAssertEqual(inbound.shadowPayloadURL, sealedURL)
+        XCTAssertEqual(inbound.shadowKeyName, "m-abc")
+        XCTAssertEqual(inbound.shadowCheck, #"{"result":"ok"}"#)
+        MeetingCloudRecord.markShredded(record)
+        XCTAssertNil(record[MeetingCloudRecord.shadowPayloadKey])
+        XCTAssertTrue(record.changedKeys().contains(MeetingCloudRecord.shadowPayloadKey))
+    }
+
     /// The Mac strips a record fetched with only the plain fields (so the
     /// assets aren't downloaded); clearing an asset it never fetched must
     /// still be sent to the server as a change.
@@ -392,6 +427,8 @@ final class MeetingCloudRecordTests: XCTestCase {
         XCTAssertTrue(changed.isSuperset(of: [
             MeetingCloudRecord.payloadKey, MeetingCloudRecord.audioKey, MeetingCloudRecord.shreddedAtKey,
         ]), "changed keys: \(changed)")
+        // No shadow on it (the trial isn't on): the shadow field isn't written.
+        XCTAssertFalse(changed.contains(MeetingCloudRecord.shadowPayloadKey))
     }
 }
 

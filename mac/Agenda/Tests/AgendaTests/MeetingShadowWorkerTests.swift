@@ -198,6 +198,28 @@ final class MeetingShadowWorkerTests: XCTestCase {
         XCTAssertTrue(store.names.isEmpty)
     }
 
+    /// The inbox's check of a payload an iPhone sealed under its own key.
+    func testOpeningAnIPhonesSealedPayload() throws {
+        let payload = Data(#"{"markdown":"synthetic"}"#.utf8)
+        let phoneKeys = MemoryMeetingKeyStore()
+        let key = try phoneKeys.createKey(named: "m-p-1")
+        let sealed = root.appendingPathComponent("payload.sealed")
+        try MeetingShadowFormat.seal(payload, key: key, keyName: "m-p-1", blob: "payload", to: sealed)
+
+        let macKeys = MemoryMeetingKeyStore()
+        // Not synced yet.
+        XCTAssertEqual(MeetingShadowInbox.check(sealed: sealed, keyName: "m-p-1", payload: payload, keys: macKeys).result,
+                       "key_missing")
+        // A key of the same name that isn't the iPhone's.
+        _ = try macKeys.createKey(named: "m-p-1")
+        XCTAssertEqual(MeetingShadowInbox.check(sealed: sealed, keyName: "m-p-1", payload: payload, keys: macKeys).result,
+                       "decrypt_failed")
+        // The iPhone's key arrived: opens, and must equal the readable payload.
+        XCTAssertEqual(MeetingShadowInbox.check(sealed: sealed, keyName: "m-p-1", payload: payload, keys: phoneKeys).result, "ok")
+        XCTAssertEqual(MeetingShadowInbox.check(sealed: sealed, keyName: "m-p-1", payload: Data("other".utf8), keys: phoneKeys).result,
+                       "mismatch")
+    }
+
     /// Against a real dev server (synthetic data only): set
     /// AGENDA_SHADOW_E2E_URL, e.g. http://127.0.0.1:8584, with the trial
     /// switched on. Skipped otherwise (and in CI).

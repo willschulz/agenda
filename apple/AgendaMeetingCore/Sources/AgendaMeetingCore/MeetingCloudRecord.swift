@@ -29,6 +29,23 @@ public enum MeetingCloudRecord {
         CKRecordZone.ID(zoneName: zoneName)
     }
 
+    // MARK: Settings the Mac shares with the iPhone
+
+    /// One small record in the zone, written by the Mac and never deleted:
+    /// whether the crypto-shredding trial is on (the iPhone can't see the
+    /// Mac's settings otherwise). No record means off. It is only written
+    /// once the trial has been switched on, so a database whose schema
+    /// lacks this record type is never asked to store one while it is off.
+    public static let settingsRecordType = "AgendaMeetingSettings"
+    public static let shredTrialKey = "shredTrial"
+    public static var settingsRecordID: CKRecord.ID {
+        CKRecord.ID(recordName: "settings", zoneID: zoneID)
+    }
+
+    public static func shredTrialEnabled(_ record: CKRecord?) -> Bool {
+        (record?[shredTrialKey] as? Int) == 1
+    }
+
     public static func recordID(meetingID: String) -> CKRecord.ID {
         CKRecord.ID(recordName: "meeting-\(meetingID)", zoneID: zoneID)
     }
@@ -58,6 +75,16 @@ public enum MeetingCloudRecord {
     /// When the Mac shredded the meeting's raw content (transcript and
     /// audio assets cleared). Set once; never cleared.
     public static let shreddedAtKey = "shreddedAt"
+    // Crypto-shredding trial (MeetingShadow). Written by the iPhone when it
+    // shares a keychain access group with the Mac: the payload sealed
+    // under the meeting's key, and that key's name. The readable payload
+    // and audio stay until the trial ends; these ride along so the Mac can
+    // check that the iPhone's key reached it and opens what was sealed.
+    public static let shadowPayloadKey = "shadowPayload"
+    public static let shadowKeyNameKey = "shadowKeyName"
+    /// The iPhone's latest check of its own shadow, as JSON
+    /// `{"at", "device", "result"}`; the Mac forwards it to the trial log.
+    public static let shadowCheckKey = "shadowCheck"
     /// The plain fields: enough to read filing status without downloading
     /// the assets.
     public static let statusKeys: [CKRecord.FieldKey] = [
@@ -127,6 +154,10 @@ public enum MeetingCloudRecord {
         public var audioExtension: String
         public var audioFiled: Bool
         public var shreddedAt: Date?
+        public var shadowPayloadURL: URL? = nil
+        public var shadowKeyName: String? = nil
+        public var shadowCheck: String? = nil
+        public var requestedAt: Date? = nil
 
         public var needsFiling: Bool { revision > filedRevision }
     }
@@ -147,8 +178,19 @@ public enum MeetingCloudRecord {
             audioURL: (record[audioKey] as? CKAsset)?.fileURL,
             audioExtension: record[audioExtensionKey] as? String ?? "m4a",
             audioFiled: record[audioFiledKey] as? Int == 1,
-            shreddedAt: record[shreddedAtKey] as? Date
+            shreddedAt: record[shreddedAtKey] as? Date,
+            shadowPayloadURL: (record[shadowPayloadKey] as? CKAsset)?.fileURL,
+            shadowKeyName: record[shadowKeyNameKey] as? String,
+            shadowCheck: record[shadowCheckKey] as? String,
+            requestedAt: record[requestedAtKey] as? Date
         )
+    }
+
+    /// Attaches the sealed payload (crypto-shredding trial). `sealedURL`
+    /// must stay on disk until the save finishes.
+    public static func setShadow(_ record: CKRecord, sealedURL: URL, keyName: String) {
+        record[shadowPayloadKey] = CKAsset(fileURL: sealedURL)
+        record[shadowKeyNameKey] = keyName as CKRecordValue
     }
 
     /// Strips a record whose meeting was shredded on the Mac: clears the
@@ -157,6 +199,13 @@ public enum MeetingCloudRecord {
     public static func markShredded(_ record: CKRecord, at date: Date = Date()) {
         record[payloadKey] = nil
         record[audioKey] = nil
+        if record[shadowKeyNameKey] != nil {
+            // Only a record known to carry a shadow (fully fetched): writing
+            // a field the Production schema doesn't have yet would fail the
+            // whole strip. A record fetched with the plain fields keeps its
+            // sealed copy, which the key's destruction makes unreadable.
+            record[shadowPayloadKey] = nil
+        }
         record[audioFiledKey] = 1 as CKRecordValue
         record[fileErrorKey] = nil
         if record[shreddedAtKey] == nil {
