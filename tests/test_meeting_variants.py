@@ -91,12 +91,24 @@ class PossibleCorrectionTests(unittest.TestCase):
         self.assertEqual([g["from"] for g in got], ["oskarine"])
 
     def test_nothing_without_earlier_corrections(self):
+        _, got = self._possible("[0:00:02] Sam: KTRAX and Oscar Ine.")
+        self.assertEqual(got, [])
         old = self._reviewed()
         # A meeting never gets its own corrections back.
         self.assertEqual(meeting_store.get(self.conn, old)["possible_corrections"], [])
-        self.conn.execute("UPDATE meetings SET review_json = '{}' WHERE id = ?", (old,))
+        # Nor a trashed meeting's.
+        meeting_store.trash(self.conn, old)
         _, got = self._possible("[0:00:02] Sam: KTRAX and Oscar Ine.")
         self.assertEqual(got, [])
+
+    def test_outlive_the_source_transcript(self):
+        old = self._reviewed()
+        self.conn.execute(
+            "UPDATE meetings SET transcript = '', transcript_original = NULL, review_json = '{}' WHERE id = ?",
+            (old,),
+        )
+        _, got = self._possible("[0:00:02] Sam: KTRAX and Oscar Ine.")
+        self.assertEqual(sorted(g["from"] for g in got), ["KTRAX", "Oscar Ine"])
 
     def test_reads_corrections_through_one_function(self):
         # The matching depends only on correction_pairs, so a glossary that

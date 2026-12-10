@@ -1361,7 +1361,8 @@ def refresh_suggestions(
 # are spellings in this meeting that look or sound like a term earlier
 # reviews corrected to (or like one of its known wrong forms). They are
 # lower-confidence than known_corrections: the reviewer confirms each in
-# context, and nothing is applied automatically.
+# context, and nothing is applied automatically. Like known_corrections they
+# come from the correction glossary, never from earlier transcripts.
 
 _SPAN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’&-]*")
 _SPEAKER_RE = re.compile(r"^\s*\[[0-9:.]+\]\s*[^:\n]{0,60}:\s*")
@@ -1382,23 +1383,22 @@ def correction_pairs(conn: sqlite3.Connection, meeting_id: int) -> list[dict[str
     """The corrections other meetings' reviews made, newest meeting first:
     ``{"from", "to", "count", "meeting_id"}``.
 
-    The one place possible_corrections reads corrections from, so a
-    separate glossary that outlives transcripts can back it without
-    changing the matching.
+    Read from ``meeting_glossary``, so they outlive the transcripts they came
+    from; corrections from trashed meetings are left out, as in
+    known_corrections. The one place possible_corrections reads them from.
     """
     rows = conn.execute(
-        "SELECT id, review_json FROM meetings WHERE id != ? AND trashed_at IS NULL "
-        "AND review_json LIKE '%corrections%' ORDER BY started_at DESC, id DESC",
+        "SELECT g.wrong, g.right, g.count, g.meeting_id FROM meeting_glossary g "
+        "LEFT JOIN meetings m ON m.id = g.meeting_id "
+        "WHERE g.meeting_id != ? AND m.trashed_at IS NULL "
+        "ORDER BY COALESCE(m.started_at, g.created_at) DESC, g.meeting_id DESC, g.created_at",
         (meeting_id,),
     ).fetchall()
-    out: list[dict[str, Any]] = []
-    for row in rows:
-        for item in _loads(row["review_json"], {}).get("corrections", []):
-            m = _CORRECTION_RE.match(str(item))
-            if m and m["src"].strip():
-                out.append({"from": m["src"].strip(), "to": m["dst"].strip(),
-                            "count": int(m["n"]), "meeting_id": int(row["id"])})
-    return out
+    return [
+        {"from": r["wrong"].strip(), "to": r["right"].strip(), "count": int(r["count"]),
+         "meeting_id": int(r["meeting_id"])}
+        for r in rows if r["wrong"].strip()
+    ]
 
 
 def _squash(text: str) -> str:
