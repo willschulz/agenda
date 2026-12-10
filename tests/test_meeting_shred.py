@@ -132,6 +132,23 @@ class MeetingShredTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan[mac]["shred_on"], plan[phone]["shred_on"])
         self.assertEqual(plan[mac]["reason"], "reviewed")
 
+    def test_review_clock_follows_the_groups_the_board_shows(self):
+        # A overlaps B, B overlaps C, A and C don't overlap: the board shows
+        # one meeting, reviewed through A, so C is on A's clock too.
+        a = meeting_store.create(self.conn, title="A", started_at="2026-03-04T10:00:00+00:00",
+                                 duration_seconds=3600, transcript="a")
+        b = meeting_store.create(self.conn, title="B", started_at="2026-03-04T10:20:00+00:00",
+                                 duration_seconds=3600, transcript="b")
+        c = meeting_store.create(self.conn, title="C", started_at="2026-03-04T10:45:00+00:00",
+                                 duration_seconds=3600, transcript="c")
+        self._review(a, "2026-03-05T10:00:00+00:00")
+        self.assertEqual(meeting_store.get(self.conn, c)["review_status"], "reviewed")
+        policy = {"enabled": True, "days_after_review": 10, "armed_at": None}
+        plan = {i["meeting_id"]: i for i in meeting_shred.plan(self.conn, _at("2026-04-01T00:00:00+00:00"), policy)}
+        for mid in (b, c):
+            self.assertEqual(plan[mid]["reason"], "reviewed")
+            self.assertEqual(plan[mid]["shred_on"], plan[a]["shred_on"])
+
     # -- shredding -----------------------------------------------------------
 
     async def test_shred_removes_raw_content_and_keeps_the_review(self):

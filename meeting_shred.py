@@ -250,16 +250,23 @@ def raw_content(
 
 def _group_review(conn: sqlite3.Connection) -> dict[int, Optional[datetime]]:
     """meeting id -> when its meeting was first reviewed. Recordings of one
-    meeting (another device, a Zoom drop) share the earliest review."""
+    meeting (another device, a Zoom drop) share the earliest review. The
+    groups are the ones the board shows as one meeting (linked directly or
+    through each other; ``meeting_store._recording_groups``), so a meeting
+    shown as reviewed is on the reviewed clock."""
     rows = {
-        int(r["id"]): _parse(r["reviewed_at"]) if r["review_status"] == "reviewed" else None
-        for r in conn.execute("SELECT id, review_status, reviewed_at FROM meetings").fetchall()
+        int(r["id"]): r
+        for r in conn.execute("SELECT id, started_at, review_status, reviewed_at FROM meetings").fetchall()
     }
-    links = meeting_store.overlaps(conn)
     out: dict[int, Optional[datetime]] = {}
-    for mid, own in rows.items():
-        times = [t for t in [own, *(rows.get(o) for o in links.get(mid, []))] if t is not None]
-        out[mid] = min(times) if times else None
+    for members in meeting_store._recording_groups(rows, meeting_store.overlaps(conn)):
+        times = [
+            t for t in (_parse(rows[m]["reviewed_at"]) for m in members if rows[m]["review_status"] == "reviewed")
+            if t is not None
+        ]
+        first = min(times) if times else None
+        for m in members:
+            out[m] = first
     return out
 
 
