@@ -119,7 +119,12 @@ tracked work that agents can start on. Work in these steps, in order.
    Start from known_corrections in get_meeting: fixes earlier reviews made
    whose wrong form appears here again. Apply the ones that fit this
    meeting's context (drop the trailing "(… here; fixed in M…)"); skip any
-   where the wrong form is a real word used correctly here. Then build a
+   where the wrong form is a real word used correctly here. Then check
+   possible_corrections: spellings here that look or sound like a term an
+   earlier review corrected to, each with an example line. These are
+   guesses, never apply them unread: search the transcript for each one
+   and fix only the places where the term is what was meant (the same
+   spelling can be an ordinary word elsewhere). Then build a
    glossary from the projects (people's names, datasets, tools,
    terms in northstars, notes and todos) and the participant list. Find
    likely mis-transcriptions: names, jargon, acronyms, numbers. Apply the
@@ -868,6 +873,12 @@ class Agenda:
                     f"{k['from']} => {k['to']} ({k['count']}× here; fixed in M{k['meeting_id']})"
                     for k in m["known_corrections"]
                 ]
+            if m.get("possible_corrections"):
+                # Near misses of terms earlier reviews fixed: confirm each in context.
+                out["possible_corrections"] = [
+                    f"{k['from']} => {k['to']}? ({k['count']}× here; e.g. \"{k['example']}\")"
+                    for k in m["possible_corrections"]
+                ]
             if m.get("bookmarks"):
                 # Moments the user flagged while recording ({at, seconds, label}).
                 out["bookmarks"] = m["bookmarks"]
@@ -1233,6 +1244,7 @@ TOOLS: List[Dict[str, Any]] = [
         "description": (
             "One meeting in full: participants, project tags and suggestions, review, notes, chat, "
             "bookmarks the user set while recording, known_corrections (fixes earlier reviews made that apply again), "
+            "possible_corrections (spellings close to terms earlier reviews fixed; confirm each in context), "
             "and the transcript ('[h:mm:ss] Speaker: text' lines). Long transcripts come in pages: "
             "call again with transcript_offset = transcript_next_offset until it's absent."
         ),

@@ -600,9 +600,9 @@ def get(conn: sqlite3.Connection, meeting_id: int, *, full: bool = True) -> Opti
     d = _row_to_dict(row, tags(conn, [meeting_id])[meeting_id], full)
     d["overlaps"] = overlaps(conn).get(d["id"], [])
     if full:
-        d["known_corrections"] = known_corrections(
-            conn, meeting_id, "\n".join(row[k] or "" for k in ("transcript", "notes_text", "chat_text"))
-        )
+        said = "\n".join(row[k] or "" for k in ("transcript", "notes_text", "chat_text"))
+        d["known_corrections"] = known_corrections(conn, meeting_id, said)
+        d["possible_corrections"] = possible_corrections(conn, meeting_id, said)
     return d
 
 
@@ -1351,3 +1351,259 @@ def refresh_suggestions(
         status = "tagged" if (tag_first and i == 0) else "suggested"
         set_tag(conn, meeting_id, g["project_id"], status, score=g["score"], source="guess")
     return guesses
+
+
+# ---------------------------------------------------------------------------
+# Possible corrections: near misses of names and terms earlier reviews fixed
+#
+# The recognizer rarely mishears a term the same way twice, so the exact
+# wrong forms known_corrections looks for catch only some of them. These
+# are spellings in this meeting that look or sound like a term earlier
+# reviews corrected to (or like one of its known wrong forms). They are
+# lower-confidence than known_corrections: the reviewer confirms each in
+# context, and nothing is applied automatically.
+
+_SPAN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’&-]*")
+_SPEAKER_RE = re.compile(r"^\s*\[[0-9:.]+\]\s*[^:\n]{0,60}:\s*")
+_SENTENCE_END = ".?!"
+_CLAUSE_BREAK = re.compile(r"[,;:()\"“”]|[.?!](?=\s|$)")
+_EDGE_WORDS = frozenset(
+    "a an and are as at be but by for from had has have he her his i if in is it its of on or our "
+    "she so that the their them then there they this to was we were what when which who will with "
+    "you your".split()
+)
+_SOUNDS = (("sch", "sk"), ("ph", "f"), ("ck", "k"), ("dg", "j"), ("gh", "g"), ("q", "k"),
+           ("x", "ks"), ("z", "s"), ("b", "p"), ("d", "t"), ("g", "k"), ("v", "f"))
+POSSIBLE_MIN_SCORE = 0.75  # names, acronyms and other capitalised spellings
+POSSIBLE_MIN_SCORE_PLAIN = 0.85  # ordinary lowercase words: spelling only, stricter
+
+
+def correction_pairs(conn: sqlite3.Connection, meeting_id: int) -> list[dict[str, Any]]:
+    """The corrections other meetings' reviews made, newest meeting first:
+    ``{"from", "to", "count", "meeting_id"}``.
+
+    The one place possible_corrections reads corrections from, so a
+    separate glossary that outlives transcripts can back it without
+    changing the matching.
+    """
+    rows = conn.execute(
+        "SELECT id, review_json FROM meetings WHERE id != ? AND trashed_at IS NULL "
+        "AND review_json LIKE '%corrections%' ORDER BY started_at DESC, id DESC",
+        (meeting_id,),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        for item in _loads(row["review_json"], {}).get("corrections", []):
+            m = _CORRECTION_RE.match(str(item))
+            if m and m["src"].strip():
+                out.append({"from": m["src"].strip(), "to": m["dst"].strip(),
+                            "count": int(m["n"]), "meeting_id": int(row["id"])})
+    return out
+
+
+def _squash(text: str) -> str:
+    """Spelling without case, spaces, hyphens or a trailing possessive."""
+    text = re.sub(r"['’]s$", "", text.strip().lower())
+    return re.sub(r"[^a-z0-9]", "", text)
+
+
+def _sound(squashed: str) -> str:
+    """A rough phonetic key: similar consonants merged, vowels after the first letter dropped."""
+    s = squashed
+    for a, b in _SOUNDS:
+        s = s.replace(a, b)
+    s = re.sub(r"c(?=[eiy])", "s", s).replace("c", "k")
+    if len(s) > 1:
+        s = s[0] + re.sub(r"[aeiouhwy]", "", s[1:])
+    return re.sub(r"(.)\1+", r"\1", s)
+
+
+def _similar(a: str, b: str, floor: float = 0.0) -> float:
+    """1 - edit distance / longer length; 0 as soon as it can't reach ``floor``."""
+    if a == b:
+        return 1.0
+    longer = max(len(a), len(b))
+    if not a or not b:
+        return 0.0
+    most = int((1.0 - floor) * longer + 1e-9)  # edits allowed
+    if abs(len(a) - len(b)) > most:
+        return 0.0
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        if min(cur) > most:
+            return 0.0
+        prev = cur
+    return 1.0 - prev[-1] / longer
+
+
+def _core(wrong: str, right: str) -> tuple[str, str]:
+    """Drop the words a phrase fix left alone ("Cloud has → Claude has" → Cloud, Claude)."""
+    w, r = wrong.split(), right.split()
+    while len(w) > 1 and len(r) > 1 and w[0].lower() == r[0].lower():
+        w, r = w[1:], r[1:]
+    while len(w) > 1 and len(r) > 1 and w[-1].lower() == r[-1].lower():
+        w, r = w[:-1], r[:-1]
+    return " ".join(w), " ".join(r).rstrip(".,;:!?")
+
+
+def _terms(pairs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Group corrections by the name or term they fixed to, with its wrong forms."""
+    terms: dict[str, dict[str, Any]] = {}
+    for p in pairs:
+        wrong, right = _core(p["from"], p["to"])
+        key = _squash(right)
+        words = right.split()
+        # A name or term: capital or digit, some letters, at most three words.
+        if (sum(c.isalpha() for c in key) < 2 or len(words) > 3
+                or not any(c.isupper() or c.isdigit() for c in right)
+                or (len(key) < 3 and not any(c.isupper() or c.isdigit() for c in right[1:]))):
+            continue
+        t = terms.setdefault(key, {"key": key, "forms": Counter(), "wrong": {}, "words": 0,
+                                   "meeting_id": p["meeting_id"]})
+        t["forms"][re.sub(r"['’]s$", "", right)] += 1
+        t["words"] = max(t["words"], len(words))
+        wkey = _squash(wrong)
+        # Wrong forms that are names too ("Hall Gear"), not phrases of common words.
+        if (wkey and wkey != key and _similar(wkey, key) >= 0.5
+                and not any(w.lower() in _EDGE_WORDS for w in wrong.split())):
+            t["wrong"].setdefault(wkey, wrong)
+    for t in terms.values():
+        t["to"] = t["forms"].most_common(1)[0][0]
+        t["refs"] = [(t["key"], t["to"])] + list(t["wrong"].items())
+        t["sounds"] = [(_sound(k), label) for k, label in t["refs"]]
+    return list(terms.values())
+
+
+def _spans(text: str, longest: int) -> Iterable[tuple[int, int, str, bool, str]]:
+    """(line number, token start, span, looks like a name, line) for runs of
+    1..longest words within a clause."""
+    for ln, line in enumerate(text.splitlines()):
+        head = _SPEAKER_RE.match(line)
+        body_start = head.end() if head else 0
+        tokens = []
+        for m in _SPAN_RE.finditer(line, body_start):
+            tok = m.group(0).rstrip("'’-")
+            before = line[body_start:m.start()].rstrip()
+            sentence_start = not before or before[-1] in _SENTENCE_END
+            broken = bool(tokens) and bool(_CLAUSE_BREAK.search(line[tokens[-1][1]:m.start()]))
+            # A capital inside the word, or a non-initial capital at a word's start.
+            caps = any(c.isupper() for c in tok[1:]) or (tok[0].isupper() and not sentence_start)
+            tokens.append((tok, m.end(), caps, broken))
+        for i in range(len(tokens)):
+            for n in range(1, longest + 1):
+                run = tokens[i:i + n]
+                if len(run) < n or any(t[3] for t in run[1:]):
+                    break
+                words = [t[0] for t in run]
+                if n > 1 and (words[0].lower() in _EDGE_WORDS or words[-1].lower() in _EDGE_WORDS):
+                    continue
+                yield ln, i, " ".join(words), any(t[2] for t in run), line
+
+
+def _excerpt(line: str, span: str, width: int = 120) -> str:
+    line = line.strip()
+    if len(line) <= width:
+        return line
+    at = max(0, line.find(span) - width // 3)
+    return ("…" if at else "") + line[at:at + width].strip() + "…"
+
+
+def possible_corrections(
+    conn: sqlite3.Connection, meeting_id: int, text: str, *, limit: int = 30
+) -> list[dict[str, Any]]:
+    """Spellings in ``text`` close to a name or term earlier reviews corrected to.
+
+    Close means the same letters give or take an edit or two (ignoring case,
+    spaces and hyphens), or for capitalised words a similar sound. Exact
+    earlier wrong forms are left to known_corrections. Short terms and
+    short spellings (three letters or fewer) only count when they differ
+    from the term by case or punctuation alone. Highest similarity first,
+    then most frequent; each with its count and an example line. Suggestions
+    only: the reviewer confirms each in context.
+    """
+    if not text:
+        return []
+    pairs = correction_pairs(conn, meeting_id)
+    terms = _terms(pairs)
+    if not terms:
+        return []
+    known = {p["from"].lower() for p in pairs}
+    right_forms = {t["key"] for t in terms}
+    longest = min(3, max(t["words"] for t in terms) + 1)
+    hits: dict[tuple[int, int], list[tuple[float, int, str, dict[str, Any], str, str]]] = {}
+    scored: dict[tuple[str, bool], Optional[tuple[float, dict[str, Any], str]]] = {}
+    for ln, i, span, caps, line in _spans(text, longest):
+        if span.lower() in known:
+            continue
+        if (span, caps) not in scored:
+            scored[(span, caps)] = _best_term(span, caps, terms, right_forms)
+        best = scored[(span, caps)]
+        if best:
+            score, term, like = best
+            hits.setdefault((ln, i), []).append((score, len(span.split()), span, term, like, line))
+    # Keep the best match where spans overlap (per line, by score, then shorter).
+    taken: set[tuple[int, int]] = set()
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    ranked = sorted(((h, ln, i) for (ln, i), hs in hits.items() for h in hs),
+                    key=lambda x: (-x[0][0], x[0][1]))
+    for (score, n, span, term, like, line), ln, i in ranked:
+        cells = {(ln, i + k) for k in range(n)}
+        if cells & taken:
+            continue
+        taken |= cells
+        item = found.setdefault((span, term["to"]), {
+            "from": span, "to": term["to"], "count": 0, "score": round(score, 2),
+            "like": like, "example": _excerpt(line, span), "meeting_id": term["meeting_id"],
+        })
+        item["count"] += 1
+    out = sorted(found.values(), key=lambda d: (-d["score"], -d["count"], d["from"].lower()))
+    return out[:limit]
+
+
+def _best_term(span: str, caps: bool, terms: list[dict[str, Any]],
+               right_forms: set[str]) -> Optional[tuple[float, dict[str, Any], str]]:
+    key = _squash(span)
+    if sum(c.isalpha() for c in key) < 2:
+        return None
+    sound = _sound(key)
+    best: Optional[tuple[float, dict[str, Any], str]] = None
+    for t in terms:
+        if key == t["key"]:
+            bare = re.sub(r"['’]s$", "", span)
+            if any(bare == f or (bare[1:] == f[1:] and bare[0].isupper()) for f in t["forms"]):
+                return None  # already right, or capitalised only at a sentence start
+            if len(key) <= 3 and not caps:
+                continue  # a short term in lowercase is likely an ordinary word
+            score, like = 1.0, t["to"]
+        elif key in right_forms:
+            continue  # the right form of another term
+        elif len(t["key"]) <= 3:
+            continue  # too short to tell from a near miss
+        elif len(key) <= 3:
+            # Only a spelled-out start of the term, like "X-YZ" for "XYZWV".
+            if not (len(key) == 3 and caps and re.search(r"-|[A-Z].*[A-Z]", span)
+                    and t["key"].startswith(key)):
+                continue
+            score, like = 0.75, t["to"]
+        else:
+            floor = POSSIBLE_MIN_SCORE if caps else POSSIBLE_MIN_SCORE_PLAIN
+            score, like = 0.0, ""
+            # Ordinary lowercase words are compared by spelling with the term
+            # itself; names and acronyms also by sound and with its wrong forms.
+            refs = zip(t["refs"], t["sounds"]) if caps else [(t["refs"][0], t["sounds"][0])]
+            for (ref, label), (ref_sound, _) in refs:
+                if abs(len(ref) - len(key)) > max(2, len(ref) // 3):
+                    continue
+                s = _similar(key, ref, floor)
+                if caps and len(ref_sound) >= 3:
+                    s = max(s, 0.9 * _similar(sound, ref_sound, floor / 0.9))
+                if s > score:
+                    score, like = s, label
+            if score < floor:
+                continue
+        if best is None or score > best[0]:
+            best = (score, t, like)
+    return best

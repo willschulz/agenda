@@ -294,6 +294,13 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertEqual(got["known_corrections"], [f"Jordyn => Jordan (1× here; fixed in M{mid})"])
         self.assertIn("known_corrections", self.ok("start_meeting_review", meeting_id=later)["workflow"])
         self.ok("record_meeting_review", meeting_id=later, summary="Again.")
+        # A near miss of the term is a lower-confidence guess, with an example line.
+        near = self._meeting("[0:00:03] Sam: ask Jordann.")
+        got = self.ok("get_meeting", meeting_id=near)
+        self.assertEqual(got["possible_corrections"],
+                         ['Jordann => Jordan? (1× here; e.g. "[0:00:03] Sam: ask Jordann.")'])
+        self.assertIn("possible_corrections", self.ok("start_meeting_review", meeting_id=near)["workflow"])
+        self.ok("record_meeting_review", meeting_id=near, summary="Near.")
 
     def test_update_project_context_needs_approval_and_appends(self):
         is_error, text = self.call("update_project_context", project_id=self.pid, user_approval=" ",
