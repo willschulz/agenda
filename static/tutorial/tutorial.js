@@ -380,9 +380,19 @@
     window.scrollBy({ top: r.top - want, behavior });
   }
 
+  // The header's round buttons live in a tray behind "…". While it's closed,
+  // point at "…" first; once it's open, the ring moves on to the button.
+  function behindMore(t) {
+    const tray = t && t.closest('#header-tray');
+    return !!tray && !tray.classList.contains('open') && !!document.getElementById('more-btn');
+  }
   function currentTarget(step) {
     if (!step || !step.anchor) return null;
-    return $(step.anchor);
+    const t = $(step.anchor);
+    T.viaMore = behindMore(t);
+    // A look-only step has nothing for the user to click: open the tray for them.
+    if (T.viaMore && !step.completeOn) { document.getElementById('more-btn').click(); T.viaMore = false; }
+    return T.viaMore ? document.getElementById('more-btn') : t;
   }
 
   function setBox(node, r, key) {
@@ -690,7 +700,7 @@
     const host = T.cardHost || card;
     const step = T.steps[T.idx];
     const words = T.phase === 'step' && step ? [step.title, step.body, step.doThis].map(x => resolve(x || '', true)).join('¦') : '';
-    const key = [T.phase, T.chapter && T.chapter.id, T.idx, T.missing, T.showMe, T.menuOpen, host === dock, words].join('|');
+    const key = [T.phase, T.chapter && T.chapter.id, T.idx, T.missing, T.showMe, T.menuOpen, host === dock, words, !!T.viaMore].join('|');
     if (!force && key === T.renderedKey) return;
     const entering = T.renderedKey.split('|').slice(0, 3).join('|') !== key.split('|').slice(0, 3).join('|');
     T.renderedKey = key;
@@ -740,7 +750,7 @@
       const glyph = { click: 'click', type: 'type', drag: 'drag', hold: 'hold', key: 'key', look: 'look' }[kind] || 'click';
       host.append(h('div', { class: 'tut-do waiting', 'data-tut': 'do' },
         h('span', { class: 'glyph', html: GLYPHS[glyph] }),
-        h('span', { html: resolve(step.doThis || 'Try it', true) })));
+        h('span', { html: T.viaMore ? 'Click <b>…</b> at the top right to show the buttons' : resolve(step.doThis || 'Try it', true) })));
     }
     if (T.missing) {
       host.append(h('div', { class: 'tut-missing', 'data-tut': 'missing' },

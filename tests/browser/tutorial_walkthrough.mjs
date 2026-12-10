@@ -126,7 +126,12 @@ class CDP {
 
 let cdp, sid;
 const pageErrors = [];
-const S = (method, params) => cdp.send(method, params, sid);
+// Every browser call fails after 20 s instead of hanging the run forever
+// (a hung page or a lost reply would otherwise stall silently).
+const S = (method, params) => Promise.race([
+  cdp.send(method, params, sid),
+  new Promise((_, reject) => setTimeout(() => reject(new Error(`browser did not answer ${method} within 20 s`)), 20000)),
+]);
 
 async function evaluate(expr) {
   const r = await S('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
@@ -184,7 +189,20 @@ async function inView(selector, top = false) {
   }
   return need(selector);
 }
-async function click(selector) { const r = await inView(selector); await clickAt(r.cx, r.cy); }
+// Header buttons sit in a tray behind "…": open it first, as a person would,
+// after checking the tutorial is pointing at "…" while the tray is closed.
+async function openTrayFor(selector) {
+  const closed = await evaluate(`(() => { const n = document.querySelector(window.__tutorial.resolve(${JSON.stringify(selector)}));
+    const tray = n && n.closest('#header-tray'); return !!tray && !tray.classList.contains('open'); })()`);
+  if (!closed) return;
+  const sn = await snap();
+  if (sn && sn.phase === 'step') await waitFor(() => evaluate(`(() => { const r = document.querySelector('.tut-spot, .tut-ring')?.getBoundingClientRect(), m = document.getElementById('more-btn').getBoundingClientRect();
+    return !!r && r.left <= m.left && r.right >= m.right && r.top <= m.top && r.bottom >= m.bottom; })()`), 3000, 'ring on "…" while the header tray is closed');
+  const m = await need('#more-btn'); await clickAt(m.cx, m.cy);
+  await waitFor(() => evaluate(`document.getElementById('header-tray').classList.contains('open')`), 2000, 'header tray opens');
+  await sleep(450); // buttons slide in one after another
+}
+async function click(selector) { await openTrayFor(selector); const r = await inView(selector); await clickAt(r.cx, r.cy); }
 async function hover(selector) { const r = await inView(selector); await move(r.cx, r.cy, 0, 6); await sleep(120); }
 async function hold(selector, ms = 700) { const r = await inView(selector); await down(r.cx, r.cy); await sleep(ms); await up(r.cx, r.cy); }
 async function drag(fromSel, to) {
