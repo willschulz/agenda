@@ -87,6 +87,7 @@ enum AgendaPreviewData {
                 ["ts": note.ts as Any? ?? NSNull(), "author": note.author as Any? ?? NSNull(), "text": note.text]
             },
             "effort": value.effort ?? NSNull(), "deadline": value.deadline ?? NSNull(),
+            "brief": value.brief,
             "created_at": "2026-08-09T19:00:00+00:00", "updated_at": "2026-08-09T19:00:00+00:00",
         ]
         return try JSONDecoder().decode(
@@ -111,8 +112,22 @@ enum AgendaPreviewData {
         project("future", "Future Experiments", category: "future_ideas", order: 0),
     ]
 
+    /// A needs-review card's brief, as an agent would write it: link-only
+    /// list lines show as buttons, the rest as markdown.
+    static let reviewBrief = """
+        Open the build on the iPhone and **decide** whether the board is ready for daily use.
+
+        - [Open the test plan](https://example.com/agenda/test-plan)
+        - [Release notes draft](https://example.com/agenda/notes)
+        - Check the *Later* lists and the dark-mode colors
+        - [Local screenshots](file:///tmp/agenda-shots/)
+
+        Reply with `ship` or a list of fixes. <b>Raw HTML</b> shows as text.
+        """
+
     static let todos: [TodoViewValue] = [
-        todo("agenda-1", "agenda", "Review iOS board on physical iPhone", review: true, effort: 3, order: 0),
+        todo("agenda-1", "agenda", "Review iOS board on physical iPhone", review: true, effort: 3, order: 0,
+             brief: reviewBrief),
         todo("agenda-2", "agenda", "Harden broad CloudKit editing", blocker: true, effort: 8, order: 10,
              notes: ["Conflicts resolve on the Mac; the phone shows them as Needs Review."]),
         todo("agenda-3", "agenda", "Conflict and deletion safety", parent: "agenda-2", effort: 5, order: 0),
@@ -233,7 +248,8 @@ enum AgendaPreviewData {
         order: Int = 0,
         deadline: String? = nil,
         notes: [String] = [],
-        completedMinutesAgo: Int? = nil
+        completedMinutesAgo: Int? = nil,
+        brief: String = ""
     ) -> TodoViewValue {
         TodoViewValue(
             id: id,
@@ -254,7 +270,8 @@ enum AgendaPreviewData {
             },
             notes: notes.map {
                 AgendaNote(ts: ISO8601DateFormatter().string(from: Date()), author: "you", text: $0)
-            }
+            },
+            brief: brief
         )
     }
 }

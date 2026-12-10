@@ -1919,7 +1919,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     deadline: value.deadline,
                     completedAt: value.completedAt,
                     notes: value.notes,
-                    owner: value.owner
+                    owner: value.owner,
+                    brief: value.brief
                 )
             }
             return TodoViewValue(
@@ -2053,7 +2054,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                         deadline: current.deadline,
                         completedAt: current.completedAt,
                         notes: current.notes,
-                        owner: current.owner
+                        owner: current.owner,
+                        brief: current.brief
                     )
                 }
             } else if mutation.operation == .create,
@@ -2115,7 +2117,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     completedAt: completed == current.completed
                         ? current.completedAt : nil,
                     notes: current.notes,
-                    owner: payload["owner"] as? String ?? current.owner
+                    owner: payload["owner"] as? String ?? current.owner,
+                    brief: current.brief
                 )
             }
         }
