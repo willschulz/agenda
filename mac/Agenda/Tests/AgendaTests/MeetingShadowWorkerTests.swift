@@ -94,9 +94,14 @@ final class MeetingShadowWorkerTests: XCTestCase {
 
         api.items = [item("final")]
         reports = await w.pass()
-        XCTAssertEqual(reports.map(\.event), ["final", "destroyed"])
+        XCTAssertEqual(reports.map(\.event), ["final"])
         XCTAssertEqual(reports[0].result, "ok")
         XCTAssertEqual(reports[0].digest, sealed)
+        // Kept until the server has filed the final check and asks for it.
+        XCTAssertNotNil(try store.key(named: "m-p-7"))
+        api.items = [item("destroy")]
+        reports = await w.pass()
+        XCTAssertEqual(reports.map(\.event), ["destroyed"])
         XCTAssertNil(try store.key(named: "m-p-7"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("shadows/m-p-7").path))
     }
@@ -129,8 +134,8 @@ final class MeetingShadowWorkerTests: XCTestCase {
         try store.deleteKey(named: "m-p-7")
         api.items = [item("check_key"), item("final")]
         let reports = await w.pass()
-        XCTAssertEqual(reports.map { $0.result ?? "-" }, ["key_missing", "key_missing", "-"])
-        XCTAssertEqual(reports.last?.event, "destroyed")
+        XCTAssertEqual(reports.map { $0.result ?? "-" }, ["key_missing", "key_missing"])
+        XCTAssertEqual(reports.last?.event, "final")
     }
 
     func testPlaintextThatMovedIsReportedAsChanged() async throws {
@@ -196,7 +201,9 @@ final class MeetingShadowWorkerTests: XCTestCase {
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         let after = await live.pass()
         print("e2e after shred:", after.map { "\($0.event)/\($0.result ?? "-")/\($0.meeting_id ?? 0)" })
-        XCTAssertEqual(after.filter { $0.meeting_id == target }.map(\.event), ["final", "destroyed"])
+        XCTAssertEqual(after.filter { $0.meeting_id == target }.map(\.event), ["final"])
         XCTAssertEqual(after.first { $0.event == "final" }?.result, "ok")
+        let then = await live.pass()
+        XCTAssertEqual(then.filter { $0.meeting_id == target }.map(\.event), ["destroyed"])
     }
 }

@@ -151,8 +151,10 @@ actor MeetingShadowWorker {
                 report.result = checked.result
                 report.digest = checked.digest
                 report.detail = checked.detail
+                // The key stays until the server has filed this report: it
+                // then asks for "destroy". Destroying now would turn a lost
+                // report into a false key_missing at the repeated check.
                 reports.append(report)
-                if let destroyed = destroy(item, shadow, reason: "shredded") { reports.append(destroyed) }
             case "destroy", "discard":
                 if let destroyed = destroy(item, shadow, reason: item.reason ?? "shredded") { reports.append(destroyed) }
             default:
