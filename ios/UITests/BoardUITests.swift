@@ -235,6 +235,37 @@ final class BoardUITests: XCTestCase {
         app.buttons["Cancel"].tap()
     }
 
+    func testDetailsSheetShowsBrief() {
+        openBriefSheet()
+        shot("brief-light")
+        let buttons = app.descendants(matching: .any).matching(identifier: "todo-brief-link")
+        XCTAssertEqual(buttons.count, 2)
+        XCTAssertTrue(buttons["Open the test plan"].exists)
+        XCTAssertTrue(buttons["Release notes draft"].exists)
+        // A file: link can't open on iOS: its label shows as text, no button.
+        XCTAssertFalse(buttons["Local screenshots"].exists)
+        app.buttons["Cancel"].tap()
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        openBriefSheet()
+        sleep(1)
+        shot("brief-dark")
+        app.buttons["Cancel"].tap()
+        // A todo without a brief shows no brief box.
+        app.staticTexts["Harden broad CloudKit editing"].press(forDuration: 1.0)
+        app.buttons["Details…"].tap()
+        XCTAssertTrue(app.navigationBars["Todo Details"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.descendants(matching: .any)["todo-brief"].exists)
+        app.buttons["Cancel"].tap()
+    }
+
+    private func openBriefSheet() {
+        app.staticTexts["Review iOS board on physical iPhone"].press(forDuration: 1.0)
+        app.buttons["Details…"].tap()
+        XCTAssertTrue(app.navigationBars["Todo Details"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["todo-brief"].waitForExistence(timeout: 2))
+    }
+
     func testProjectSheet() {
         app.buttons["project-context-Agenda"].tap()
         XCTAssertTrue(app.staticTexts["Make active work visible without adding friction."]

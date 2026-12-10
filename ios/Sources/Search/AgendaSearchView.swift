@@ -212,7 +212,8 @@ struct AgendaSearchView: View {
             values: AgendaTodoEditValues(todo: todo),
             statusEditingDisabled: sync.store.pendingTodoIDs.contains(todo.id)
                 || sync.store.pendingCreateTodoIDs.contains(todo.id),
-            notes: todo.notes
+            notes: todo.notes,
+            brief: todo.brief
         )
     }
 }

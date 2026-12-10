@@ -384,6 +384,8 @@ struct AgendaTodoEditDraft: Identifiable {
     var values: AgendaTodoEditValues
     let statusEditingDisabled: Bool
     var notes: [AgendaNote] = []
+    /// Shown read-only atop the sheet; the phone never edits or sends it.
+    var brief: String = ""
     var id: String { todoID }
 }
 
@@ -419,6 +421,17 @@ struct AgendaTodoEditSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !draft.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Section {
+                        AgendaTodoBriefView(markdown: draft.brief)
+                            .listRowBackground(
+                                AgendaPalette.accentSoft
+                                    .overlay(alignment: .leading) {
+                                        AgendaPalette.accent.frame(width: 3)
+                                    }
+                            )
+                    }
+                }
                 Section("Todo") {
                     AgendaTodoTextEditor(
                         initialText: draft.values.text,

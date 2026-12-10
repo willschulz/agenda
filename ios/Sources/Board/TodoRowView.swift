@@ -469,7 +469,8 @@ struct AgendaTodoRowView: View {
             todoID: todo.id,
             values: AgendaTodoEditValues(todo: todo),
             statusEditingDisabled: context.pendingCreate || context.pending,
-            notes: todo.notes
+            notes: todo.notes,
+            brief: todo.brief
         )
     }
 
