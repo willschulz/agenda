@@ -484,11 +484,8 @@ struct RecordingView: View {
             }
             .foregroundStyle(AgendaPalette.accent)
             .accessibilityIdentifier("recording-details")
-            Text(MeetingMarkdown.timestamp(recorder.elapsed))
-                .font(.system(size: 56, weight: .light, design: .rounded).monospacedDigit())
-                .foregroundStyle(AgendaPalette.text)
-                .accessibilityIdentifier("recording-timer")
-            levelMeter
+            RecordingClock(meter: recorder.meter)
+            RecordingLevelMeter(meter: recorder.meter)
             Text(stateText)
                 .font(.footnote)
                 .foregroundStyle(recorder.state == .recording ? AgendaPalette.muted : AgendaPalette.flagged)
@@ -567,12 +564,17 @@ struct RecordingView: View {
         .onTapGesture { notesFocused = false }
         .task {
             guard recorder.state == .idle else { return }
+            // While recording, board updates from sync wait instead of
+            // redrawing the whole board behind this screen every 30 s; the
+            // board catches up in one redraw when recording ends.
+            sync.beginTyping(sessionID: Self.boardHoldID)
             do {
                 try recorder.start(to: fileURL)
             } catch {
                 startError = error.localizedDescription
             }
         }
+        .onDisappear { sync.endTyping(sessionID: Self.boardHoldID) }
         .confirmationDialog("Stop recording?", isPresented: $confirmingStop, titleVisibility: .visible) {
             Button("Stop and transcribe") { finish() }
             Button("Keep recording", role: .cancel) {}
@@ -641,17 +643,37 @@ struct RecordingView: View {
         }
     }
 
-    private var levelMeter: some View {
-        MeetingWaveform(history: recorder.history)
-            .frame(height: 44)
-            .padding(.horizontal, 30)
-            .accessibilityHidden(true)
-    }
+    private static let boardHoldID = "meeting-recording"
 
     private func finish() {
         let duration = recorder.stop()
+        sync.endTyping(sessionID: Self.boardHoldID)
         library.finishRecording(meetingID, duration: duration, bookmarks: bookmarks, notes: notes)
         onFinished()
+    }
+}
+
+/// The recording clock. It observes only the meter, so it redraws 10 times
+/// a second without redrawing the rest of the recording screen.
+private struct RecordingClock: View {
+    @ObservedObject var meter: MeetingRecorderMeter
+
+    var body: some View {
+        Text(MeetingMarkdown.timestamp(meter.elapsed))
+            .font(.system(size: 56, weight: .light, design: .rounded).monospacedDigit())
+            .foregroundStyle(AgendaPalette.text)
+            .accessibilityIdentifier("recording-timer")
+    }
+}
+
+private struct RecordingLevelMeter: View {
+    @ObservedObject var meter: MeetingRecorderMeter
+
+    var body: some View {
+        MeetingWaveform(history: meter.history)
+            .frame(height: 44)
+            .padding(.horizontal, 30)
+            .accessibilityHidden(true)
     }
 }
 

@@ -61,7 +61,10 @@ final class MeetingJoinUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
         let stop = app.buttons["stop-recording"]
         XCTAssertTrue(stop.waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["recording-timer"].exists)
+        let timer = app.staticTexts["recording-timer"]
+        XCTAssertTrue(timer.exists)
+        // The clock moves on its own, with nothing else on screen changing.
+        XCTAssertTrue(waitForLabelChange(timer, from: timer.label))
         // The shared title, mode and participants came along.
         XCTAssertTrue(app.staticTexts["Weekly sync"].exists)
         XCTAssertTrue(app.buttons["recording-details"].label.contains("Alex"))
@@ -88,6 +91,11 @@ final class MeetingJoinUITests: XCTestCase {
         XCTAssertEqual(record.label, "Record a meeting")
         XCTAssertFalse(app.buttons["join-recording"].exists)
         XCTAssertTrue(app.staticTexts["record-summary"].exists)
+    }
+
+    private func waitForLabelChange(_ element: XCUIElement, from label: String) -> Bool {
+        let changed = expectation(for: NSPredicate(format: "label != %@", label), evaluatedWith: element)
+        return XCTWaiter().wait(for: [changed], timeout: 4) == .completed
     }
 
     private func allowMicrophone() {
