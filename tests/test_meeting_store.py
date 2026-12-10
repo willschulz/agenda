@@ -41,8 +41,10 @@ class MeetingStoreTests(unittest.IsolatedAsyncioTestCase):
         self.temp.cleanup()
 
     def _meeting(self, transcript=TRANSCRIPT, title="Saturday check-in"):
+        # A day apart: recordings at the same time would be one meeting.
+        day = self.conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0] + 1
         return meeting_store.create(
-            self.conn, title=title, started_at="2026-12-05T10:00:00-05:00",
+            self.conn, title=title, started_at=f"2026-11-{day:02d}T10:00:00-05:00",
             duration_seconds=60, transcript=transcript,
             participants=[{"name": "Alex"}, {"name": "Sam"}],
         )

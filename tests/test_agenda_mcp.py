@@ -175,8 +175,10 @@ class AgendaMcpTests(unittest.TestCase):
 
     def _meeting(self, transcript):
         conn = db.get_conn()
+        # A day apart: recordings at the same time would be one meeting.
+        day = conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0] + 1
         mid = meeting_store.create(
-            conn, title="GMT20261208 Recording", started_at="2026-12-08T14:00:00-05:00",
+            conn, title="GMT20261208 Recording", started_at=f"2026-11-{day:02d}T14:00:00-05:00",
             duration_seconds=1800, transcript=transcript,
             participants=[{"name": "Alex"}, {"name": "Sam"}],
         )
