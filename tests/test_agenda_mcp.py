@@ -227,6 +227,17 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertEqual(self.ok("list_meetings", unreviewed_only=True), "No meetings match.")
         self.assertIn("no unreviewed meetings", self.ok("start_meeting_review"))
 
+    def test_meeting_shred_trial_report(self):
+        self.assertIn("hasn't been switched on", self.ok("meeting_shred_trial"))
+        asyncio.run(main.update_meeting_shred_trial(main.MeetingTrialSwitch(enabled=True)))
+        try:
+            report = self.ok("meeting_shred_trial")
+            self.assertIn("would-be loss(es)", report["verdict"])
+            self.assertEqual(report["would_be_losses"]["events"], 0)
+            self.assertIn("met", report["switch_bar"])
+        finally:
+            asyncio.run(main.update_meeting_shred_trial(main.MeetingTrialSwitch(enabled=False)))
+
     def test_get_meeting_reads_the_combined_transcript(self):
         mid = self._meeting("[0:00:01] Alex: the intervals cross zero.")
         combined = {

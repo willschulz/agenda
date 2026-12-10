@@ -39,6 +39,7 @@ reuse a todo. The MCP server makes the mechanical parts hard to get wrong:
 | `close_out` | yes | Note plus clear `running`, or rollup plus complete |
 | `park_in_later` | yes | Park a top-level todo in `Later…` with the user's approval |
 | `update_project_context` | yes | Append northstars or paths the user approved (quoted) |
+| `meeting_shred_trial` | no | Report of the crypto-shredding trial: meetings, devices, would-be losses, coverage gaps, switch bar |
 | `list_meetings` | no | Meetings newest first: tags, summary, decisions, action items; filter by project or words |
 | `get_meeting` | no | One meeting in full, transcript paged |
 | `tag_meeting` | yes | Tag a meeting with a project, or remove a tag |

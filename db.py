@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
+import meeting_crypto_trial
 import meeting_shred
 import meeting_store
 
@@ -1037,6 +1038,7 @@ def init_schema() -> None:
     _migrate_add_todo_touched(conn)
     meeting_store.migrate(conn)
     meeting_shred.migrate(conn)
+    meeting_crypto_trial.migrate(conn)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
