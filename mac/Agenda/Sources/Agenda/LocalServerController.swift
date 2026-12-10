@@ -11,6 +11,7 @@ final class LocalServerController: ObservableObject {
     private var supervisorObservation: AnyCancellable?
     private var cloudCoordinator: AnyObject?
     private var meetingInbox: AnyObject?
+    private var shadowWorker: AnyObject?
 
     init() {
         supervisor = PythonSupervisor()
@@ -28,8 +29,19 @@ final class LocalServerController: ObservableObject {
         if await supervisor.waitUntilReady() {
             activeURL = supervisor.localURL
             startCloudKitIfAvailable()
+            startShadowWorker()
             MeetingRecorderController.shared.configure(localAPI: supervisor.localURL)
         }
+    }
+
+    /// The crypto-shredding trial's worker (MeetingShadowWorker). It does
+    /// nothing until the trial is switched on, and nothing at all in a
+    /// build that can't use the Data Protection keychain.
+    private func startShadowWorker() {
+        guard #available(macOS 14.0, *), shadowWorker == nil else { return }
+        let worker = MeetingShadowWorker.live(localAPI: supervisor.localURL)
+        shadowWorker = worker
+        Task { await worker.start() }
     }
 
     func retry() async {
