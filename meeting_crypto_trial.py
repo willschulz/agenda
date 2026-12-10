@@ -543,6 +543,12 @@ def work(
     _touch_device(conn, device, platform, now)
     items: list[dict[str, Any]] = []
     live_ids: set[int] = set()
+    # Keys an iPhone made: their meetings get a row even with the trial
+    # off, so that the key is discarded rather than left in the keychain.
+    for exp in conn.execute(
+        "SELECT m.* FROM meeting_trial_expected e JOIN meetings m ON m.external_id = e.external_id"
+    ).fetchall():
+        _ensure_row(conn, exp, now)
     if cfg["enabled"]:
         for meeting in conn.execute(
             "SELECT * FROM meetings WHERE shredded_at IS NULL ORDER BY started_at, id"
@@ -693,8 +699,18 @@ def report(conn: sqlite3.Connection, item: dict[str, Any], now: Optional[datetim
     try:
         meeting_id = int(item.get("meeting_id"))
     except (TypeError, ValueError):
-        return {"kind": "unknown_meeting", "severity": INFO}
+        # An iPhone's check, forwarded by the Mac, names its meeting by id.
+        found = conn.execute(
+            "SELECT id FROM meetings WHERE external_id = ? ORDER BY id LIMIT 1", (str(item.get("external_id") or ""),)
+        ).fetchone()
+        if found is None:
+            return {"kind": "unknown_meeting", "severity": INFO}
+        meeting_id = int(found["id"])
     row = _row(conn, meeting_id)
+    if row is None and settings(conn)["enabled"]:
+        meeting = conn.execute("SELECT * FROM meetings WHERE id = ? AND shredded_at IS NULL", (meeting_id,)).fetchone()
+        if meeting is not None:
+            row = _ensure_row(conn, meeting, now)
     if row is None or row["destroyed_at"]:
         return {"kind": "unknown_meeting", "severity": INFO}
     reported = item.get("digest")
@@ -728,6 +744,11 @@ def report(conn: sqlite3.Connection, item: dict[str, Any], now: Optional[datetim
 
     if event == "check":
         phase = item.get("phase") or "key"
+        shredded = conn.execute("SELECT shredded_at FROM meetings WHERE id = ?", (meeting_id,)).fetchone()
+        if shredded is not None and shredded[0]:
+            # A late check (say, an iPhone's) of a meeting already shredded:
+            # its key may be gone on purpose. The final check decides.
+            return {"kind": "after_shred", "severity": INFO}
         _touch_device(conn, device, platform, now, f"check_{phase}")
         if result == "ok" and phase == "verify" and row["sealed_digest"] and reported != row["sealed_digest"]:
             result = "mismatch"

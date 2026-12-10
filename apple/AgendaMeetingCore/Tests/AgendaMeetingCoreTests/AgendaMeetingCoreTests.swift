@@ -379,6 +379,28 @@ final class MeetingCloudRecordTests: XCTestCase {
         XCTAssertEqual(MeetingCloudRecord.filingStatus(record).shreddedAt, first)
     }
 
+    func testShadowFieldsTravelAndAreStrippedAtShred() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sealedURL = dir.appendingPathComponent("payload.sealed")
+        try Data("sealed".utf8).write(to: sealedURL)
+        let record = CKRecord(
+            recordType: MeetingCloudRecord.recordType,
+            recordID: MeetingCloudRecord.recordID(meetingID: "abc")
+        )
+        record[MeetingCloudRecord.meetingIDKey] = "abc" as CKRecordValue
+        MeetingCloudRecord.setShadow(record, sealedURL: sealedURL, keyName: "m-abc")
+        record[MeetingCloudRecord.shadowCheckKey] = #"{"result":"ok"}"# as CKRecordValue
+        let inbound = try XCTUnwrap(MeetingCloudRecord.inbound(record))
+        XCTAssertEqual(inbound.shadowPayloadURL, sealedURL)
+        XCTAssertEqual(inbound.shadowKeyName, "m-abc")
+        XCTAssertEqual(inbound.shadowCheck, #"{"result":"ok"}"#)
+        MeetingCloudRecord.markShredded(record)
+        XCTAssertNil(record[MeetingCloudRecord.shadowPayloadKey])
+        XCTAssertTrue(record.changedKeys().contains(MeetingCloudRecord.shadowPayloadKey))
+    }
+
     /// The Mac strips a record fetched with only the plain fields (so the
     /// assets aren't downloaded); clearing an asset it never fetched must
     /// still be sent to the server as a change.

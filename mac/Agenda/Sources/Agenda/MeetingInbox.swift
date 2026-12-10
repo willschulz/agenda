@@ -82,6 +82,10 @@ actor MeetingInbox {
                 for (_, result) in changes.modificationResultsByID {
                     guard case .success(let modification) = result else { continue }
                     let record = modification.record
+                    if let inbound = MeetingCloudRecord.inbound(record), let check = inbound.shadowCheck {
+                        // Crypto-shredding trial: the iPhone's check of its shadow.
+                        await MeetingShadowInbox.forwardCheck(localAPI: localAPI, meetingID: inbound.meetingID, json: check)
+                    }
                     guard let inbound = MeetingCloudRecord.inbound(record), inbound.needsFiling else {
                         continue
                     }
@@ -127,6 +131,9 @@ actor MeetingInbox {
             await markFailed(record, error: "The Mac couldn't read this meeting's transcript.")
             return false
         }
+        // Crypto-shredding trial: open the copy the iPhone sealed, before
+        // filing (so the server knows the key is the iPhone's).
+        await MeetingShadowInbox.importCheck(localAPI: localAPI, inbound: inbound, payload: payloadData)
         var body: [String: Any] = [
             "meeting_id": inbound.meetingID,
             "revision": inbound.revision,

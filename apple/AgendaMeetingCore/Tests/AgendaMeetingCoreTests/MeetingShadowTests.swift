@@ -51,6 +51,12 @@ final class MeetingShadowTests: XCTestCase {
         )
     }
 
+    /// Same as meeting_crypto_trial.key_name_for on the server.
+    func testKeyNameMatchesTheServer() {
+        XCTAssertEqual(MeetingShadow.keyName(meetingID: "8F2A-11.x_y"), "m-8F2A-11.x_y")
+        XCTAssertEqual(MeetingShadow.keyName(meetingID: "a b/c"), "m-a_b_c")
+    }
+
     func testSealAndVerifyRoundTripIncludingMultiChunkAndEmptyMembers() throws {
         var big = Data(count: MeetingShadowFormat.chunkSize * 3 + 12345)
         big.withUnsafeMutableBytes { for i in 0..<$0.count { $0[i] = UInt8(truncatingIfNeeded: i * 31) } }

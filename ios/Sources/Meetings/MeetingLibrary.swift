@@ -422,7 +422,7 @@ final class MeetingLibrary: ObservableObject {
             ? MeetingFiles.url(meeting, file: meeting.archiveAudioFile)
             : nil
         do {
-            let status = try await cloud.send(
+            let (status, sealed) = try await cloud.send(
                 transcript: transcript,
                 markdown: markdown,
                 revision: meeting.revision,
@@ -430,6 +430,10 @@ final class MeetingLibrary: ObservableObject {
                 audioURL: audio
             )
             guard var latest = self.meeting(id) else { return }
+            if let sealed {
+                latest.shadowKeyName = sealed.keyName
+                latest.shadowPayloadSHA = sealed.sha256
+            }
             latest.upload.revisionSent = max(latest.upload.revisionSent, meeting.revision)
             latest.upload.lastSentAt = Date()
             latest.upload.sendError = nil
@@ -458,6 +462,7 @@ final class MeetingLibrary: ObservableObject {
                 save(latest)
             }
         }
+        await checkShadows(now: now)
         // Anything waiting to go (sent while offline, or edited since).
         for meeting in meetings where meeting.needsSending && settings.sendAutomatically {
             await send(meeting.id)
@@ -476,10 +481,31 @@ final class MeetingLibrary: ObservableObject {
         meeting.upload.audioFiledOnMac = meeting.upload.audioFiledOnMac || status.audioFiled
     }
 
+    /// Crypto-shredding trial: about once a day, open each sealed copy on
+    /// this iPhone and post the result on the meeting's record, where the
+    /// Mac picks it up for the trial log.
+    private func checkShadows(now: Date) async {
+        guard MeetingShadowPhone.isActive else { return }
+        for meeting in meetings where meeting.shreddedAt == nil {
+            guard let keyName = meeting.shadowKeyName else { continue }
+            if let last = meeting.shadowCheckedAt, now.timeIntervalSince(last) < 24 * 3600 { continue }
+            let result = MeetingShadowPhone.check(keyName: keyName, expectedSHA: meeting.shadowPayloadSHA)
+            guard var latest = self.meeting(meeting.id) else { continue }
+            latest.shadowCheck = result
+            latest.shadowCheckedAt = now
+            save(latest)
+            try? await cloud.postShadowCheck(meetingID: meeting.id, json: MeetingShadowPhone.checkJSON(result: result, at: now))
+        }
+    }
+
     /// The Mac shredded this meeting: delete the raw content here too and
     /// keep a stub. Bookmarks go with the times they point into.
     private func shredLocally(_ meeting: inout StoredMeeting, at date: Date) {
         MeetingFiles.deleteRawFiles(meeting.id)
+        if let keyName = meeting.shadowKeyName {
+            // Its sealed copy too; the key goes when the Mac destroys it.
+            MeetingShadowPhone.deleteLocal(keyName: keyName)
+        }
         meeting.transcript = nil
         meeting.artifacts = nil
         meeting.notes = ""
@@ -534,7 +560,7 @@ final class MeetingCloudSender: @unchecked Sendable {
         revision: Int,
         folder: URL,
         audioURL: URL?
-    ) async throws -> MeetingCloudRecord.FilingStatus? {
+    ) async throws -> (MeetingCloudRecord.FilingStatus?, MeetingShadowPhone.Sealed?) {
         guard isEnabled else { throw CKError(.notAuthenticated) }
         try await ensureZone()
         let payloadURL = folder.appendingPathComponent("payload.json")
@@ -550,7 +576,7 @@ final class MeetingCloudSender: @unchecked Sendable {
         }
         if record[MeetingCloudRecord.shreddedAtKey] != nil {
             // The Mac shredded this meeting: never send its content again.
-            return MeetingCloudRecord.filingStatus(record)
+            return (MeetingCloudRecord.filingStatus(record), nil)
         }
         let audioAlreadyFiled = record[MeetingCloudRecord.audioFiledKey] as? Int == 1
         MeetingCloudRecord.populate(
@@ -560,6 +586,12 @@ final class MeetingCloudSender: @unchecked Sendable {
             payloadURL: payloadURL,
             audioURL: audioAlreadyFiled ? nil : audioURL
         )
+        // Crypto-shredding trial: the same payload, sealed under the
+        // meeting's key (dormant without a shared keychain group).
+        let sealed = MeetingShadowPhone.sealPayload(meetingID: transcript.meetingID, payloadURL: payloadURL)
+        if let sealed {
+            MeetingCloudRecord.setShadow(record, sealedURL: sealed.url, keyName: sealed.keyName)
+        }
         let result = try await database.modifyRecords(
             saving: [record],
             deleting: [],
@@ -568,7 +600,19 @@ final class MeetingCloudSender: @unchecked Sendable {
         if case .failure(let error)? = result.saveResults[recordID] {
             throw error
         }
-        return MeetingCloudRecord.filingStatus(record)
+        return (MeetingCloudRecord.filingStatus(record), sealed)
+    }
+
+    /// Posts this iPhone's latest check of its sealed copy on the record
+    /// (plain fields only are fetched; nothing is downloaded).
+    func postShadowCheck(meetingID: String, json: String) async throws {
+        guard isEnabled else { return }
+        let recordID = MeetingCloudRecord.recordID(meetingID: meetingID)
+        let fetched = try await database.records(for: [recordID], desiredKeys: MeetingCloudRecord.statusKeys)
+        guard let record = try fetched[recordID]?.get(),
+              record[MeetingCloudRecord.shreddedAtKey] == nil else { return }
+        record[MeetingCloudRecord.shadowCheckKey] = json as CKRecordValue
+        _ = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .changedKeys)
     }
 
     func status(meetingID: String) async throws -> MeetingCloudRecord.FilingStatus {

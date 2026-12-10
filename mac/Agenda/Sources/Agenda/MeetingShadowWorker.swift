@@ -336,3 +336,66 @@ struct LocalMeetingShadowAPI: MeetingShadowAPI {
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 }
+
+// MARK: - Meetings that come from the iPhone
+
+/// The trial's checks on meetings recorded on iPhone, run by the meeting
+/// inbox: opening the payload the iPhone sealed under its own key (which
+/// has to have reached this Mac through iCloud Keychain), and passing on
+/// the iPhone's checks of its own shadows.
+@available(macOS 14.0, *)
+enum MeetingShadowInbox {
+    private static let store: KeychainMeetingKeyStore = {
+        let group = Bundle.main.object(forInfoDictionaryKey: "AgendaMeetingKeyAccessGroup") as? String
+        return KeychainMeetingKeyStore(accessGroup: group?.isEmpty == false ? group : nil)
+    }()
+    private static let usable: Bool = store.probe() == .ok
+
+    /// Before filing: does the iPhone's sealed payload open here, to the
+    /// same bytes as the readable one?
+    static func importCheck(
+        localAPI: URL, inbound: MeetingCloudRecord.Inbound, payload: Data,
+        keys: MeetingKeyStore? = nil
+    ) async {
+        guard let sealed = inbound.shadowPayloadURL, let name = inbound.shadowKeyName else { return }
+        guard keys != nil || usable else { return }
+        let result = check(sealed: sealed, keyName: name, payload: payload, keys: keys ?? store)
+        var report = ShadowReport(event: "import_check", device: MeetingShadowWorker.deviceID())
+        report.external_id = inbound.meetingID
+        report.key_name = name
+        report.result = result.result
+        report.detail = result.detail
+        report.sent_at = inbound.requestedAt.map { ISO8601DateFormatter().string(from: $0) }
+        _ = await LocalMeetingShadowAPI(base: localAPI).report([report])
+    }
+
+    static func check(sealed: URL, keyName: String, payload: Data, keys: MeetingKeyStore) -> (result: String, detail: String?) {
+        do {
+            guard let key = try keys.key(named: keyName) else { return ("key_missing", nil) }
+            var opened = Data()
+            try MeetingShadowFormat.open(sealed, key: key, keyName: keyName, blob: "payload") { opened.append($0) }
+            return opened == payload ? ("ok", nil) : ("mismatch", "the sealed payload isn't the readable one")
+        } catch let error as MeetingShadowError {
+            return (error.result, error.description)
+        } catch {
+            return ("error", error.localizedDescription)
+        }
+    }
+
+    struct PhoneCheck: Decodable {
+        var at: String?
+        var device: String
+        var result: String
+    }
+
+    /// The iPhone's latest check of its own shadow of this meeting.
+    static func forwardCheck(localAPI: URL, meetingID: String, json: String) async {
+        guard let check = try? JSONDecoder().decode(PhoneCheck.self, from: Data(json.utf8)) else { return }
+        var report = ShadowReport(event: "check", device: String(check.device.prefix(80)))
+        report.platform = "iphone"
+        report.external_id = meetingID
+        report.phase = "iphone"
+        report.result = check.result
+        _ = await LocalMeetingShadowAPI(base: localAPI).report([report])
+    }
+}

@@ -57,6 +57,13 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     /// audio and notes are then gone from this iPhone too; what's left is
     /// a stub (title, time, project, attendees).
     var shreddedAt: Date? = nil
+    /// Crypto-shredding trial (MeetingShadowPhone): the meeting's key, the
+    /// hash of the payload last sealed under it, and this iPhone's latest
+    /// check of its sealed copy.
+    var shadowKeyName: String? = nil
+    var shadowPayloadSHA: String? = nil
+    var shadowCheck: String? = nil
+    var shadowCheckedAt: Date? = nil
 
     static func == (lhs: StoredMeeting, rhs: StoredMeeting) -> Bool {
         lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.phase == rhs.phase

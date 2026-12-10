@@ -389,6 +389,15 @@ public final class MeetingShadow {
 
     public var exists: Bool { FileManager.default.fileExists(atPath: indexURL.path) }
 
+    /// The key name of a meeting with this id (the iPhone's meeting id is
+    /// the Mac's external id): `m-` and the id with anything but letters,
+    /// digits, `.`, `_` and `-` replaced by `_`, at most 120 characters of
+    /// it. The server computes the same (meeting_crypto_trial.key_name_for).
+    public static func keyName(meetingID: String) -> String {
+        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+        return "m-" + String(String(meetingID.map { allowed.contains($0) ? $0 : "_" }).prefix(120))
+    }
+
     /// SHA-256 over the sorted lines `name<TAB>sha256<TAB>size<LF>`: the
     /// same digest the server computes for the plaintext
     /// (meeting_crypto_trial.digest).

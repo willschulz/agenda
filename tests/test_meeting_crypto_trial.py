@@ -358,6 +358,25 @@ class CryptoTrialTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out, {"kind": "import_failed", "severity": "would_lose"})
         self.assertEqual(trial._row(self.conn, mid)["key_origin"], "iphone")
 
+    async def test_iphone_checks_forwarded_by_external_id(self):
+        trial.report(self.conn, {"event": "import_check", "device": "mac-1", "external_id": "p-5",
+                                 "key_name": "m-p-5", "result": "ok"}, T0)
+        await self._import("p-5")
+        trial.set_enabled(self.conn, True, T0)
+        out = trial.report(self.conn, {"event": "check", "device": "iphone-1", "platform": "iphone",
+                                       "external_id": "p-5", "phase": "iphone", "result": "key_missing"}, T0)
+        self.assertEqual(out["severity"], "would_lose")
+        self.assertEqual(self._events(trial.WOULD_LOSE), ["key_missing"])
+
+    async def test_an_iphone_key_is_discarded_even_with_the_trial_off(self):
+        trial.report(self.conn, {"event": "import_check", "device": "mac-1", "external_id": "p-6",
+                                 "key_name": "m-p-6", "result": "ok"}, T0)
+        await self._import("p-6")
+        self.mac.keychain["m-p-6"] = os.urandom(32)  # arrived from the iPhone
+        work, _ = self.mac.run(T0)
+        self.assertEqual([(i["action"], i["key_name"]) for i in work["items"]], [("discard", "m-p-6")])
+        self.assertEqual(self.mac.keychain, {})
+
     async def test_device_without_keychain_is_a_coverage_gap(self):
         out = trial.report(self.conn, {"event": "capability", "device": "dev", "capability": "no-keychain"}, T0)
         self.assertEqual(out["severity"], "coverage")
