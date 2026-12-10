@@ -53,6 +53,10 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     /// Shared with recordings of this meeting on the user's other devices
     /// (one started recording, the others joined).
     var sessionID: String? = nil
+    /// When the Mac shredded this meeting's raw content. Its transcript,
+    /// audio and notes are then gone from this iPhone too; what's left is
+    /// a stub (title, time, project, attendees).
+    var shreddedAt: Date? = nil
 
     static func == (lhs: StoredMeeting, rhs: StoredMeeting) -> Bool {
         lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.phase == rhs.phase
@@ -60,7 +64,7 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
             && lhs.durationSeconds == rhs.durationSeconds
             && lhs.projectStableID == rhs.projectStableID
             && lhs.notes == rhs.notes && lhs.failure == rhs.failure
-            && lhs.transcript == rhs.transcript
+            && lhs.transcript == rhs.transcript && lhs.shreddedAt == rhs.shreddedAt
     }
 
     func hash(into hasher: inout Hasher) {
@@ -72,7 +76,7 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     }
 
     var needsSending: Bool {
-        phase == .ready && projectStableID != nil && upload.revisionSent < revision
+        phase == .ready && projectStableID != nil && upload.revisionSent < revision && shreddedAt == nil
     }
 
     var isFiled: Bool {
@@ -86,8 +90,13 @@ enum MeetingFiles {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let url = base.appendingPathComponent("Meetings", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        // Recordings are user content, but large; keep them out of the
-        // device backup only if the user asks. Default: backed up.
+        // Raw recordings and transcripts stay out of iCloud and computer
+        // backups of this iPhone: the Mac shreds them after review, and a
+        // backup would keep them anyway.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var excluded = url
+        try? excluded.setResourceValues(values)
         return url
     }
 
@@ -136,6 +145,18 @@ enum MeetingFiles {
             return meeting
         }
         .sorted { $0.startedAt > $1.startedAt }
+    }
+
+    /// Deletes a meeting's raw files (audio, transcript copies, recognizer
+    /// output), keeping only its meeting.json, which the caller rewrites as
+    /// a stub.
+    static func deleteRawFiles(_ id: String) {
+        let fm = FileManager.default
+        let folder = root.appendingPathComponent(id, isDirectory: true)
+        for file in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        where file.lastPathComponent != "meeting.json" {
+            try? fm.removeItem(at: file)
+        }
     }
 
     static func delete(_ id: String) {
