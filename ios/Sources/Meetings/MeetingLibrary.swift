@@ -57,6 +57,8 @@ final class MeetingLibrary: ObservableObject {
     private lazy var processor = MeetingProcessor(diarizer: diarizer)
     private var queueTask: Task<Void, Never>?
     private let cloud = MeetingCloudSender()
+    /// When each filed meeting was last checked for shredding (this run).
+    private var shredChecks: [String: Date] = [:]
     /// Recording together with the user's other devices, and their shared
     /// voice profile.
     let link = MeetingDeviceLink()
@@ -440,10 +442,16 @@ final class MeetingLibrary: ObservableObject {
         }
     }
 
-    /// Asks iCloud whether the Mac has filed sent meetings yet.
+    /// Asks iCloud whether the Mac has filed sent meetings yet, and (about
+    /// once a day per meeting) whether it has shredded filed ones.
     func refreshFilingStatus() async {
         guard cloud.isEnabled else { return }
-        for meeting in meetings where meeting.upload.revisionSent > 0 && !meeting.isFiled {
+        let now = Date()
+        for meeting in meetings where meeting.upload.revisionSent > 0 && meeting.shreddedAt == nil {
+            if meeting.isFiled {
+                if let last = shredChecks[meeting.id], now.timeIntervalSince(last) < 24 * 3600 { continue }
+                shredChecks[meeting.id] = now
+            }
             if let status = try? await cloud.status(meetingID: meeting.id),
                var latest = self.meeting(meeting.id) {
                 apply(status, to: &latest)
@@ -458,11 +466,28 @@ final class MeetingLibrary: ObservableObject {
 
     private func apply(_ status: MeetingCloudRecord.FilingStatus?, to meeting: inout StoredMeeting) {
         guard let status else { return }
+        if let shredded = status.shreddedAt, meeting.shreddedAt == nil {
+            shredLocally(&meeting, at: shredded)
+        }
         meeting.upload.filedRevision = status.filedRevision
         meeting.upload.filedAt = status.filedAt
         meeting.upload.filedPath = status.filedPath
         meeting.upload.macError = status.error
         meeting.upload.audioFiledOnMac = meeting.upload.audioFiledOnMac || status.audioFiled
+    }
+
+    /// The Mac shredded this meeting: delete the raw content here too and
+    /// keep a stub. Bookmarks go with the times they point into.
+    private func shredLocally(_ meeting: inout StoredMeeting, at date: Date) {
+        MeetingFiles.deleteRawFiles(meeting.id)
+        meeting.transcript = nil
+        meeting.artifacts = nil
+        meeting.notes = ""
+        meeting.bookmarks = []
+        meeting.workingAudioFile = nil
+        meeting.archiveAudioFile = nil
+        meeting.failure = nil
+        meeting.shreddedAt = date
     }
 
     private func save(_ meeting: StoredMeeting) {
@@ -523,6 +548,10 @@ final class MeetingCloudSender: @unchecked Sendable {
         } catch let error as CKError where error.code == .unknownItem {
             record = CKRecord(recordType: MeetingCloudRecord.recordType, recordID: recordID)
         }
+        if record[MeetingCloudRecord.shreddedAtKey] != nil {
+            // The Mac shredded this meeting: never send its content again.
+            return MeetingCloudRecord.filingStatus(record)
+        }
         let audioAlreadyFiled = record[MeetingCloudRecord.audioFiledKey] as? Int == 1
         MeetingCloudRecord.populate(
             record,
@@ -543,8 +572,11 @@ final class MeetingCloudSender: @unchecked Sendable {
     }
 
     func status(meetingID: String) async throws -> MeetingCloudRecord.FilingStatus {
-        let record = try await database.record(for: MeetingCloudRecord.recordID(meetingID: meetingID))
-        return MeetingCloudRecord.filingStatus(record)
+        // Plain fields only: reading status shouldn't download the assets.
+        let recordID = MeetingCloudRecord.recordID(meetingID: meetingID)
+        let fetched = try await database.records(for: [recordID], desiredKeys: MeetingCloudRecord.statusKeys)
+        guard let result = fetched[recordID] else { throw CKError(.unknownItem) }
+        return MeetingCloudRecord.filingStatus(try result.get())
     }
 
     static func describe(_ error: Error) -> String {

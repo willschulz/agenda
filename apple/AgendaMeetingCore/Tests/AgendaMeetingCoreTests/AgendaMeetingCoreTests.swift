@@ -356,6 +356,43 @@ final class MeetingCloudRecordTests: XCTestCase {
         let record = CKRecord(recordType: "Project")
         XCTAssertNil(MeetingCloudRecord.inbound(record))
     }
+
+    func testMarkShreddedClearsAssetsAndKeepsTheFirstDate() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let payloadURL = dir.appendingPathComponent("payload.json")
+        try Data("{}".utf8).write(to: payloadURL)
+        let record = CKRecord(
+            recordType: MeetingCloudRecord.recordType,
+            recordID: MeetingCloudRecord.recordID(meetingID: "abc")
+        )
+        record[MeetingCloudRecord.meetingIDKey] = "abc" as CKRecordValue
+        record[MeetingCloudRecord.payloadKey] = CKAsset(fileURL: payloadURL)
+        let first = Date(timeIntervalSince1970: 1_000)
+        MeetingCloudRecord.markShredded(record, at: first)
+        XCTAssertNil(record[MeetingCloudRecord.payloadKey])
+        XCTAssertNil(record[MeetingCloudRecord.audioKey])
+        XCTAssertEqual(MeetingCloudRecord.filingStatus(record).shreddedAt, first)
+        XCTAssertEqual(MeetingCloudRecord.inbound(record)?.shreddedAt, first)
+        MeetingCloudRecord.markShredded(record, at: Date())
+        XCTAssertEqual(MeetingCloudRecord.filingStatus(record).shreddedAt, first)
+    }
+
+    /// The Mac strips a record fetched with only the plain fields (so the
+    /// assets aren't downloaded); clearing an asset it never fetched must
+    /// still be sent to the server as a change.
+    func testShreddingAPartlyFetchedRecordSendsTheClearedAssets() {
+        let record = CKRecord(
+            recordType: MeetingCloudRecord.recordType,
+            recordID: MeetingCloudRecord.recordID(meetingID: "abc")
+        )
+        MeetingCloudRecord.markShredded(record)
+        let changed = Set(record.changedKeys())
+        XCTAssertTrue(changed.isSuperset(of: [
+            MeetingCloudRecord.payloadKey, MeetingCloudRecord.audioKey, MeetingCloudRecord.shreddedAtKey,
+        ]), "changed keys: \(changed)")
+    }
 }
 
 final class MeetingAlignerBoundaryTests: XCTestCase {

@@ -61,7 +61,9 @@ struct MacRecording: Codable, Identifiable, Equatable {
 /// Where recordings live until they are filed: one folder per recording
 /// under Application Support/Agenda/Meetings. After filing, the audio is
 /// in the meeting's own folder, so the recording's audio here is removed;
-/// the transcript and the recognizer's words stay.
+/// the transcript and the recognizer's words stay until Agenda shreds the
+/// meeting, which removes the whole folder (and, while shredding is on,
+/// keeps these folders out of Time Machine).
 enum MacRecordingStore {
     static var root: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -86,6 +88,12 @@ enum MacRecordingStore {
     static var profileURL: URL { root.appendingPathComponent("voice-profile.json") }
 
     static func save(_ recording: MacRecording) {
+        // A filed recording whose folder is gone was shredded by Agenda:
+        // don't bring the folder back.
+        if recording.state == .filed,
+           !FileManager.default.fileExists(atPath: root.appendingPathComponent(recording.id, isDirectory: true).path) {
+            return
+        }
         guard let data = try? MeetingCloudRecord.encoder().encode(recording) else { return }
         try? data.write(to: metaURL(recording.id), options: .atomic)
     }

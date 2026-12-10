@@ -14,8 +14,14 @@ import Foundation
 ///   the fetch cycle.
 /// - To free iCloud space after filing, the Mac clears the audio asset
 ///   field (a modification), not the record.
+/// - When the Mac shreds a meeting's raw content, it clears both assets
+///   and sets `shreddedAt` (again a modification): the record stays as a
+///   tombstone, and devices delete their own copies when they see it.
 public enum MeetingCloudRecord {
-    public static let zoneName = "AgendaMeetings"
+    /// `AGENDA_MEETINGS_ZONE` points the meetings code at another zone, so
+    /// a signed test build can try shredding without touching real records.
+    public static let zoneName = ProcessInfo.processInfo.environment["AGENDA_MEETINGS_ZONE"]
+        .flatMap { $0.isEmpty ? nil : $0 } ?? "AgendaMeetings"
     public static let recordType = "AgendaMeeting"
     public static let schemaVersion = 1
 
@@ -49,6 +55,15 @@ public enum MeetingCloudRecord {
     public static let filedPathKey = "filedPath"
     public static let fileErrorKey = "fileError"
     public static let audioFiledKey = "audioFiled"
+    /// When the Mac shredded the meeting's raw content (transcript and
+    /// audio assets cleared). Set once; never cleared.
+    public static let shreddedAtKey = "shreddedAt"
+    /// The plain fields: enough to read filing status without downloading
+    /// the assets.
+    public static let statusKeys: [CKRecord.FieldKey] = [
+        meetingIDKey, revisionKey, filedRevisionKey, filedAtKey, filedPathKey, fileErrorKey,
+        audioFiledKey, shreddedAtKey,
+    ]
 
     /// What the payload asset holds.
     public struct Payload: Codable, Sendable, Equatable {
@@ -111,6 +126,7 @@ public enum MeetingCloudRecord {
         public var audioURL: URL?
         public var audioExtension: String
         public var audioFiled: Bool
+        public var shreddedAt: Date?
 
         public var needsFiling: Bool { revision > filedRevision }
     }
@@ -130,8 +146,22 @@ public enum MeetingCloudRecord {
             payloadURL: (record[payloadKey] as? CKAsset)?.fileURL,
             audioURL: (record[audioKey] as? CKAsset)?.fileURL,
             audioExtension: record[audioExtensionKey] as? String ?? "m4a",
-            audioFiled: record[audioFiledKey] as? Int == 1
+            audioFiled: record[audioFiledKey] as? Int == 1,
+            shreddedAt: record[shreddedAtKey] as? Date
         )
+    }
+
+    /// Strips a record whose meeting was shredded on the Mac: clears the
+    /// transcript and audio assets and stamps `shreddedAt` (kept if already
+    /// set). Save it with `.changedKeys`.
+    public static func markShredded(_ record: CKRecord, at date: Date = Date()) {
+        record[payloadKey] = nil
+        record[audioKey] = nil
+        record[audioFiledKey] = 1 as CKRecordValue
+        record[fileErrorKey] = nil
+        if record[shreddedAtKey] == nil {
+            record[shreddedAtKey] = date as CKRecordValue
+        }
     }
 
     /// Marks a record filed (Mac side). Clears the audio asset when the
@@ -164,6 +194,7 @@ public enum MeetingCloudRecord {
         public var filedPath: String?
         public var error: String?
         public var audioFiled: Bool
+        public var shreddedAt: Date? = nil
     }
 
     public static func filingStatus(_ record: CKRecord) -> FilingStatus {
@@ -172,7 +203,8 @@ public enum MeetingCloudRecord {
             filedAt: record[filedAtKey] as? Date,
             filedPath: record[filedPathKey] as? String,
             error: record[fileErrorKey] as? String,
-            audioFiled: record[audioFiledKey] as? Int == 1
+            audioFiled: record[audioFiledKey] as? Int == 1,
+            shreddedAt: record[shreddedAtKey] as? Date
         )
     }
 }

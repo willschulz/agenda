@@ -12,7 +12,9 @@ import Foundation
 /// (`POST /api/meetings/import`, which stores the meeting in Agenda and
 /// writes its folder), then marks the record filed so the iPhone can show where it
 /// went. After the audio is copied, it clears the audio asset to give the
-/// iCloud space back. It never deletes records or the zone (see
+/// iCloud space back. When Agenda shreds a meeting's raw content, the
+/// inbox strips the record too: both assets cleared, `shreddedAt` set, the
+/// record kept as a tombstone. It never deletes records or the zone (see
 /// `MeetingCloudRecord`).
 @available(macOS 14.0, *)
 actor MeetingInbox {
@@ -97,6 +99,7 @@ actor MeetingInbox {
                 }
                 if !changes.moreComing || !allFiled { break }
             }
+            await stripShredded()
             if filedCount > 0 {
                 // A meeting from the iPhone may have been recorded on this
                 // Mac (or another device) too.
@@ -161,6 +164,11 @@ actor MeetingInbox {
                 path: folder,
                 audioCopied: audioCopied
             )
+            if result["shredded"] as? Bool == true {
+                // Agenda shredded this meeting already (an old device sent
+                // it again): strip what it brought back.
+                MeetingCloudRecord.markShredded(record)
+            }
             _ = try await database.modifyRecords(
                 saving: [record],
                 deleting: [],
@@ -173,6 +181,59 @@ actor MeetingInbox {
             NSLog("Agenda meetings: filing %@ failed: %@", inbound.meetingID, error.localizedDescription)
             return false
         }
+    }
+
+    // MARK: Shredded meetings
+
+    private struct CloudPending: Decodable {
+        struct Item: Decodable { var record_meeting_id: String }
+        var meetings: [Item]
+    }
+
+    /// Strips the iCloud copies of meetings Agenda has shredded: fetches
+    /// each record's plain fields only (no asset download), clears the
+    /// assets, stamps `shreddedAt`, and reports back. A record that no
+    /// longer exists counts as done. Failures wait for the next pass.
+    private func stripShredded() async {
+        guard
+            let (data, response) = try? await URLSession.shared.data(
+                from: localAPI.appendingPathComponent("api/meeting-shred/cloud-pending")
+            ),
+            (response as? HTTPURLResponse)?.statusCode == 200,
+            let pending = try? JSONDecoder().decode(CloudPending.self, from: data),
+            !pending.meetings.isEmpty
+        else { return }
+        var done: [String] = []
+        for item in pending.meetings {
+            let recordID = MeetingCloudRecord.recordID(meetingID: item.record_meeting_id)
+            do {
+                let fetched = try await database.records(for: [recordID], desiredKeys: MeetingCloudRecord.statusKeys)
+                switch fetched[recordID] {
+                case .success(let record):
+                    MeetingCloudRecord.markShredded(record)
+                    let saved = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .changedKeys)
+                    if case .failure(let error)? = saved.saveResults[recordID] { throw error }
+                    done.append(item.record_meeting_id)
+                case .failure(let error as CKError) where error.code == .unknownItem:
+                    done.append(item.record_meeting_id)
+                case .failure(let error):
+                    throw error
+                case nil:
+                    continue
+                }
+            } catch let error as CKError where error.code == .unknownItem {
+                done.append(item.record_meeting_id)
+            } catch {
+                NSLog("Agenda meetings: stripping %@ failed: %@", item.record_meeting_id, error.localizedDescription)
+            }
+        }
+        guard !done.isEmpty else { return }
+        var request = URLRequest(url: localAPI.appendingPathComponent("api/meeting-shred/cloud-done"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["record_meeting_ids": done])
+        _ = try? await URLSession.shared.data(for: request)
+        NSLog("Agenda meetings: stripped %d shredded meeting(s) in iCloud", done.count)
     }
 
     private func markFailed(_ record: CKRecord, error: String) async {
