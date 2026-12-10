@@ -355,19 +355,11 @@ def review_prompt(meeting: dict[str, Any], sources: list[str]) -> str:
     )
 
 
-def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str, Any]]:
-    """Unreviewed meetings, newest first, each once: recordings of the same
-    meeting (another device, or Zoom) are one entry, and the whole meeting
-    counts as reviewed once any of its recordings is."""
-    rows = {
-        int(r["id"]): r for r in conn.execute(
-            "SELECT id, title, started_at, duration_seconds, source, review_status FROM meetings "
-            "WHERE trashed_at IS NULL"
-        ).fetchall()
-    }
-    links = overlaps(conn)
+def _recording_groups(rows: dict[int, Any], links: dict[int, list[int]]) -> list[list[int]]:
+    """``rows``' ids split into meetings, newest first: recordings linked by
+    session or overlapping time (directly or through each other) are one."""
     seen: set[int] = set()
-    out = []
+    groups = []
     for r in sorted(rows.values(), key=lambda r: (r["started_at"] or "", r["id"]), reverse=True):
         start = int(r["id"])
         if start in seen:
@@ -380,9 +372,73 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
             seen.add(m)
             members.append(m)
             todo.extend(links.get(m, []))
+        groups.append(members)
+    return groups
+
+
+def reviewed_with(
+    conn: sqlite3.Connection, links: Optional[dict[int, list[int]]] = None
+) -> dict[int, dict[str, Any]]:
+    """Meetings not marked reviewed themselves whose meeting was reviewed
+    through another recording of it (another device, or a Zoom drop that
+    arrived after the review): id -> that recording's id and reviewed_at.
+
+    Derived when read, so a recording added after the review, or linked to
+    the others only once it was transcribed, counts as reviewed with no
+    write, and un-reviewing the reviewed one un-reviews it too."""
+    rows = {
+        int(r["id"]): r for r in conn.execute(
+            "SELECT id, started_at, review_status, reviewed_at FROM meetings WHERE trashed_at IS NULL"
+        ).fetchall()
+    }
+    out: dict[int, dict[str, Any]] = {}
+    for members in _recording_groups(rows, overlaps(conn) if links is None else links):
+        done = sorted(
+            (rows[m] for m in members if rows[m]["review_status"] == "reviewed"),
+            key=lambda r: (r["reviewed_at"] or "", r["id"]),
+        )
+        if not done:
+            continue
+        for m in members:
+            if rows[m]["review_status"] != "reviewed":
+                out[m] = {"meeting_id": int(done[-1]["id"]), "reviewed_at": done[-1]["reviewed_at"]}
+    return out
+
+
+def _apply_group_review(d: dict[str, Any], via: dict[int, dict[str, Any]]) -> dict[str, Any]:
+    """Shows a meeting reviewed through another of its recordings as reviewed."""
+    other = via.get(d["id"])
+    if other:
+        d["review_status"] = "reviewed"
+        d["reviewed_at"] = d.get("reviewed_at") or other["reviewed_at"]
+        d["reviewed_with"] = other["meeting_id"]
+    return d
+
+
+def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str, Any]]:
+    """Unreviewed meetings, newest first, each once: recordings of the same
+    meeting (another device, or Zoom) are one entry, and the whole meeting
+    counts as reviewed once any of its recordings is. A dropped recording
+    still waiting for its transcript isn't ready to review: until it has
+    one, its time isn't known well enough to tell which meeting it is."""
+    waiting = {p["meeting_id"] for p in pending_transcriptions(conn)}
+    rows = {
+        int(r["id"]): r for r in conn.execute(
+            "SELECT id, title, started_at, duration_seconds, source, review_status FROM meetings "
+            "WHERE trashed_at IS NULL"
+        ).fetchall()
+    }
+    links = overlaps(conn)
+    out = []
+    for members in _recording_groups(rows, links):
+        start = members[0]
         if any(rows[m]["review_status"] == "reviewed" for m in members):
             continue
-        members.sort()
+        members = sorted(m for m in members if m not in waiting)
+        if not members:
+            continue
+        if start not in members:
+            start = max(members, key=lambda m: (rows[m]["started_at"] or "", m))
         primary = next((m for m in members if rows[m]["source"] == "files"), None)
         if primary is None and len(members) > 1:
             combined = combined_for(conn, start)
@@ -598,7 +654,9 @@ def get(conn: sqlite3.Connection, meeting_id: int, *, full: bool = True) -> Opti
     if row is None:
         return None
     d = _row_to_dict(row, tags(conn, [meeting_id])[meeting_id], full)
-    d["overlaps"] = overlaps(conn).get(d["id"], [])
+    links = overlaps(conn)
+    d["overlaps"] = links.get(d["id"], [])
+    _apply_group_review(d, reviewed_with(conn, links))
     if full:
         said = "\n".join(row[k] or "" for k in ("transcript", "notes_text", "chat_text"))
         d["known_corrections"] = known_corrections(conn, meeting_id, said)
@@ -666,9 +724,18 @@ def list_meetings(
             f"AND status IN ({','.join('?' * len(statuses))}))"
         )
         params.extend([project_id, *statuses])
+    # A recording counts as reviewed when its meeting was reviewed through
+    # another recording of it (see reviewed_with).
+    overlap_map = overlaps(conn)
+    via = reviewed_with(conn, overlap_map)
     if review_status in REVIEW_STATUSES:
-        where.append("review_status = ?")
-        params.append(review_status)
+        marks = ",".join("?" * len(via))
+        if review_status == "reviewed":
+            where.append(f"(review_status = 'reviewed' OR id IN ({marks}))" if via else "review_status = 'reviewed'")
+        else:
+            where.append(f"(review_status = ? AND id NOT IN ({marks}))" if via else "review_status = ?")
+            params.append(review_status)
+        params.extend(via)
     if query:
         words = [w for w in re.findall(r"\w+", query.lower()) if len(w) > 1][:6]
         for w in words:
@@ -686,12 +753,11 @@ def list_meetings(
     params.append(max(1, min(int(limit), 500)))
     rows = conn.execute(sql, params).fetchall()
     tag_map = tags(conn, [int(r["id"]) for r in rows])
-    overlap_map = overlaps(conn)
     out = []
     for r in rows:
         d = _row_to_dict(r, tag_map[int(r["id"])], False)
         d["overlaps"] = overlap_map.get(d["id"], [])
-        out.append(d)
+        out.append(_apply_group_review(d, via))
     return out
 
 

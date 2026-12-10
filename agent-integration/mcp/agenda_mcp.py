@@ -82,6 +82,13 @@ project's context, lose no idea or commitment, record decisions where the
 user and their collaborators will see them, and turn action items into
 tracked work that agents can start on. Work in these steps, in order.
 
+What you write must stand on its own: Agenda can shred the raw recording
+and transcript after review. Transcript timestamps ("[h:mm:ss]") are for
+finding things while you review (bookmarks, screens, questions to the
+user); never put them in anything kept: the review, lab notes, todo notes,
+pages. Paraphrase what was said; quote the meeting only for a
+non-standard phrase that has no good plain substitute.
+
 1. Read everything before saying anything.
    - get_meeting(M{meeting_id}); keep calling with transcript_offset until
      there is no transcript_next_offset. Read notes, chat and screens (text
@@ -176,7 +183,8 @@ tracked work that agents can start on. Work in these steps, in order.
    - Lab notes: one per tagged project, 2-4 sentences specific to it,
      ending "(meeting M{meeting_id}, <date>)". Decisions that change a
      project's direction go in its note, so collaborators see them.
-   - Cite screens where they matter ("[screen 0:12:34]").
+   - Say what was on screen where it matters (the document, the figure),
+     without a timestamp.
    - Project context: northstar or path additions, as proposals only.
    - Open questions the meeting left.
    Ask the user to approve or edit; point out the 1-3 items you are least
@@ -186,8 +194,8 @@ tracked work that agents can start on. Work in these steps, in order.
    - tag_meeting for each confirmed project (tagged=false for wrong
      suggestions); record_meeting_review with the approved text.
    - add_note on each project; create_todo for each item (title at most 8
-     words; notes: the context, who asked, due date, the transcript line
-     with its timestamp, "From meeting M{meeting_id}"); add_note on existing
+     words; notes: the context, who asked, due date, what was said
+     (paraphrased, no timestamp), "From meeting M{meeting_id}"); add_note on existing
      todos the meeting touched; update_project_context only for approved
      additions; close_out with complete only where the user said yes.
    - Report every write with its id (#todo, project, meeting).
@@ -211,8 +219,8 @@ tracked work that agents can start on. Work in these steps, in order.
    claude-artifacts page). Ask first; publish nothing unasked. The page:
    - Holds only the approved review: who met and when, a 2-3 sentence
      summary, next steps with dates, a timeline where the meeting set one,
-     decisions, action items, ideas and open questions. Cite transcript
-     times ("[0:28]") so attendees can check them against the recording.
+     decisions, action items, ideas and open questions. No transcript
+     times: the recording may not be kept.
    - Action items per owner, with a filter by person and a "copy as
      checklist" button, so each attendee takes their own list away.
    - Questions the meeting left for a specific attendee, which they can

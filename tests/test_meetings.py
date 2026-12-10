@@ -425,6 +425,66 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         # Backfill doesn't import the drop's meeting.json a second time.
         self.assertEqual(main.backfill_meetings(Path(self.temp.name))["imported"], 0)
 
+    async def test_a_zoom_drop_of_a_reviewed_meeting_is_reviewed_too(self):
+        # The phone's recording was reviewed; the meeting's Zoom recording was
+        # dropped afterwards (loose files: dated by the audio's end time, so
+        # it links to the phone's only once transcribed).
+        phone = _transcript(title="Weekly sync")
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            result = await main.import_meeting(main.MeetingImport(
+                meeting_id="p-1", source="iphone", revision=1, markdown="# x", transcript=phone,
+            ))
+            await self._drain()
+        phone_id = result["meeting_id"]
+        await main.update_meeting(phone_id, main.MeetingReview(review_status="reviewed"))
+        self.assertEqual((await main.pending_meeting_reviews())["meetings"], [])
+
+        folder = Path(self.temp.name) / "drop"
+        folder.mkdir()
+        (folder / "audio1790540693.m4a").write_bytes(b"x" * 50)
+        zoom = main.meeting_store.create(
+            self.conn, title="audio1790540693", started_at="2026-03-04T16:00:35+00:00",
+            duration_seconds=0, source="files", transcript="", folder=str(folder),
+            files=[{"path": "audio1790540693.m4a", "kind": "media", "size": 50}],
+        )
+        self.conn.execute("UPDATE meetings SET created_at = ? WHERE id = ?", ("2026-03-04T16:05:00+00:00", zoom))
+        self.conn.commit()
+        # Waiting for its transcript, it isn't up for review yet.
+        self.assertEqual((await main.pending_meeting_reviews())["meetings"], [])
+
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            await main.save_meeting_transcription(zoom, main.MeetingTranscriptionResult(
+                transcript={**_transcript(), "durationSeconds": 0, "recordedOn": "zoom",
+                            "turns": [{"speakerKey": "S1", "start": 7, "end": 1835, "text": "Hi."}]},
+                markdown="# Weekly sync",
+            ))
+            await self._drain()
+        self.assertEqual((await main.get_meeting(zoom))["overlaps"], [phone_id])
+        # Its meeting was reviewed (as the phone's recording), so it was too.
+        self.assertEqual((await main.pending_meeting_reviews())["meetings"], [])
+        shown = await main.get_meeting(zoom)
+        self.assertEqual(shown["review_status"], "reviewed")
+        self.assertEqual(shown["reviewed_with"], phone_id)
+        self.assertIsNotNone(shown["reviewed_at"])
+        unreviewed = (await main.list_meetings(review_status="new"))["meetings"]
+        self.assertEqual(unreviewed, [])
+        reviewed = (await main.list_meetings(review_status="reviewed"))["meetings"]
+        self.assertEqual(sorted(m["id"] for m in reviewed), sorted([phone_id, zoom]))
+        listed = {m["id"]: m for m in (await main.list_meetings())["meetings"]}
+        self.assertEqual(listed[zoom]["review_status"], "reviewed")
+        self.assertNotIn("reviewed_with", listed[phone_id])
+        # Nothing was written to the Zoom recording's row.
+        row = self.conn.execute("SELECT review_status FROM meetings WHERE id = ?", (zoom,)).fetchone()
+        self.assertEqual(row["review_status"], "new")
+
+        # Un-reviewing the meeting puts it back, once, through the Zoom recording.
+        await main.update_meeting(phone_id, main.MeetingReview(review_status="new"))
+        pending = (await main.pending_meeting_reviews())["meetings"]
+        self.assertEqual([p["meeting_ids"] for p in pending], [sorted([phone_id, zoom])])
+        self.assertEqual(pending[0]["meeting_id"], zoom)
+        self.assertEqual((await main.get_meeting(zoom))["review_status"], "new")
+        self.assertEqual(len((await main.list_meetings(review_status="new"))["meetings"]), 2)
+
     async def test_unknown_project_is_stored_untagged(self):
         body = main.MeetingImport(
             meeting_id="m-9", project_stable_id="not-a-project", revision=1,

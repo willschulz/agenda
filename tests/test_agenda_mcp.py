@@ -175,8 +175,10 @@ class AgendaMcpTests(unittest.TestCase):
 
     def _meeting(self, transcript):
         conn = db.get_conn()
+        # A day apart: recordings at the same time would be one meeting.
+        day = conn.execute("SELECT COUNT(*) FROM meetings").fetchone()[0] + 1
         mid = meeting_store.create(
-            conn, title="GMT20261208 Recording", started_at="2026-12-08T14:00:00-05:00",
+            conn, title="GMT20261208 Recording", started_at=f"2026-11-{day:02d}T14:00:00-05:00",
             duration_seconds=1800, transcript=transcript,
             participants=[{"name": "Alex"}, {"name": "Sam"}],
         )
@@ -267,8 +269,11 @@ class AgendaMcpTests(unittest.TestCase):
             ])
             # Later pages carry only the transcript.
             self.assertNotIn("bookmarks", self.ok("get_meeting", meeting_id=mid, transcript_offset=5))
-            self.assertIn("bookmarks are moments the user flagged",
-                          self.ok("start_meeting_review", meeting_id=mid)["workflow"])
+            workflow = self.ok("start_meeting_review", meeting_id=mid)["workflow"]
+            self.assertIn("bookmarks are moments the user flagged", workflow)
+            # Kept outputs carry no transcript timestamps (raw content may be shredded).
+            self.assertIn("never put them in anything kept", workflow)
+            self.assertNotIn("[screen 0:12:34]", workflow)
             self.ok("record_meeting_review", meeting_id=mid, summary="Checked.")
         # No meeting.json (e.g. a Zoom import): no bookmarks key.
         mid = self._meeting("[0:00:01] Alex: hi.")
