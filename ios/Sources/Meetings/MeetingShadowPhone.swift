@@ -15,6 +15,13 @@ import Foundation
 /// a day. Without the access group this is dormant: nothing is sealed and
 /// no key is made. Plaintext stays authoritative either way.
 ///
+/// The iPhone can't see the Mac's trial switch, so it is dormant unless
+/// the build sets `AgendaMeetingKeyAccessGroup` (the shipped Info.plist
+/// doesn't): the iPhone half of the trial is turned on by a build, after
+/// the CloudKit schema has the `shadowPayload`, `shadowKeyName` and
+/// `shadowCheck` fields in Production (a save with an unknown field fails
+/// the whole upload there).
+///
 /// The iPhone never destroys a key: the Mac does, after its check at
 /// shred time, and the deletion reaches the iPhone through iCloud
 /// Keychain. The iPhone only deletes its own sealed copy when it learns
