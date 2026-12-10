@@ -35,7 +35,18 @@ struct MeetingDetailView: View {
     private func content(_ meeting: StoredMeeting) -> some View {
         List {
             headerSection(meeting)
-            statusSection(meeting)
+            if let shredded = meeting.shreddedAt {
+                Section {
+                    Label(
+                        "Recording and transcript shredded on \(shredded.formatted(date: .abbreviated, time: .omitted)), after review on your Mac. The review is kept there.",
+                        systemImage: "scissors"
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(AgendaPalette.muted)
+                }
+            } else {
+                statusSection(meeting)
+            }
             if let transcript = meeting.transcript {
                 speakersSection(meeting, transcript)
                 transcriptSection(meeting, transcript)
