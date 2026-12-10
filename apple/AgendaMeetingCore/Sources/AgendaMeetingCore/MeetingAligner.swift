@@ -166,22 +166,7 @@ public enum MeetingAligner {
         options: Options = .standard
     ) -> [MeetingTurn] {
         let ordered = words.sorted { $0.start < $1.start }
-        var speakers = assignSpeakers(
-            words: ordered,
-            segments: segments,
-            options: options
-        )
-        speakers = smoothBlips(
-            words: ordered,
-            speakers: speakers,
-            minSeconds: options.minInterjectionSeconds
-        )
-        speakers = snapToSentenceEnds(
-            words: ordered,
-            speakers: speakers,
-            segments: segments,
-            options: options
-        )
+        let speakers = wordSpeakers(words: ordered, segments: segments, options: options)
         var turns: [MeetingTurn] = []
         var currentWords: [MeetingWord] = []
         var currentSpeaker: String?
@@ -218,6 +203,30 @@ public enum MeetingAligner {
         }
         flush()
         return turns
+    }
+
+    /// The speaker of each word (in time order), as `turns` assigns them.
+    public static func wordSpeakers(
+        words ordered: [MeetingWord],
+        segments: [MeetingSpeakerSegment],
+        options: Options = .standard
+    ) -> [String] {
+        var speakers = assignSpeakers(
+            words: ordered,
+            segments: segments,
+            options: options
+        )
+        speakers = smoothBlips(
+            words: ordered,
+            speakers: speakers,
+            minSeconds: options.minInterjectionSeconds
+        )
+        return snapToSentenceEnds(
+            words: ordered,
+            speakers: speakers,
+            segments: segments,
+            options: options
+        )
     }
 
     /// Joins adjacent turns by the same speaker (after an edit or a merge)
@@ -368,7 +377,7 @@ public enum MeetingAligner {
         return token.lowercased() == "n't"
     }
 
-    static func endsSentence(_ text: String) -> Bool {
+    public static func endsSentence(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let last = trimmed.last else { return false }
         return last == "." || last == "?" || last == "!"

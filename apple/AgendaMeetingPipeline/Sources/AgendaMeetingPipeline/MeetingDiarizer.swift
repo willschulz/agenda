@@ -197,6 +197,43 @@ public actor MeetingDiarizer {
         )
     }
 
+    /// Re-checks short turns by their own voice (`MeetingSentenceRecheck`):
+    /// embeds each sentence-sized unit of the transcript and moves the ones
+    /// that clearly sound like another speaker. Returns the diarization with
+    /// those units' time given to their new speaker, and how many moved.
+    public func recheckSentences(
+        fileURL: URL,
+        words: [MeetingWord],
+        diarization: MeetingDiarization,
+        options: MeetingSentenceRecheck.Options = .standard
+    ) async throws -> (diarization: MeetingDiarization, moved: Int) {
+        let ordered = words.sorted { $0.start < $1.start }
+        let speakers = MeetingAligner.wordSpeakers(words: ordered, segments: diarization.segments)
+        let units = MeetingSentenceRecheck.units(words: ordered, speakers: speakers, options: options)
+        let embeddable = units.indices.filter { units[$0].duration >= options.minUnitSeconds }
+        guard Set(units.map(\.speakerKey)).count >= 2, embeddable.count >= 4 else {
+            return (diarization, 0)
+        }
+        let manager = try await managerFor(expectedSpeakers: managerSpeakerCount)
+        let factory = AudioSourceFactory()
+        let (source, _) = try factory.makeDiskBackedSource(from: fileURL, targetSampleRate: 16_000)
+        defer { source.cleanup() }
+        let raw = try await manager.embedSpans(
+            audioSource: source,
+            spans: embeddable.map { units[$0].start..<units[$0].end }
+        )
+        guard raw.count == embeddable.count else { return (diarization, 0) }
+        var embeddings = [[Float]?](repeating: nil, count: units.count)
+        for (position, index) in embeddable.enumerated() { embeddings[index] = raw[position] }
+        let keys = MeetingSentenceRecheck.decide(units: units, embeddings: embeddings, options: options)
+        let moved = zip(units, keys).filter { $0.speakerKey != $1 }.count
+        guard moved > 0 else { return (diarization, 0) }
+        var result = diarization
+        result.segments = MeetingSentenceRecheck.repaint(segments: diarization.segments, units: units, keys: keys)
+        result.engine += ", short turns re-checked by voice"
+        return (result, moved)
+    }
+
     /// Whether clustering failed to separate a two-person meeting: one
     /// voice has under 12% of the talk, or the two centroids are close.
     public nonisolated static func needsTwoSpeakerRefinement(_ diarization: MeetingDiarization) -> Bool {
