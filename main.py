@@ -2875,10 +2875,120 @@ def _drop_repeated_lines(summary: str) -> str:
     return "\n".join(out).strip()
 
 
+_SUMMARY_HEADINGS = {"decisions": "Decisions:", "action items": "Action items:"}
+_SENTENCE_END = re.compile(r"""[.!?…][)"'”’]*$""")
+
+
+def _summary_heading(line: str) -> Optional[str]:
+    """"Decisions:" / "Action items:" however the model dressed it up
+    ("**Action Items:**", "## Decisions"), else None."""
+    bare = line.strip().strip("#*_ ").rstrip(":").strip("*_ ").lower()
+    return _SUMMARY_HEADINGS.get(bare)
+
+
+def _is_bullet(line: str) -> bool:
+    return bool(re.match(r"\s*(?:[-*•]|\d+[.)])\s+", line))
+
+
+def _trim_cut_off_end(summary: str) -> str:
+    """The on-device model stops at its token budget mid-sentence and says
+    nothing about it. Drop a last bullet that doesn't end a sentence, cut a
+    last paragraph back to its last full sentence, and drop a heading left
+    with nothing under it."""
+    lines = summary.rstrip().splitlines()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if lines and not _SENTENCE_END.search(lines[-1].rstrip()) and _summary_heading(lines[-1]) is None:
+        last = lines.pop()
+        if not _is_bullet(last):
+            ends = [m.end() for m in re.finditer(r"""[.!?…][)"'”’]*(?=\s)""", last)]
+            if ends:
+                lines.append(last[: ends[-1]])
+    while lines and (not lines[-1].strip() or _summary_heading(lines[-1]) is not None):
+        lines.pop()
+    return "\n".join(lines).strip()
+
+
+_SECTION_CAPS = {"Decisions:": 6, "Action items:": 8}
+_TALK_VERB = re.compile(
+    r"(discuss|emphasi[sz]|explain|mention|express|suggest|propos|highlight|stress|"
+    r"want|consider|talk|agree)\w*$"
+)
+
+
+def _is_discussion_bullet(bullet: str) -> bool:
+    """An "action item" that only reports talk ("Josh emphasized ...",
+    "Will and Sam discuss the budget"): the on-device model files much of
+    the conversation under action items. Talking *with* someone ("discuss
+    the budget with Sam") and agreeing *to* do something are kept."""
+    words = re.sub(r"^\s*[-*•]\s+", "", bullet).split()
+    for i, word in enumerate(words[:5]):
+        verb = _TALK_VERB.match(word.lower().strip(",.;:"))
+        if not verb:
+            continue
+        stem, after = verb.group(1), (words[i + 1].lower() if i + 1 < len(words) else "")
+        if stem == "agree" and after == "to":
+            return False
+        if stem == "talk" and after != "about":
+            return False
+        if stem in ("discuss", "talk") and " with " in bullet:
+            return False
+        return True
+    return False
+
+
+def _tidy_summary(summary: str, context: str = "") -> str:
+    """Post-process an on-device summary before it's stored: plain section
+    headings, "- " bullets, no loops, and no line cut off mid-sentence.
+    ``context`` is the "Meeting: ..." line the model was given, which it
+    sometimes echoes as its first line."""
+    lines: list[str] = []
+    section, count = "", 0
+    echoes = {c.strip().lower() for c in (context, context.split(" — ")[0]) if c.strip()}
+    for line in summary.splitlines():
+        bare = line.replace("\\", "").strip().strip("#*_ ")
+        if not any(l.strip() for l in lines) and (
+            bare.lower() in echoes or bare.rstrip(":").strip("*_ ").lower() in ("overview", "summary")
+        ):
+            continue
+        heading = _summary_heading(line)
+        if heading is not None:
+            if lines and lines[-1].strip():
+                lines.append("")
+            lines.append(heading)
+            section, count = heading, 0
+            continue
+        if _is_bullet(line) and section:
+            # Past its cap the model is listing the conversation, not
+            # summarizing it; and a reported remark isn't an action item.
+            if section == "Action items:" and _is_discussion_bullet(line):
+                continue
+            count += 1
+            if count > _SECTION_CAPS[section]:
+                continue
+        if _is_bullet(line) and not re.match(r"\s*\d", line):
+            lines.append("- " + re.sub(r"^\s*[-*•]\s+", "", line).strip())
+        else:
+            lines.append(line.rstrip())
+    return _trim_cut_off_end(_drop_repeated_lines("\n".join(lines)))
+
+
+def _clip_lines(text: str, limit: int) -> str:
+    """At most ``limit`` characters, ending on a whole line."""
+    if len(text) <= limit:
+        return text
+    clipped = text[:limit]
+    return (clipped[: clipped.rfind("\n")] if "\n" in clipped else clipped).rstrip()
+
+
 async def _summarize_text(material: str, context: str) -> tuple[Optional[str], Optional[str]]:
     """(summary, reason it's missing). Apple's on-device model only."""
     summary, reason = await _summarize_text_raw(material, context)
-    return (_drop_repeated_lines(summary) if summary else summary), reason
+    if summary:
+        summary = _tidy_summary(summary, context) or None
+        if summary is None:
+            reason = "the on-device model couldn't summarize this material"
+    return summary, reason
 
 
 async def _summarize_text_raw(material: str, context: str) -> tuple[Optional[str], Optional[str]]:
@@ -2912,7 +3022,7 @@ async def _summarize_text_raw(material: str, context: str) -> tuple[Optional[str
             f"Part {i + 1} of {len(partials)}:\n{p}" for i, p in enumerate(partials)
         )
     result = await _invoke_local_ai(
-        {"operation": "summarize", "mode": "combine", "text": combined_input[:9000], "context": context},
+        {"operation": "summarize", "mode": "combine", "text": _clip_lines(combined_input, 9000), "context": context},
         timeout_seconds=MEETING_SUMMARY_TIMEOUT_SECONDS,
     )
     if result.get("status") == "ok" and result.get("summary"):
