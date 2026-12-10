@@ -419,6 +419,15 @@ def _row(conn: sqlite3.Connection, meeting_id: int) -> Optional[sqlite3.Row]:
 
 def _ensure_row(conn: sqlite3.Connection, meeting: sqlite3.Row, now: datetime) -> sqlite3.Row:
     row = _row(conn, int(meeting["id"]))
+    if row is not None and row["destroyed_at"] and not meeting["shredded_at"]:
+        # Its shadow went when the trial was switched off; it is back on.
+        conn.execute(
+            "UPDATE meeting_trial SET created_at = ?, destroyed_at = NULL, sealed_digest = NULL, sealed_at = NULL, "
+            "sealed_by = NULL, verified_at = NULL, final_digest = NULL, final_result = NULL, final_at = NULL "
+            "WHERE meeting_id = ?",
+            (_iso(now), row["meeting_id"]),
+        )
+        row = _row(conn, int(meeting["id"]))
     if row is not None:
         return row
     key_name, origin, expected_at = key_name_for(meeting), "mac", None

@@ -353,6 +353,11 @@ class CryptoTrialTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(i["action"], i["reason"]) for i in work["items"]], [("discard", "trial off")])
         self.assertEqual(self.mac.keychain, {})
         self.assertEqual(trial.settings(self.conn)["started_at"], T0.isoformat())
+        # Back on: the meeting gets a new shadow.
+        trial.set_enabled(self.conn, True, T0 + timedelta(hours=2))
+        work, _ = self.mac.run(T0 + timedelta(hours=2))
+        self.assertEqual([i["action"] for i in work["items"]], ["seal"])
+        self.assertEqual(trial.summary(self.conn)["meetings"]["sealed"], 1)
 
     # -- the log, backups, the API ----------------------------------------------------
 
