@@ -451,6 +451,11 @@ final class MeetingLibrary: ObservableObject {
     func refreshFilingStatus() async {
         guard cloud.isEnabled else { return }
         let now = Date()
+        // Crypto-shredding trial: follow the Mac's switch (unknown: keep the
+        // last answer, which starts as off).
+        if let on = try? await cloud.shredTrialEnabled() {
+            MeetingShadowPhone.setTrialOn(on)
+        }
         for meeting in meetings where meeting.upload.revisionSent > 0 && meeting.shreddedAt == nil {
             if meeting.isFiled {
                 if let last = shredChecks[meeting.id], now.timeIntervalSince(last) < 24 * 3600 { continue }
@@ -494,7 +499,18 @@ final class MeetingLibrary: ObservableObject {
             latest.shadowCheck = result
             latest.shadowCheckedAt = now
             save(latest)
-            try? await cloud.postShadowCheck(meetingID: meeting.id, json: MeetingShadowPhone.checkJSON(result: result, at: now))
+            // Posted only when the result changes: each post changes the
+            // record, which the Mac then downloads again.
+            guard result != latest.shadowCheckPosted else { continue }
+            do {
+                try await cloud.postShadowCheck(meetingID: meeting.id, json: MeetingShadowPhone.checkJSON(result: result, at: now))
+                if var posted = self.meeting(meeting.id) {
+                    posted.shadowCheckPosted = result
+                    save(posted)
+                }
+            } catch {
+                NSLog("Agenda shred trial: posting the check of %@ failed: %@", meeting.id, "\(error)")
+            }
         }
     }
 
@@ -568,39 +584,63 @@ final class MeetingCloudSender: @unchecked Sendable {
         try MeetingCloudRecord.encoder().encode(payload).write(to: payloadURL, options: .atomic)
 
         let recordID = MeetingCloudRecord.recordID(meetingID: transcript.meetingID)
-        let record: CKRecord
-        do {
-            record = try await database.record(for: recordID)
-        } catch let error as CKError where error.code == .unknownItem {
-            record = CKRecord(recordType: MeetingCloudRecord.recordType, recordID: recordID)
-        }
-        if record[MeetingCloudRecord.shreddedAtKey] != nil {
-            // The Mac shredded this meeting: never send its content again.
-            return (MeetingCloudRecord.filingStatus(record), nil)
-        }
-        let audioAlreadyFiled = record[MeetingCloudRecord.audioFiledKey] as? Int == 1
-        MeetingCloudRecord.populate(
-            record,
-            transcript: transcript,
-            revision: revision,
-            payloadURL: payloadURL,
-            audioURL: audioAlreadyFiled ? nil : audioURL
-        )
         // Crypto-shredding trial: the same payload, sealed under the
-        // meeting's key (dormant without a shared keychain group).
+        // meeting's key, rides along (only while the Mac has the trial on
+        // and this build writes to the Development schema; see
+        // MeetingShadowPhone.isActive).
         let sealed = MeetingShadowPhone.sealPayload(meetingID: transcript.meetingID, payloadURL: payloadURL)
-        if let sealed {
-            MeetingCloudRecord.setShadow(record, sealedURL: sealed.url, keyName: sealed.keyName)
+        func attempt(withShadow: Bool) async throws -> MeetingCloudRecord.FilingStatus? {
+            let record: CKRecord
+            do {
+                record = try await database.record(for: recordID)
+            } catch let error as CKError where error.code == .unknownItem {
+                record = CKRecord(recordType: MeetingCloudRecord.recordType, recordID: recordID)
+            }
+            if record[MeetingCloudRecord.shreddedAtKey] != nil {
+                // The Mac shredded this meeting: never send its content again.
+                return MeetingCloudRecord.filingStatus(record)
+            }
+            let audioAlreadyFiled = record[MeetingCloudRecord.audioFiledKey] as? Int == 1
+            MeetingCloudRecord.populate(
+                record,
+                transcript: transcript,
+                revision: revision,
+                payloadURL: payloadURL,
+                audioURL: audioAlreadyFiled ? nil : audioURL
+            )
+            if withShadow, let sealed {
+                MeetingCloudRecord.setShadow(record, sealedURL: sealed.url, keyName: sealed.keyName)
+            }
+            let result = try await database.modifyRecords(
+                saving: [record],
+                deleting: [],
+                savePolicy: .changedKeys
+            )
+            if case .failure(let error)? = result.saveResults[recordID] {
+                throw error
+            }
+            return MeetingCloudRecord.filingStatus(record)
         }
-        let result = try await database.modifyRecords(
-            saving: [record],
-            deleting: [],
-            savePolicy: .changedKeys
-        )
-        if case .failure(let error)? = result.saveResults[recordID] {
-            throw error
+        guard sealed != nil else { return (try await attempt(withShadow: false), nil) }
+        do {
+            return (try await attempt(withShadow: true), sealed)
+        } catch {
+            // The trial must never cost an upload (a schema without the
+            // shadow fields, say): send the meeting without them.
+            NSLog("Agenda shred trial: sending %@ with its shadow failed (%@); sending without", transcript.meetingID, "\(error)")
+            return (try await attempt(withShadow: false), nil)
         }
-        return (MeetingCloudRecord.filingStatus(record), sealed)
+    }
+
+    /// Whether the Mac has the crypto-shredding trial on (its settings
+    /// record in the meetings zone; none means off).
+    func shredTrialEnabled() async throws -> Bool {
+        guard isEnabled else { return false }
+        do {
+            return MeetingCloudRecord.shredTrialEnabled(try await database.record(for: MeetingCloudRecord.settingsRecordID))
+        } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
+            return false
+        }
     }
 
     /// Posts this iPhone's latest check of its sealed copy on the record

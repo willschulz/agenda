@@ -47,8 +47,10 @@ targets:
       configs:
         Debug:
           CODE_SIGN_ENTITLEMENTS: AgendaMobile.entitlements
+          AGENDA_CLOUDKIT_ENVIRONMENT: Development
         Release:
           CODE_SIGN_ENTITLEMENTS: AgendaMobileProduction.entitlements
+          AGENDA_CLOUDKIT_ENVIRONMENT: Production
     attributes:
       SystemCapabilities:
         com.apple.iCloud:

@@ -12,15 +12,18 @@ import Foundation
 /// iCloud Keychain, and its payload sealed under it rides along to iCloud
 /// beside the readable one. The Mac checks that the key reached it and
 /// that the sealed copy opens; the iPhone checks its own copy about once
-/// a day. Without the access group this is dormant: nothing is sealed and
-/// no key is made. Plaintext stays authoritative either way.
+/// a day. Plaintext stays authoritative either way.
 ///
-/// The iPhone can't see the Mac's trial switch, so it is dormant unless
-/// the build sets `AgendaMeetingKeyAccessGroup` (the shipped Info.plist
-/// doesn't): the iPhone half of the trial is turned on by a build, after
-/// the CloudKit schema has the `shadowPayload`, `shadowKeyName` and
-/// `shadowCheck` fields in Production (a save with an unknown field fails
-/// the whole upload there).
+/// It runs only while the Mac has the trial switched on: the Mac shares
+/// its switch through a settings record in the meetings zone
+/// (`MeetingCloudRecord.settingsRecordID`), which the iPhone reads with
+/// each filing-status refresh; no record (the default) means off. It also
+/// runs only in a build that writes to CloudKit's Development schema
+/// (Info.plist `AgendaCloudKitEnvironment`), since the Production schema
+/// may not have the `shadowPayload`, `shadowKeyName` and `shadowCheck`
+/// fields yet; and if a send with the shadow fails anyway, the meeting is
+/// sent without it. Otherwise (or without the access group) it is
+/// dormant: nothing is sealed, no key is made, no field is written.
 ///
 /// The iPhone never destroys a key: the Mac does, after its check at
 /// shred time, and the deletion reaches the iPhone through iCloud
@@ -39,7 +42,17 @@ enum MeetingShadowPhone {
         return store.probe() == .ok ? store : nil
     }()
 
-    static var isActive: Bool { store != nil }
+    /// Whether the Mac has the trial on, as last read from iCloud.
+    static let trialDefaultsKey = "MeetingShredTrialOn"
+    static var trialOn: Bool { UserDefaults.standard.bool(forKey: trialDefaultsKey) }
+    static func setTrialOn(_ on: Bool) { UserDefaults.standard.set(on, forKey: trialDefaultsKey) }
+
+    /// This build's CloudKit environment is Development (set per build
+    /// configuration in project.yml).
+    static let writesDevelopmentSchema: Bool =
+        (Bundle.main.object(forInfoDictionaryKey: "AgendaCloudKitEnvironment") as? String) == "Development"
+
+    static var isActive: Bool { trialOn && writesDevelopmentSchema && store != nil }
 
     /// `Application Support/MeetingShadows`, kept out of device backups.
     static var root: URL {
@@ -75,7 +88,7 @@ enum MeetingShadowPhone {
     /// first use). Nil when dormant or if sealing fails (the readable copy
     /// is sent regardless).
     static func sealPayload(meetingID: String, payloadURL: URL) -> Sealed? {
-        guard let store else { return nil }
+        guard isActive, let store else { return nil }
         let keyName = MeetingShadow.keyName(meetingID: meetingID)
         let target = sealedURL(keyName: keyName)
         do {

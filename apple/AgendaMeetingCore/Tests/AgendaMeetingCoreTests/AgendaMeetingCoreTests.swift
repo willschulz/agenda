@@ -379,6 +379,19 @@ final class MeetingCloudRecordTests: XCTestCase {
         XCTAssertEqual(MeetingCloudRecord.filingStatus(record).shreddedAt, first)
     }
 
+    func testTheTrialSwitchRecordDefaultsToOff() {
+        XCTAssertFalse(MeetingCloudRecord.shredTrialEnabled(nil))
+        let record = CKRecord(recordType: MeetingCloudRecord.settingsRecordType,
+                              recordID: MeetingCloudRecord.settingsRecordID)
+        XCTAssertFalse(MeetingCloudRecord.shredTrialEnabled(record))
+        record[MeetingCloudRecord.shredTrialKey] = 1 as CKRecordValue
+        XCTAssertTrue(MeetingCloudRecord.shredTrialEnabled(record))
+        record[MeetingCloudRecord.shredTrialKey] = 0 as CKRecordValue
+        XCTAssertFalse(MeetingCloudRecord.shredTrialEnabled(record))
+        // Not a meeting: the Mac's inbox skips it.
+        XCTAssertNil(MeetingCloudRecord.inbound(record))
+    }
+
     func testShadowFieldsTravelAndAreStrippedAtShred() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

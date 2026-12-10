@@ -24,6 +24,8 @@ actor MeetingInbox {
     private var loop: Task<Void, Never>?
     private var running = false
     private(set) var lastMessage = "Not started"
+    /// The iPhone shadow checks already passed on (crypto-shredding trial).
+    private var forwardedChecks: [String: String] = [:]
 
     init(localAPI: URL, containerIdentifier: String = agendaCloudContainerIdentifier) {
         self.database = CKContainer(identifier: containerIdentifier).privateCloudDatabase
@@ -82,9 +84,13 @@ actor MeetingInbox {
                 for (_, result) in changes.modificationResultsByID {
                     guard case .success(let modification) = result else { continue }
                     let record = modification.record
-                    if let inbound = MeetingCloudRecord.inbound(record), let check = inbound.shadowCheck {
-                        // Crypto-shredding trial: the iPhone's check of its shadow.
+                    if let inbound = MeetingCloudRecord.inbound(record), let check = inbound.shadowCheck,
+                       forwardedChecks[inbound.meetingID] != check {
+                        // Crypto-shredding trial: the iPhone's check of its
+                        // shadow, passed on once per change (a record that
+                        // won't file comes round again every pass).
                         await MeetingShadowInbox.forwardCheck(localAPI: localAPI, meetingID: inbound.meetingID, json: check)
+                        forwardedChecks[inbound.meetingID] = check
                     }
                     guard let inbound = MeetingCloudRecord.inbound(record), inbound.needsFiling else {
                         continue
@@ -104,6 +110,7 @@ actor MeetingInbox {
                 if !changes.moreComing || !allFiled { break }
             }
             await stripShredded()
+            await shareTrialSwitch()
             if filedCount > 0 {
                 // A meeting from the iPhone may have been recorded on this
                 // Mac (or another device) too.
@@ -187,6 +194,51 @@ actor MeetingInbox {
             // The local server may be restarting; try again next pass.
             NSLog("Agenda meetings: filing %@ failed: %@", inbound.meetingID, error.localizedDescription)
             return false
+        }
+    }
+
+    // MARK: The trial switch, for the iPhone
+
+    private static let sharedTrialKey = "MeetingShredTrialShared"
+
+    /// Tells the iPhone whether the crypto-shredding trial is on, through a
+    /// settings record in the meetings zone (it can't see this Mac's
+    /// settings otherwise). Written only when the switch differs from what
+    /// was last shared; never written while the trial has never been on, so
+    /// with the trial off nothing new reaches iCloud. Never deleted.
+    private func shareTrialSwitch() async {
+        struct State: Decodable { var enabled: Bool }
+        guard
+            let (data, response) = try? await URLSession.shared.data(
+                from: localAPI.appendingPathComponent("api/meeting-shred/trial")
+            ),
+            (response as? HTTPURLResponse)?.statusCode == 200,
+            let on = (try? JSONDecoder().decode(State.self, from: data))?.enabled
+        else { return }  // unknown: leave what the iPhone has
+        let defaults = UserDefaults.standard
+        let shared = defaults.object(forKey: Self.sharedTrialKey) as? Bool
+        if shared == on { return }
+        let recordID = MeetingCloudRecord.settingsRecordID
+        do {
+            var record: CKRecord?
+            do {
+                record = try await database.record(for: recordID)
+            } catch let error as CKError where error.code == .unknownItem {
+                record = nil
+            }
+            if !on && !MeetingCloudRecord.shredTrialEnabled(record) {
+                // Off, and the iPhone doesn't think otherwise: nothing to write.
+                defaults.set(false, forKey: Self.sharedTrialKey)
+                return
+            }
+            let target = record ?? CKRecord(recordType: MeetingCloudRecord.settingsRecordType, recordID: recordID)
+            target[MeetingCloudRecord.shredTrialKey] = (on ? 1 : 0) as CKRecordValue
+            let saved = try await database.modifyRecords(saving: [target], deleting: [], savePolicy: .changedKeys)
+            if case .failure(let error)? = saved.saveResults[recordID] { throw error }
+            defaults.set(on, forKey: Self.sharedTrialKey)
+            NSLog("Agenda meetings: told the iPhone the shredding trial is %@", on ? "on" : "off")
+        } catch {
+            NSLog("Agenda meetings: sharing the trial switch failed: %@", error.localizedDescription)
         }
     }
 

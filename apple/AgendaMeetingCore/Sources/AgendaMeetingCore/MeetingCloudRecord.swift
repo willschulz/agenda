@@ -29,6 +29,23 @@ public enum MeetingCloudRecord {
         CKRecordZone.ID(zoneName: zoneName)
     }
 
+    // MARK: Settings the Mac shares with the iPhone
+
+    /// One small record in the zone, written by the Mac and never deleted:
+    /// whether the crypto-shredding trial is on (the iPhone can't see the
+    /// Mac's settings otherwise). No record means off. It is only written
+    /// once the trial has been switched on, so a database whose schema
+    /// lacks this record type is never asked to store one while it is off.
+    public static let settingsRecordType = "AgendaMeetingSettings"
+    public static let shredTrialKey = "shredTrial"
+    public static var settingsRecordID: CKRecord.ID {
+        CKRecord.ID(recordName: "settings", zoneID: zoneID)
+    }
+
+    public static func shredTrialEnabled(_ record: CKRecord?) -> Bool {
+        (record?[shredTrialKey] as? Int) == 1
+    }
+
     public static func recordID(meetingID: String) -> CKRecord.ID {
         CKRecord.ID(recordName: "meeting-\(meetingID)", zoneID: zoneID)
     }

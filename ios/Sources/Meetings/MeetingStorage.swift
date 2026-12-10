@@ -64,6 +64,9 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     var shadowPayloadSHA: String? = nil
     var shadowCheck: String? = nil
     var shadowCheckedAt: Date? = nil
+    /// The check result last posted to iCloud (posted again only when it
+    /// changes, so the Mac isn't sent the record anew every day).
+    var shadowCheckPosted: String? = nil
 
     static func == (lhs: StoredMeeting, rhs: StoredMeeting) -> Bool {
         lhs.id == rhs.id && lhs.revision == rhs.revision && lhs.phase == rhs.phase
