@@ -402,9 +402,11 @@ def member_bytes(conn: sqlite3.Connection, meeting_id: int, name: str) -> Option
 
 
 def key_name_for(row: sqlite3.Row) -> str:
-    """The Keychain account of a meeting's key: stable across devices (the
-    iPhone's meeting id is the Mac's external id), and says nothing about
-    the meeting."""
+    """The Keychain account of a key the Mac makes for a meeting: ``m-`` and
+    its external id; says nothing about the meeting. Keys the iPhone makes
+    are ``p-…`` (``MeetingShadow.keyName``), so a Mac that never heard a
+    meeting's key came from the iPhone makes a separate item rather than
+    one that iCloud Keychain would merge with the iPhone's."""
     ident = row["external_id"] or row["stable_uuid"] or f"id{row['id']}"
     return "m-" + _SAFE_KEY.sub("_", str(ident))[:120]
 

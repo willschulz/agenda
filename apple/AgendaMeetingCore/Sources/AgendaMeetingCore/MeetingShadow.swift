@@ -389,13 +389,16 @@ public final class MeetingShadow {
 
     public var exists: Bool { FileManager.default.fileExists(atPath: indexURL.path) }
 
-    /// The key name of a meeting with this id (the iPhone's meeting id is
-    /// the Mac's external id): `m-` and the id with anything but letters,
-    /// digits, `.`, `_` and `-` replaced by `_`, at most 120 characters of
-    /// it. The server computes the same (meeting_crypto_trial.key_name_for).
+    /// The name of the key the iPhone makes for one of its meetings: `p-`
+    /// and the meeting id with anything but letters, digits, `.`, `_` and
+    /// `-` replaced by `_`, at most 120 characters of it. The Mac names the
+    /// keys it makes `m-…` (meeting_crypto_trial.key_name_for), so if the
+    /// Mac never hears that a meeting's key came from the iPhone and makes
+    /// its own, the two are separate keychain items, not one overwriting
+    /// the other through iCloud Keychain.
     public static func keyName(meetingID: String) -> String {
         let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
-        return "m-" + String(String(meetingID.map { allowed.contains($0) ? $0 : "_" }).prefix(120))
+        return "p-" + String(String(meetingID.map { allowed.contains($0) ? $0 : "_" }).prefix(120))
     }
 
     /// SHA-256 over the sorted lines `name<TAB>sha256<TAB>size<LF>`: the
