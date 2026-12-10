@@ -170,6 +170,99 @@ class MeetingAssetTests(unittest.IsolatedAsyncioTestCase):
         clean = "Overview.\n\nDecisions:\n- One.\n\nAction items:\n- Two."
         self.assertEqual(main._drop_repeated_lines(clean), clean)
 
+    def test_summary_cut_off_at_token_budget_ends_on_a_full_line(self):
+        cut = "\n".join(
+            ["The team planned the pilot.", "", "Decisions:", "- Run the pilot first.", "",
+             "Action items:", "- Book the lab.", "- They agreed to meet again next"]
+        )
+        self.assertEqual(
+            main._tidy_summary(cut),
+            "The team planned the pilot.\n\nDecisions:\n- Run the pilot first.\n\nAction items:\n- Book the lab.",
+        )
+        # A paragraph is cut back to its last full sentence.
+        self.assertEqual(
+            main._tidy_summary("They compared two designs. The second was faster, but it was suggested"),
+            "They compared two designs.",
+        )
+        # A heading left with nothing under it goes too.
+        self.assertEqual(
+            main._tidy_summary("Overview.\n\nDecisions:\n- One.\n\nAction items:\n- Wr"),
+            "Overview.\n\nDecisions:\n- One.",
+        )
+        # Nothing complete at all: no summary rather than a fragment.
+        self.assertEqual(main._tidy_summary("The meeting was about"), "")
+
+    def test_summary_sections_are_plain(self):
+        styled = "\n".join(
+            ["Overview of the call.", "**Decisions:**", "*   Use the new form.",
+             "## Action Items", "• Send the draft.", "1. Keep numbered lists as written."]
+        )
+        self.assertEqual(
+            main._tidy_summary(styled),
+            "Overview of the call.\n\nDecisions:\n- Use the new form.\n\nAction items:\n"
+            "- Send the draft.\n1. Keep numbered lists as written.",
+        )
+        clean = "Overview.\n\nDecisions:\n- One.\n\nAction items:\n- Two."
+        self.assertEqual(main._tidy_summary(clean), clean)
+        # The meeting title echoed back, and an "Overview:" label, are dropped.
+        echoed = "Garden sync \\& co\n\n**Overview:**\nThe compost order is late.\n\nDecisions:\n- Order early."
+        self.assertEqual(
+            main._tidy_summary(echoed, "Garden sync & co — participants: Alex, Sam"),
+            "The compost order is late.\n\nDecisions:\n- Order early.",
+        )
+
+    def test_action_items_are_actions_not_discussion(self):
+        summary = "\n".join([
+            "Overview.", "", "Action items:",
+            "- Sam and Alex discussed the budget for the spring.",
+            "- Alex emphasized the importance of clear labels.",
+            "- The team should consider a second supplier.",
+            "- Alex suggested a shorter survey.",
+            "- They agreed that the timeline is tight.",
+            "- Discuss the budget with the finance office.",
+            "- Sam agreed to send the revised budget.",
+            "- Order the compost before March.",
+            "- Talk to the landlord about the shed.",
+        ])
+        self.assertEqual(
+            main._tidy_summary(summary),
+            "Overview.\n\nAction items:\n- Discuss the budget with the finance office.\n"
+            "- Sam agreed to send the revised budget.\n- Order the compost before March.\n"
+            "- Talk to the landlord about the shed.",
+        )
+        # Decisions may report agreement; only action items are filtered.
+        self.assertEqual(
+            main._tidy_summary("Decisions:\n- Agree to pilot in March."),
+            "Decisions:\n- Agree to pilot in March.",
+        )
+
+    def test_long_sections_are_capped(self):
+        tasks = [f"- Task number {i}." for i in range(12)]
+        decisions = [f"- Decision number {i}." for i in range(9)]
+        out = main._tidy_summary("\n".join(["Overview.", "Decisions:", *decisions, "Action items:", *tasks]))
+        self.assertEqual(out.count("Decision number"), 6)
+        self.assertEqual(out.count("Task number"), 8)
+        self.assertTrue(out.endswith("- Task number 7."))
+
+    def test_combine_input_is_clipped_on_a_line(self):
+        text = "Part 1 of 2:\n- alpha\n\nPart 2 of 2:\n- beta gamma"
+        self.assertEqual(main._clip_lines(text, 22), "Part 1 of 2:\n- alpha")
+        self.assertEqual(main._clip_lines(text, 1000), text)
+
+    async def test_stored_summary_is_tidied(self):
+        replies = iter([
+            {"status": "ok", "summary": "Overview.\n\n**Action Items:**\n*   Book the lab.\n*   Send the"},
+        ])
+
+        async def fake(payload, timeout_seconds=None):
+            return next(replies)
+
+        with mock.patch.object(main, "_invoke_local_ai", fake), \
+                mock.patch.object(main, "_local_ai_availability", {"status": "available"}):
+            summary, reason = await main._summarize_text("[0:00:01] Sam: short meeting.", "Sync")
+        self.assertEqual(summary, "Overview.\n\nAction items:\n- Book the lab.")
+        self.assertIsNone(reason)
+
     # -- screens and video -----------------------------------------------------
 
     def test_frames_become_screen_lines_in_material(self):

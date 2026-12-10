@@ -501,18 +501,32 @@ public enum LocalMeetingSummarizer {
                 consecutive parts). Write the summary: first a 2-3 sentence \
                 overview of what the meeting was about and what was \
                 concluded, naming the main decision. Then a line \
-                "Decisions:" with bullets for what the group agreed, and a \
-                line "Action items:" with bullets for tasks someone took on. \
-                Say what needs doing, not who does it: who took on what is \
-                checked later against the recording. Don't repeat an item. \
-                Leave a section out if there is nothing for it.
+                "Decisions:" with at most 5 bullets for what the group \
+                agreed or concluded; tasks go under action items, not \
+                here. Then a line "Action items:" with at most 6 bullets, \
+                one for each concrete task someone said they or another \
+                person will do after the meeting (in summaries of parts, \
+                these are under "To do:"). Start each with the verb of the \
+                task itself. Saying that someone discussed, explained, \
+                emphasized, suggested, proposed or agreed to something is \
+                not an action item, and neither are topics, ideas or open \
+                questions: leave them out. Say what needs doing, not who \
+                does it: who took on what is checked later against the \
+                recording. Write each bullet as one short sentence ending \
+                with a period. Don't repeat an item. Leave a section out if \
+                there is nothing for it.
                 """
             } else {
                 task = """
                 Below is part of a meeting transcript or meeting notes. \
-                Summarize it in at most 6 short bullet points: topics \
-                discussed, findings, decisions, and action items (what \
-                needs doing, not who does it).
+                Summarize it in at most 5 short bullet points: topics \
+                discussed, findings and decisions. Then, only if someone \
+                here plainly says that they or another person will do a \
+                specific thing after the meeting, a line "To do:" with one \
+                bullet per such task, starting with the verb of the task \
+                (what will be done, not who does it). Ideas, suggestions \
+                and things only discussed are not to-dos. Leave out the \
+                "To do:" line if there are none.
                 """
             }
             do {
@@ -525,10 +539,12 @@ public enum LocalMeetingSummarizer {
                     Write plain text with "- " bullets, no headings.
                     """
                 )
+                // The model stops silently at this budget, mid-sentence if
+                // need be; the server trims a cut-off last line.
                 let options = GenerationOptions(
                     sampling: .greedy,
                     temperature: 0,
-                    maximumResponseTokens: mode == "combine" ? 500 : 300
+                    maximumResponseTokens: mode == "combine" ? 800 : 320
                 )
                 let response = try await session.respond(
                     to: "\(about)\(task)\n\n---\n\(text)",
