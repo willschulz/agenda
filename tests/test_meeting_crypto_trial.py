@@ -173,6 +173,11 @@ class CryptoTrialTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(work["enabled"])
         self.assertEqual(work["items"], [])
         self.assertEqual(trial.summary(self.conn, T0)["verdict"], "Trial not started.")
+        # Off: the worker's pass leaves no trace (no device, no event, no log).
+        for table in ("meeting_trial", "meeting_trial_devices", "meeting_trial_events"):
+            self.assertEqual(self.conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0, table)
+        log = trial.log_path(self.conn)
+        self.assertFalse(log is not None and log.exists())
 
         trial.set_enabled(self.conn, True, T0)
         work, _ = self.mac.run(T0)

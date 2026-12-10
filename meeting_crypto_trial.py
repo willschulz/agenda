@@ -503,6 +503,17 @@ def _touch_device(conn: sqlite3.Connection, device: str, platform: str, now: dat
     )
 
 
+def _leftovers(conn: sqlite3.Connection) -> bool:
+    """Shadows or keys the trial still has to destroy (after it was
+    switched off): ledger rows not destroyed, or iPhone keys reported for
+    meetings that are filed here."""
+    return conn.execute(
+        "SELECT 1 FROM meeting_trial WHERE destroyed_at IS NULL "
+        "UNION ALL SELECT 1 FROM meeting_trial_expected e JOIN meetings m ON m.external_id = e.external_id "
+        "LIMIT 1"
+    ).fetchone() is not None
+
+
 def work(
     conn: sqlite3.Connection,
     *,
@@ -525,6 +536,10 @@ def work(
     """
     now = now or _now()
     cfg = settings(conn)
+    if not cfg["enabled"] and not _leftovers(conn):
+        # Off, and nothing of the trial's left to destroy: no device row,
+        # no event, nothing written.
+        return {"enabled": False, "started_at": cfg["started_at"], "now": _iso(now), "items": []}
     _touch_device(conn, device, platform, now)
     items: list[dict[str, Any]] = []
     live_ids: set[int] = set()
