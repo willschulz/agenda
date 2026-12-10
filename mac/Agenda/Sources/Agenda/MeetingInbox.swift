@@ -26,6 +26,8 @@ actor MeetingInbox {
     private(set) var lastMessage = "Not started"
     /// The iPhone shadow checks already passed on (crypto-shredding trial).
     private var forwardedChecks: [String: String] = [:]
+    /// When sharing the trial switch last failed (retried hourly, not every pass).
+    private var trialShareFailedAt: Date?
 
     init(localAPI: URL, containerIdentifier: String = agendaCloudContainerIdentifier) {
         self.database = CKContainer(identifier: containerIdentifier).privateCloudDatabase
@@ -218,6 +220,7 @@ actor MeetingInbox {
         let defaults = UserDefaults.standard
         let shared = defaults.object(forKey: Self.sharedTrialKey) as? Bool
         if shared == on { return }
+        if let failed = trialShareFailedAt, Date().timeIntervalSince(failed) < 3600 { return }
         let recordID = MeetingCloudRecord.settingsRecordID
         do {
             var record: CKRecord?
@@ -236,8 +239,10 @@ actor MeetingInbox {
             let saved = try await database.modifyRecords(saving: [target], deleting: [], savePolicy: .changedKeys)
             if case .failure(let error)? = saved.saveResults[recordID] { throw error }
             defaults.set(on, forKey: Self.sharedTrialKey)
+            trialShareFailedAt = nil
             NSLog("Agenda meetings: told the iPhone the shredding trial is %@", on ? "on" : "off")
         } catch {
+            trialShareFailedAt = Date()
             NSLog("Agenda meetings: sharing the trial switch failed: %@", error.localizedDescription)
         }
     }
