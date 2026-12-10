@@ -269,8 +269,11 @@ class AgendaMcpTests(unittest.TestCase):
             ])
             # Later pages carry only the transcript.
             self.assertNotIn("bookmarks", self.ok("get_meeting", meeting_id=mid, transcript_offset=5))
-            self.assertIn("bookmarks are moments the user flagged",
-                          self.ok("start_meeting_review", meeting_id=mid)["workflow"])
+            workflow = self.ok("start_meeting_review", meeting_id=mid)["workflow"]
+            self.assertIn("bookmarks are moments the user flagged", workflow)
+            # Kept outputs carry no transcript timestamps (raw content may be shredded).
+            self.assertIn("never put them in anything kept", workflow)
+            self.assertNotIn("[screen 0:12:34]", workflow)
             self.ok("record_meeting_review", meeting_id=mid, summary="Checked.")
         # No meeting.json (e.g. a Zoom import): no bookmarks key.
         mid = self._meeting("[0:00:01] Alex: hi.")
