@@ -83,6 +83,26 @@ class InsightContractTests(unittest.TestCase):
         self.assertIn("16 days", todo["headline"])
         self.assertEqual(todo["kind"], "stale")
 
+    def _stalled_project_ids(self):
+        context = insights.build_context("stale_work", self.conn, NOW)
+        return {c["target_id"] for c in context["candidates"]
+                if c["target_type"] == "project" and "no recent completion" in c["headline"]}
+
+    def test_a_new_project_without_completions_is_not_stalled(self):
+        # Paper has never had a todo completed; its only todo is minutes old.
+        self.conn.execute("DELETE FROM todos WHERE project_id = 2")
+        fresh = (NOW - timedelta(minutes=5)).isoformat()
+        self.conn.execute(
+            "INSERT INTO todos (id, project_id, text, updated_at) VALUES (90, 2, 'Draft intro', ?)", (fresh,))
+        self.assertNotIn(2, self._stalled_project_ids())
+
+    def test_a_project_waiting_two_weeks_without_completions_is_stalled(self):
+        self.conn.execute("DELETE FROM todos WHERE project_id = 2")
+        old = (NOW - timedelta(days=15)).isoformat()
+        self.conn.execute(
+            "INSERT INTO todos (id, project_id, text, updated_at) VALUES (91, 2, 'Draft intro', ?)", (old,))
+        self.assertIn(2, self._stalled_project_ids())
+
     def test_materialization_derives_targets_and_evidence_from_candidate(self):
         context = insights.build_context("plan_today", self.conn, NOW)
         candidate = context["candidates"][0]

@@ -15,8 +15,10 @@
 # Usage:
 #   scripts/dev.sh            # start (seed ./data/dev.db if it doesn't exist)
 #   scripts/dev.sh --fresh    # delete ./data/dev.db first, then start
-#   scripts/dev.sh --no-open  # don't open the browser
+#   scripts/dev.sh --no-open  # don't open the browser (never opened without a terminal)
 #   AGENDA_DEV_PORT=8553 scripts/dev.sh   # use another port (never 8552)
+#   AGENDA_DEV_DB=/tmp/x.db scripts/dev.sh --fresh   # another throwaway board
+#                                    # (tests/browser/tutorial_walkthrough.mjs)
 
 set -euo pipefail
 
@@ -24,18 +26,26 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 PORT="${AGENDA_DEV_PORT:-8551}"
-DB="$ROOT/data/dev.db"
-open_browser=1
+DB="${AGENDA_DEV_DB:-$ROOT/data/dev.db}"
+# Open a browser only for a person at a terminal. An agent or script runs
+# this without one, and a browser window popping up then just gets in the way.
+if [[ -t 0 && -t 1 ]]; then open_browser=1; else open_browser=0; fi
 fresh=0
 
 for arg in "$@"; do
     case "$arg" in
         --fresh) fresh=1 ;;
         --no-open) open_browser=0 ;;
-        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
     esac
 done
+
+case "$DB" in
+    *"/Application Support/Agenda"*)
+        echo "ERROR: $DB is inside an installed Agenda's data folder; dev.sh only uses throwaway boards." >&2
+        exit 1 ;;
+esac
 
 if [[ "$PORT" == "8552" || "$PORT" == "8562" ]]; then
     echo "ERROR: port $PORT belongs to the installed Agenda (8552) or Agenda Sandbox (8562)." >&2
@@ -64,12 +74,12 @@ if [[ "$fresh" == 1 ]]; then
 fi
 export AGENDA_DB_PATH="$DB"
 if [[ ! -f "$DB" ]]; then
-    echo "==> Creating a development board at data/dev.db"
+    echo "==> Creating a development board at ${DB#$ROOT/}"
     PYTHONDONTWRITEBYTECODE=1 "$PY" seed.py
 fi
 
 URL="http://127.0.0.1:$PORT/"
-echo "==> Agenda dev server: $URL  (data: data/dev.db; Ctrl-C to stop)"
+echo "==> Agenda dev server: $URL  (data: ${DB#$ROOT/}; Ctrl-C to stop)"
 if [[ "$open_browser" == 1 ]]; then
     ( sleep 2; open "$URL" ) &
 fi

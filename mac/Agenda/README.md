@@ -69,7 +69,7 @@ cd mac/Agenda
 
 This builds a separate **Agenda Sandbox** app (into `dist/sandbox/`, never
 `~/Applications`) and launches it with a brand-new data folder, so you see
-exactly what a new user sees: the starter board and the welcome tour. It runs
+exactly what a new user sees: the starter board and the Learn Agenda setup. It runs
 alongside your normal Agenda. It has its own bundle ID, data folder
 (`~/Library/Application Support/Agenda Sandbox`), and port (8562), and it is
 ad-hoc signed with no entitlements. It can't sync to iCloud, check for

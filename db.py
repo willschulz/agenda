@@ -34,7 +34,7 @@ DB_PATH = Path(os.environ.get(
 TOP_ROW = "top_of_mind"
 DEFAULT_ROWS: tuple[tuple[str, str], ...] = (
     ("top_of_mind", "Top of Mind"),
-    ("near_publication", "Near Publication"),
+    ("near_publication", "Nearly Done"),
     ("in_development", "In Development"),
     ("early_stage", "Early Stage"),
     ("side_project", "Side Projects"),
@@ -1391,9 +1391,9 @@ def _migrate_drop_project_category_check(conn: sqlite3.Connection) -> None:
 
 
 def _migrate_add_onboarding_flag(conn: sqlite3.Connection) -> None:
-    """Idempotent: settings.onboarding_pending (1 = show the welcome tour).
+    """Idempotent: settings.onboarding_pending (1 = offer Learn Agenda setup).
 
-    Defaults to 0, so existing databases never see the tour. seed.py sets it
+    Defaults to 0, so existing databases never see the offer. seed.py sets it
     on a brand-new database.
     """
     cols = {r[1] for r in conn.execute("PRAGMA table_info(settings)").fetchall()}

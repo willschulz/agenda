@@ -37,15 +37,19 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
 ## Features
 
 - **Rows as priority tiers**: portrait-aspect project cards arranged in rows,
-  highest priority at the top. A new board starts with Top of Mind, Near
-  Publication, In Development, Early Stage, and Future Ideas.
-  **Settings → Edit Rows** renames, adds, reorders, and deletes rows on a
-  zoomed-out view of the board, and asks where a deleted row's projects go.
-- **First-run welcome tour**: a new board opens a short tour that explains the
-  tiers and lets the user shape their rows. Top of Mind starts with
-  Correspondence, Life Stuff, and Work Miscellany. Replay it from Settings.
+  highest priority at the top. A new board starts with Top of Mind, Nearly
+  Done, In Development, Early Stage, and Future Ideas.
+  **Settings → Edit Rows** zooms the board out and turns it into the row
+  editor: rename, add, reorder, and delete rows in place; a deleted row's
+  projects move to the row above.
+- **Learn Agenda**: a hands-on, guided tutorial on the user's own board. A
+  new board offers it first: the user adds a real todo to Correspondence and
+  Life Stuff (Top of Mind starts with those and Work Miscellany), shapes the
+  rows, and adds a project to each. Later chapters cover todos, organizing,
+  context, search, agents, Pulse, and settings. Replay any chapter from
+  **Settings → Learn Agenda**.
 - **Project cards**: name, optional deadline badge, and an ordered todo list
-  with the blocker pinned and highlighted at the top, an "Others…" list
+  with blockers marked by a red edge, an "Others…" list
   (open by default) of tasks other people are responsible for, and a
   "Later…" disclosure for parked `for_later` items.
 - **Nested todos**: drag to reorder, nest, and move todos between projects.
@@ -289,8 +293,8 @@ stay on the Mac and are never synced.
 | `POST` | `/api/day-overrides/toggle` | Flip a date's workday/holiday status |
 | `GET` | `/api/rows` | The board's rows (priority tiers) with project counts |
 | `PUT` | `/api/rows` | Apply a row-editor session: rename, add, reorder, delete + move projects |
-| `POST` | `/api/onboarding/complete` | Dismiss the first-run welcome tour |
-| `POST` | `/api/onboarding/restart` | Show the welcome tour again |
+| `POST` | `/api/onboarding/complete` | Clear the first-run Learn Agenda offer |
+| `POST` | `/api/onboarding/restart` | Offer first-run setup again on next load |
 | `GET`/`PATCH` | `/api/usage/config` | Opt-in AI usage ledger settings |
 | `POST` | `/api/usage/scan` | Scan this Mac's Claude Code logs now |
 | `POST` | `/api/usage/events` | Ingest usage in the open event format |
