@@ -144,11 +144,17 @@ final class MeetingDeviceLink: ObservableObject {
         #endif
         guard isEnabled, announced == nil else {
             // Recording here: nothing to join.
-            joinable = []
+            setJoinable([])
             return
         }
         let list = (try? await cloud.liveSessions()) ?? []
-        joinable = MeetingLiveSessions.joinable(list, excludingDevice: deviceID)
+        setJoinable(MeetingLiveSessions.joinable(list, excludingDevice: deviceID))
+    }
+
+    /// Publishes only real changes: this check runs every 15 s, also while
+    /// recording, and each publish redraws the Meetings screen.
+    private func setJoinable(_ sessions: [MeetingLiveSession]) {
+        if joinable != sessions { joinable = sessions }
     }
 
     #if DEBUG

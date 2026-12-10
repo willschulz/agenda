@@ -121,6 +121,25 @@ struct MeetingSettingsView: View {
     }
 }
 
+/// The enrollment clock and Done button; only they redraw as time passes.
+private struct EnrollmentProgress: View {
+    @ObservedObject var meter: MeetingRecorderMeter
+    let finish: () -> Void
+
+    var body: some View {
+        Text(MeetingMarkdown.timestamp(meter.elapsed))
+            .font(.title.monospacedDigit())
+        ProgressView(value: min(1, meter.elapsed / 30))
+            .tint(AgendaPalette.running)
+        Button(action: finish) {
+            Text(meter.elapsed < 15 ? "Keep reading…" : "Done").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(AgendaPalette.accent)
+        .disabled(meter.elapsed < 15)
+    }
+}
+
 /// Records ~30 s of the owner reading a passage and builds the profile.
 struct VoiceEnrollmentView: View {
     @Environment(\.dismiss) private var dismiss
@@ -157,18 +176,9 @@ struct VoiceEnrollmentView: View {
                     .tint(AgendaPalette.accent)
                 case .recording:
                     passageView
-                    Text(MeetingMarkdown.timestamp(recorder.elapsed))
-                        .font(.title.monospacedDigit())
-                    ProgressView(value: min(1, recorder.elapsed / 30))
-                        .tint(AgendaPalette.running)
-                    Button {
+                    EnrollmentProgress(meter: recorder.meter) {
                         Task { await finish() }
-                    } label: {
-                        Text(recorder.elapsed < 15 ? "Keep reading…" : "Done").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(AgendaPalette.accent)
-                    .disabled(recorder.elapsed < 15)
                 case .analysing:
                     ProgressView("Learning your voice…")
                     if !library.speakerModelsInstalled {

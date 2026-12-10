@@ -25,12 +25,11 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
     }
 
     @Published private(set) var state: State = .idle
-    @Published private(set) var elapsed: TimeInterval = 0
-    /// 0...1, smoothed, for the level meter.
-    @Published private(set) var level: Double = 0
-    /// Recent levels, drawn as a scrolling waveform.
-    @Published private(set) var history = MeetingLevelHistory()
     @Published private(set) var lastProblem: String?
+    /// The clock and level readings, updated 10 times a second. They live
+    /// in their own object so that only the clock and the waveform redraw
+    /// that often, not the whole recording screen.
+    let meter = MeetingRecorderMeter()
 
     private var recorder: AVAudioRecorder?
     private var timer: Timer?
@@ -75,9 +74,7 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
         state = .recording
         UIApplication.shared.isIdleTimerDisabled = false
         observe()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
+        timer = Self.scheduleTicks(every: 0.1) { [weak self] in self?.tick() }
     }
 
     func pause() {
@@ -96,9 +93,24 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
         }
     }
 
+    /// A repeating main-thread timer that keeps firing while a finger is
+    /// on the screen. `Timer.scheduledTimer` uses the run loop's default
+    /// mode, which pauses during touch tracking (scrolling the notes,
+    /// dragging the Details sheet): the clock and the waveform froze while
+    /// recording carried on.
+    static func scheduleTicks(every interval: TimeInterval, _ tick: @escaping @MainActor () -> Void) -> Timer {
+        let timer = Timer(timeInterval: interval, repeats: true) { _ in
+            MainActor.assumeIsolated { tick() }
+        }
+        timer.tolerance = interval / 5
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
     /// Stops and returns the recorded duration.
     @discardableResult
     func stop() -> TimeInterval {
+        let elapsed = meter.elapsed
         let duration = recorder?.currentTime ?? elapsed
         recorder?.stop()
         recorder = nil
@@ -108,29 +120,24 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
         observers.removeAll()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         state = .idle
-        level = 0
-        history.reset()
-        let final = max(duration, elapsed)
-        elapsed = 0
-        return final
+        meter.reset()
+        return max(duration, elapsed)
     }
 
     var currentTime: TimeInterval {
-        recorder?.currentTime ?? elapsed
+        recorder?.currentTime ?? meter.elapsed
     }
 
     private func tick() {
         guard let recorder else { return }
         if recorder.isRecording {
-            elapsed = recorder.currentTime
             recorder.updateMeters()
             let power = Double(recorder.averagePower(forChannel: 0))
-            // -55 dB → 0, -10 dB → 1.
-            let target = min(1, max(0, (power + 55) / 45))
-            level = level * 0.6 + target * 0.4
-            history.push(level)
+            // The clock always reads the recorder's own time, so a missed
+            // tick can only delay it, never make it drift.
+            meter.update(elapsed: recorder.currentTime, power: power)
         } else {
-            level *= 0.7
+            meter.decay()
         }
     }
 
@@ -181,6 +188,36 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
         Task { @MainActor in
             self.lastProblem = "Recording error: \(error?.localizedDescription ?? "unknown")"
         }
+    }
+}
+
+/// The recorder's fast-changing readings: elapsed time, and the input
+/// level as a scrolling waveform.
+@MainActor
+final class MeetingRecorderMeter: ObservableObject {
+    @Published private(set) var elapsed: TimeInterval = 0
+    /// Recent levels, drawn as a scrolling waveform.
+    @Published private(set) var history = MeetingLevelHistory()
+    /// 0...1, smoothed.
+    private(set) var level: Double = 0
+
+    /// One reading while recording: `power` is the average power in dB.
+    func update(elapsed: TimeInterval, power: Double) {
+        // -55 dB → 0, -10 dB → 1.
+        let target = min(1, max(0, (power + 55) / 45))
+        level = level * 0.6 + target * 0.4
+        self.elapsed = elapsed
+        history.push(level)
+    }
+
+    func decay() {
+        level *= 0.7
+    }
+
+    func reset() {
+        level = 0
+        elapsed = 0
+        history.reset()
     }
 }
 
