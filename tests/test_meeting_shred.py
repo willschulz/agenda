@@ -81,6 +81,9 @@ class MeetingShredTests(unittest.IsolatedAsyncioTestCase):
             "review_status": "reviewed",
         })
         self.conn.execute("UPDATE meetings SET reviewed_at = ? WHERE id = ?", (when, mid))
+        # These meetings were filed when they took place (the late-arrival
+        # rule then never applies; see test_a_recording_added_late...).
+        self.conn.execute("UPDATE meetings SET created_at = started_at WHERE created_at > ?", (when,))
 
     # -- settings and the plan ---------------------------------------------
 
@@ -148,6 +151,81 @@ class MeetingShredTests(unittest.IsolatedAsyncioTestCase):
         for mid in (b, c):
             self.assertEqual(plan[mid]["reason"], "reviewed")
             self.assertEqual(plan[mid]["shred_on"], plan[a]["shred_on"])
+
+    def test_a_recording_added_after_the_review_gets_its_full_days(self):
+        phone = meeting_store.create(self.conn, title="P", started_at="2026-03-04T10:00:00+00:00",
+                                     duration_seconds=3600, transcript="p")
+        self._review(phone, "2026-03-05T10:00:00+00:00")
+        # A Zoom recording of the same meeting dropped three weeks later.
+        late = meeting_store.create(self.conn, title="Z", started_at="2026-03-04T10:00:00+00:00",
+                                    duration_seconds=3600, transcript="z")
+        self.conn.execute("UPDATE meetings SET created_at = ? WHERE id = ?", ("2026-03-26T09:00:00+00:00", late))
+        self.assertEqual(meeting_store.get(self.conn, late)["review_status"], "reviewed")
+        policy = {"enabled": True, "days_after_review": 10, "armed_at": None}
+        plan = {i["meeting_id"]: i for i in meeting_shred.plan(self.conn, _at("2026-03-27T00:00:00+00:00"), policy)}
+        self.assertEqual((plan[phone]["shred_on"], plan[phone]["status"]), ("2026-03-15T10:00:00+00:00", "due"))
+        self.assertEqual((plan[late]["shred_on"], plan[late]["status"]), ("2026-04-05T09:00:00+00:00", "scheduled"))
+        self.assertEqual(plan[late]["reason"], "reviewed")
+
+    # -- trash purge and video expiry: as before while off, for good while on --
+
+    def _trashed_with_recorder(self, external="m-9"):
+        base = Path(os.environ["AGENDA_MEETINGS_DIR"])
+        folder = base / "2026-03-04_old"
+        folder.mkdir(parents=True)
+        (folder / "audio.m4a").write_bytes(b"a")
+        recording = meeting_shred.default_recordings_dir(db.DB_PATH) / external
+        recording.mkdir(parents=True)
+        (recording / "payload.json").write_text(SECRET)
+        mid = meeting_store.create(self.conn, title="Old", started_at="2026-03-04T10:00:00+00:00",
+                                   folder=str(folder), transcript=SECRET, external_id=external, source="iphone")
+        meeting_store.trash(self.conn, mid)
+        return mid, folder, recording
+
+    def test_trash_purge_while_off_moves_to_the_trash_and_forgets(self):
+        mid, folder, recording = self._trashed_with_recorder()
+        later = datetime.now(timezone.utc) + timedelta(days=31)
+        self.assertEqual(main.purge_trashed_meetings(now=later), 1)
+        self.assertFalse(folder.exists())
+        self.assertTrue((self.root / "Trash" / folder.name / "audio.m4a").exists())
+        self.assertTrue(recording.exists())  # the recorder's working folder is left alone
+        self.assertIsNone(meeting_store.get(self.conn, mid))  # removed, no tombstone
+        self.assertEqual(meeting_shred.cloud_pending(self.conn), [])  # iCloud copy untouched
+
+    def test_trash_purge_while_on_deletes_for_good_and_keeps_a_tombstone(self):
+        meeting_shred.update_settings(self.conn, {"enabled": True, "days_after_review": 60})
+        mid, folder, recording = self._trashed_with_recorder()
+        later = datetime.now(timezone.utc) + timedelta(days=31)
+        self.assertEqual(main.purge_trashed_meetings(now=later), 1)
+        self.assertFalse(folder.exists())
+        self.assertFalse(recording.exists())
+        self.assertFalse((self.root / "Trash").exists())
+        row = self.conn.execute("SELECT transcript, shredded_at FROM meetings WHERE id = ?", (mid,)).fetchone()
+        self.assertEqual(row["transcript"], "")
+        self.assertIsNotNone(row["shredded_at"])
+        self.assertEqual([p["record_meeting_id"] for p in meeting_shred.cloud_pending(self.conn)], ["m-9"])
+
+    def _video_meeting(self):
+        folder = self.root / "v"
+        folder.mkdir()
+        (folder / "a.mov").write_bytes(b"v")
+        mid = meeting_store.create(self.conn, title="V", started_at="2026-03-04T10:00:00Z", folder=str(folder))
+        meeting_store.set_video(self.conn, mid, file="a.mov", status="kept", keep_until="2026-01-01T00:00:00+00:00")
+        return mid, folder
+
+    def test_video_expiry_while_off_moves_to_the_trash(self):
+        mid, folder = self._video_meeting()
+        self.assertEqual(main.expire_meeting_videos(), 1)
+        self.assertEqual(meeting_store.get(self.conn, mid)["video"]["status"], "trashed")
+        self.assertTrue((self.root / "Trash" / "a.mov").exists())
+
+    def test_video_expiry_while_on_deletes_for_good(self):
+        meeting_shred.update_settings(self.conn, {"enabled": True})
+        mid, folder = self._video_meeting()
+        self.assertEqual(main.expire_meeting_videos(), 1)
+        self.assertEqual(meeting_store.get(self.conn, mid)["video"]["status"], "deleted")
+        self.assertFalse((folder / "a.mov").exists())
+        self.assertFalse((self.root / "Trash").exists())
 
     # -- shredding -----------------------------------------------------------
 
@@ -290,6 +368,25 @@ class MeetingShredTests(unittest.IsolatedAsyncioTestCase):
         copy.close()
         # The live database still has it.
         self.assertEqual(len(meeting_store.list_meetings(self.conn, query="marmalade")), 1)
+
+    async def test_time_machine_exclusions_are_applied_again_every_pass_while_on(self):
+        passes, sleeps = [], []
+
+        async def stop_after_two(_seconds):
+            sleeps.append(1)
+            if len(sleeps) % 2 == 0:
+                raise asyncio.CancelledError
+        with mock.patch.object(main, "_apply_backup_exclusions", side_effect=lambda on: passes.append(on)), \
+                mock.patch.object(main.asyncio, "sleep", stop_after_two):
+            with self.assertRaises(asyncio.CancelledError):
+                await main._run_meeting_shred_loop()
+            self.assertEqual(passes, [])  # off: never
+        meeting_shred.update_settings(self.conn, {"enabled": True})
+        with mock.patch.object(main, "_apply_backup_exclusions", side_effect=lambda on: passes.append(on)), \
+                mock.patch.object(main.asyncio, "sleep", stop_after_two):
+            with self.assertRaises(asyncio.CancelledError):
+                await main._run_meeting_shred_loop()
+        self.assertEqual(passes, [True, True])
 
     def test_time_machine_exclusions_cover_folders_and_live_database(self):
         paths = meeting_shred.backup_exclusions(Path("/m"), Path("/r"), Path("/d/agenda.db"))

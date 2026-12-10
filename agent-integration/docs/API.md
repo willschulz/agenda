@@ -17,7 +17,7 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `GET` | `/api/meeting-reviews/pending?limit=` | Meetings waiting for their post-meeting review, newest first, each once (recordings of one meeting grouped), with `prompt`: the text that starts the review in an agent |
 | `GET` | `/api/meetings/<id>` | One meeting: transcript, notes, chat, files, tags, suggestions, review |
 | `PATCH` | `/api/meetings/<id>` | Title, or the review: `summary`, `discussed`, `decisions`, `ideas`, `action_items`, `open_questions`, `review_status` (`new`/`reviewed`; applies to every recording of the same session) |
-| `POST` | `/api/meetings/<id>/trash` | Move a meeting to Agenda's trash: hidden from every list, restorable for 30 days, then its files and content are deleted for good |
+| `POST` | `/api/meetings/<id>/trash` | Move a meeting to Agenda's trash: hidden from every list, restorable for 30 days, then removed and its folder moved to the macOS Trash (deleted for good instead while meeting shredding is on) |
 | `POST` | `/api/meetings/<id>/restore` | Take a meeting back out of the trash |
 | `GET` | `/api/meeting-trash` | Meetings in the trash, each with `days_left` and `removed_after` |
 | `GET` / `PATCH` | `/api/meeting-shred/settings` | Shredding of raw meeting content: `enabled`, `days_after_review` (unreviewed meetings go `max(30, days_after_review)` days after they took place) |

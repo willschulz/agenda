@@ -4292,7 +4292,7 @@ async function meetingTag(meetingId, projectId, tagged) {
     try { await api('POST', `/api/meetings/${_meetingModalId}/reveal`); } catch (err) { toast(err.message); }
   });
   // Agenda's trash: hidden everywhere, restorable for 30 days from the
-  // meetings list, then its files and content are deleted for good.
+  // meetings list, then removed and its folder moved to the Trash (deleted for good while shredding is on).
   document.getElementById('meeting-delete').addEventListener('click', async () => {
     const id = _meetingModalId;
     try { await api('POST', `/api/meetings/${id}/trash`); } catch (err) { toast(err.message); return; }

@@ -289,7 +289,7 @@ def plan(
     out = []
     for r in conn.execute(
         "SELECT id, title, started_at, duration_seconds, source, review_status, reviewed_at, "
-        "trashed_at, shredded_at FROM meetings ORDER BY started_at, id"
+        "trashed_at, shredded_at, created_at FROM meetings ORDER BY started_at, id"
     ).fetchall():
         mid = int(r["id"])
         item = {
@@ -304,7 +304,11 @@ def plan(
             continue
         reviewed = reviews.get(mid)
         if reviewed is not None:
-            when, reason = reviewed + timedelta(days=days), "reviewed"
+            # A recording added after its meeting was reviewed (a late Zoom
+            # drop, another device's copy) still gets its full N days.
+            added = _parse(r["created_at"])
+            start = max(reviewed, added) if added is not None else reviewed
+            when, reason = start + timedelta(days=days), "reviewed"
         else:
             started = _parse(r["started_at"]) or now
             when, reason = started + timedelta(days=max(UNREVIEWED_MIN_DAYS, days)), "unreviewed"

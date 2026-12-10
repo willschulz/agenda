@@ -343,9 +343,9 @@ class MeetingAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(main.expire_meeting_videos(datetime.now(timezone.utc)), 0)
         self.assertEqual(main.expire_meeting_videos(datetime.now(timezone.utc) + timedelta(days=31)), 1)
         m = meeting_store.get(self.conn, meeting["id"])
-        self.assertEqual(m["video"]["status"], "deleted")
+        self.assertEqual(m["video"]["status"], "trashed")
         self.assertFalse((Path(m["folder"]) / "call" / "rec.mp4").exists())
-        self.assertFalse((self.root / "Trash").exists())  # deleted, not moved to the Trash
+        self.assertTrue((self.root / "Trash" / "rec.mp4").exists())
         self.assertTrue((Path(m["folder"]) / "call" / "rec.m4a").exists())  # audio stays
 
     async def test_failed_frames_keep_video_and_keep_or_remove_by_hand(self):
@@ -366,9 +366,8 @@ class MeetingAssetTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(m["video"]["frames_status"].startswith("error"))
         self.assertEqual(main.expire_meeting_videos(), 0)
         out = await main.meeting_video(mid, main.MeetingVideoAction(action="remove"))
-        self.assertEqual(out["video"]["status"], "deleted")
-        self.assertFalse((folder / "a.mov").exists())
-        self.assertFalse((self.root / "Trash").exists())
+        self.assertEqual(out["video"]["status"], "trashed")
+        self.assertTrue((self.root / "Trash" / "a.mov").exists())
 
     async def test_files_endpoint_is_confined_to_images_in_the_folder(self):
         folder = self.root / "f"
