@@ -151,6 +151,40 @@ class MeetingAssetTests(unittest.IsolatedAsyncioTestCase):
         # A meeting never suggests its own fixes back to itself.
         self.assertEqual(meeting_store.get(self.conn, old)["known_corrections"], [])
 
+    def test_glossary_outlives_the_transcripts(self):
+        old = self._meeting(transcript="[0:00:01] Alex: Jordyn and jordyn ran it.")
+        meeting_store.apply_corrections(self.conn, old, [{"from": "Jordyn", "to": "Jordan"}])
+        meeting_store.apply_corrections(self.conn, old, [{"from": "Yuga", "to": "YouGov"}])  # not there: 0×
+        self.assertEqual(meeting_store.glossary(self.conn), [
+            {"from": "Jordyn", "to": "Jordan", "count": 2, "meeting_id": old},
+        ])
+        # The earlier meeting's raw text and review list are gone: the
+        # glossary still suggests the fix.
+        self.conn.execute(
+            "UPDATE meetings SET transcript = '', transcript_original = NULL, review_json = '{}' WHERE id = ?",
+            (old,),
+        )
+        new = self._meeting(started="2026-03-05T10:00:00-05:00", transcript="[0:00:02] Sam: Jordyn again.")
+        got = meeting_store.get(self.conn, new)["known_corrections"]
+        self.assertEqual([(k["from"], k["to"], k["count"], k["meeting_id"]) for k in got], [("Jordyn", "Jordan", 1, old)])
+        # Corrections from a removed meeting still count.
+        meeting_store.delete(self.conn, old)
+        self.assertEqual(len(meeting_store.get(self.conn, new)["known_corrections"]), 1)
+
+    def test_glossary_is_filled_from_earlier_reviews_once(self):
+        mid = self._meeting(transcript="[0:00:01] Alex: fine.")
+        self.conn.execute("DROP TABLE meeting_glossary")
+        self.conn.execute(
+            "UPDATE meetings SET review_json = ? WHERE id = ?",
+            (json.dumps({"corrections": ["Open Alex → OpenAlex (4×)", "Blue Sky → Bluesky (1×)", "junk"]}), mid),
+        )
+        meeting_store.migrate(self.conn)
+        meeting_store.migrate(self.conn)  # idempotent: counts aren't doubled
+        self.assertEqual(
+            [(g["from"], g["to"], g["count"]) for g in meeting_store.glossary(self.conn)],
+            [("Blue Sky", "Bluesky", 1), ("Open Alex", "OpenAlex", 4)],
+        )
+
     async def test_corrections_endpoint(self):
         mid = self._meeting(transcript="[0:00:01] Sam: Green House data.")
         out = await main.correct_meeting(mid, main.MeetingCorrections(replacements=[

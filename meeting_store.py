@@ -117,6 +117,63 @@ def migrate(conn: sqlite3.Connection) -> None:
     for name, decl in LATER_COLUMNS.items():
         if name not in have:
             conn.execute(f"ALTER TABLE meetings ADD COLUMN {name} {decl}")
+    _migrate_glossary(conn)
+
+
+# The corrections reviews made ("wrong" heard, "right" meant), one row per
+# pair and meeting with how many times it was fixed there. They outlive
+# the transcripts they came from, so a meeting whose raw transcript is gone
+# still teaches later reviews (see known_corrections).
+GLOSSARY_SQL = """
+CREATE TABLE IF NOT EXISTS meeting_glossary (
+  wrong       TEXT    NOT NULL,
+  right       TEXT    NOT NULL,
+  meeting_id  INTEGER NOT NULL,
+  count       INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL,
+  PRIMARY KEY (wrong, right, meeting_id)
+)
+"""
+
+
+def _migrate_glossary(conn: sqlite3.Connection) -> None:
+    existed = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meeting_glossary'"
+    ).fetchone()
+    conn.execute(GLOSSARY_SQL)
+    if existed:
+        return
+    # First run: copy the corrections earlier reviews listed on their meetings.
+    for row in conn.execute(
+        "SELECT id, review_json FROM meetings WHERE review_json LIKE '%corrections%'"
+    ).fetchall():
+        for item in _loads(row["review_json"], {}).get("corrections", []):
+            m = _CORRECTION_RE.match(str(item))
+            if m:
+                _add_to_glossary(conn, int(row["id"]), m["src"].strip(), m["dst"].strip(), int(m["n"]))
+
+
+def _add_to_glossary(conn: sqlite3.Connection, meeting_id: int, wrong: str, right: str, count: int) -> None:
+    if not wrong:
+        return
+    now = _now()
+    conn.execute(
+        "INSERT INTO meeting_glossary (wrong, right, meeting_id, count, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (wrong, right, meeting_id) DO UPDATE SET "
+        "count = meeting_glossary.count + excluded.count, updated_at = excluded.updated_at",
+        (wrong, right, meeting_id, max(0, count), now, now),
+    )
+
+
+def glossary(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every correction reviews have made: wrong, right, count, source meeting."""
+    return [
+        {"from": r["wrong"], "to": r["right"], "count": int(r["count"]), "meeting_id": int(r["meeting_id"])}
+        for r in conn.execute(
+            "SELECT * FROM meeting_glossary ORDER BY lower(right), lower(wrong), meeting_id"
+        ).fetchall()
+    ]
 
 
 def _now() -> str:
@@ -617,37 +674,36 @@ def known_corrections(
 
     The recognizer mishears the same names and terms meeting after meeting
     (and Apple's on-device speech models ignore vocabulary hints), so each
-    review's corrections are the best glossary there is. Returns those whose
-    wrong form occurs in ``text`` (whole word, any case, not already the
-    right form) and whose right form is a name or term (has a capital or a
-    digit), newest meeting first: suggestions for the reviewer, never
-    applied automatically.
+    review's corrections are the best glossary there is. Read from
+    ``meeting_glossary``, so they don't depend on the earlier meetings'
+    transcripts still existing. Returns those whose wrong form occurs in
+    ``text`` (whole word, any case, not already the right form) and whose
+    right form is a name or term (has a capital or a digit), newest meeting
+    first: suggestions for the reviewer, never applied automatically.
     """
     if not text:
         return []
     rows = conn.execute(
-        "SELECT id, review_json FROM meetings WHERE id != ? AND trashed_at IS NULL "
-        "AND review_json LIKE '%corrections%' ORDER BY started_at DESC, id DESC",
+        "SELECT g.wrong, g.right, g.meeting_id FROM meeting_glossary g "
+        "LEFT JOIN meetings m ON m.id = g.meeting_id "
+        "WHERE g.meeting_id != ? AND m.trashed_at IS NULL "
+        "ORDER BY COALESCE(m.started_at, g.created_at) DESC, g.meeting_id DESC, g.created_at",
         (meeting_id,),
     ).fetchall()
     out: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     for row in rows:
-        for item in _loads(row["review_json"], {}).get("corrections", []):
-            m = _CORRECTION_RE.match(str(item))
-            if not m:
-                continue
-            src, dst = m["src"].strip(), m["dst"].strip()
-            key = (src.lower(), dst)
-            if not src or key in seen or not any(c.isupper() or c.isdigit() for c in dst):
-                continue
-            seen.add(key)
-            regex = re.compile(r"(?<!\w)" + re.escape(src) + r"(?!\w)", re.IGNORECASE)
-            count = sum(1 for hit in regex.finditer(text) if hit.group(0) != dst)
-            if count:
-                out.append({"from": src, "to": dst, "count": count, "meeting_id": int(row["id"])})
-                if len(out) >= limit:
-                    return out
+        src, dst = row["wrong"].strip(), row["right"].strip()
+        key = (src.lower(), dst)
+        if not src or key in seen or not any(c.isupper() or c.isdigit() for c in dst):
+            continue
+        seen.add(key)
+        regex = re.compile(r"(?<!\w)" + re.escape(src) + r"(?!\w)", re.IGNORECASE)
+        count = sum(1 for hit in regex.finditer(text) if hit.group(0) != dst)
+        if count:
+            out.append({"from": src, "to": dst, "count": count, "meeting_id": int(row["meeting_id"])})
+            if len(out) >= limit:
+                return out
     return out
 
 
@@ -1120,6 +1176,8 @@ def apply_corrections(
     review.setdefault("corrections", []).extend(
         f"{r['from']} → {r['to']} ({r['count']}×)" for r in applied
     )
+    for r in applied:
+        _add_to_glossary(conn, meeting_id, r["from"], r["to"], r["count"])
     conn.execute(
         """
         UPDATE meetings SET

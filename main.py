@@ -3343,6 +3343,13 @@ async def correct_meeting(meeting_id: int, payload: MeetingCorrections):
     return {"results": results, "meeting": meeting}
 
 
+@app.get("/api/meeting-glossary")
+async def meeting_glossary():
+    """Every correction meeting reviews have made (wrong, right, count,
+    source meeting). Kept apart from the transcripts, so it survives them."""
+    return {"corrections": meeting_store.glossary(db.get_conn())}
+
+
 @app.get("/api/meetings/{meeting_id}/original")
 async def meeting_original(meeting_id: int):
     """The transcript, notes and chat as first stored, before corrections."""
