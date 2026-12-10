@@ -90,14 +90,26 @@ enum MeetingFiles {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let url = base.appendingPathComponent("Meetings", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        // Raw recordings and transcripts stay out of iCloud and computer
-        // backups of this iPhone: the Mac shreds them after review, and a
-        // backup would keep them anyway.
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        var excluded = url
-        try? excluded.setResourceValues(values)
+        // The folder itself stays in backups (meetings not yet on the Mac
+        // live only here); each meeting's own folder is excluded once the
+        // Mac has filed it (see `save`). Clears an exclusion an earlier
+        // build put on the whole folder.
+        if (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = false
+            var included = url
+            try? included.setResourceValues(values)
+        }
         return url
+    }
+
+    /// Whether a meeting's folder stays out of iCloud and computer backups
+    /// of this iPhone: only once the Mac has filed its current revision
+    /// (the Mac keeps it and shreds it after review, and a backup would
+    /// keep it anyway) or shredded it. A meeting never sent (no project
+    /// chosen), or edited since it was filed, stays in backups.
+    static func excludedFromBackup(_ meeting: StoredMeeting) -> Bool {
+        meeting.isFiled || meeting.shreddedAt != nil
     }
 
     static func folder(_ id: String) -> URL {
@@ -126,10 +138,17 @@ enum MeetingFiles {
 
     static func save(_ meeting: StoredMeeting) throws {
         let data = try encoder().encode(meeting)
+        var dir = folder(meeting.id)
         try data.write(
-            to: folder(meeting.id).appendingPathComponent("meeting.json"),
+            to: dir.appendingPathComponent("meeting.json"),
             options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
         )
+        let exclude = excludedFromBackup(meeting)
+        if (try? dir.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup != exclude {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = exclude
+            try? dir.setResourceValues(values)
+        }
     }
 
     static func loadAll() -> [StoredMeeting] {
