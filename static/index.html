@@ -4482,13 +4482,22 @@ async function renderMeetingShred(expanded = false) {
   const preview = el('ul', { class: 'meetings-shred-preview' });
   const note = el('div', {});
   const fmt = d => new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  // A whole number of days, or null (an empty or partly typed field never
+  // means 0, which would shred right after review).
+  const daysValue = () => (/^\d+$/.test(days.value.trim()) && Number(days.value) <= 3650 ? Number(days.value) : null);
+  let asked = 0;
   async function refresh() {
-    const params = new URLSearchParams({ enabled: on.checked ? 'true' : 'false', days_after_review: days.value || '0' });
+    const n = daysValue();
+    save.disabled = n === null;
+    if (n === null) { note.textContent = 'Enter a number of days (0 to 3650).'; preview.replaceChildren(); return; }
+    const params = new URLSearchParams({ enabled: on.checked ? 'true' : 'false', days_after_review: String(n) });
+    const mine = ++asked;
     let p;
     try { p = await api('GET', `/api/meeting-shred/preview?${params}`); } catch (err) { note.textContent = err.message; return; }
+    if (mine !== asked) return;  // a later change is being previewed
     const pending = p.meetings.filter(i => i.status !== 'shredded' && !i.trashed);
     note.textContent = on.checked
-      ? `Unreviewed meetings go ${Math.max(cur.unreviewed_min_days, Number(days.value || 0))} days after they took place. Nothing is shredded in the first ${cur.grace_hours} hours after turning this on.`
+      ? `Unreviewed meetings go ${Math.max(cur.unreviewed_min_days, n)} days after they took place. Nothing is shredded in the first ${cur.grace_hours} hours after turning this on.`
       : 'Off: nothing is shredded. With it on, these dates would apply:';
     preview.replaceChildren(...(pending.length ? pending.map(i => el('li', {}, [
       el('span', {}, [`M${i.meeting_id} ${i.title}`]),
@@ -4498,8 +4507,10 @@ async function renderMeetingShred(expanded = false) {
   on.addEventListener('change', refresh);
   days.addEventListener('input', refresh);
   const save = el('button', { type: 'button', class: 'btn-sm', onclick: async () => {
+    const n = daysValue();
+    if (n === null) return;
     try {
-      await api('PATCH', '/api/meeting-shred/settings', { enabled: on.checked, days_after_review: Number(days.value || 0) });
+      await api('PATCH', '/api/meeting-shred/settings', { enabled: on.checked, days_after_review: n });
     } catch (err) { toast(err.message); return; }
     toast(on.checked ? 'Shredding on' : 'Shredding off');
     renderMeetingShred();
