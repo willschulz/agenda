@@ -4193,8 +4193,9 @@ function renderMeetingModal(m) {
       parts.push(`Video kept until ${until}`);
     } else if (video.status === 'kept_by_user') {
       parts.push('Video kept');
-    } else if (video.status === 'trashed') {
-      parts.push('Video moved to the Trash' + (video.trashed_at ? ` on ${new Date(video.trashed_at).toLocaleDateString()}` : ''));
+    } else if (video.status === 'deleted' || video.status === 'trashed') {
+      const at = video.deleted_at || video.trashed_at;
+      parts.push((video.status === 'deleted' ? 'Video deleted' : 'Video moved to the Trash') + (at ? ` on ${new Date(at).toLocaleDateString()}` : ''));
     } else if (video.status === 'missing') {
       parts.push('Video file is gone');
     }
@@ -4291,7 +4292,7 @@ async function meetingTag(meetingId, projectId, tagged) {
     try { await api('POST', `/api/meetings/${_meetingModalId}/reveal`); } catch (err) { toast(err.message); }
   });
   // Agenda's trash: hidden everywhere, restorable for 30 days from the
-  // meetings list, then removed and its folder moved to the Trash.
+  // meetings list, then removed and its folder moved to the Trash (deleted for good while shredding is on).
   document.getElementById('meeting-delete').addEventListener('click', async () => {
     const id = _meetingModalId;
     try { await api('POST', `/api/meetings/${id}/trash`); } catch (err) { toast(err.message); return; }

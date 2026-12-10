@@ -82,7 +82,7 @@ cp "$REPO_DIR/main.py" "$REPO_DIR/db.py" "$REPO_DIR/seed.py" \
    "$REPO_DIR/board_order.py" "$REPO_DIR/claude_statusline_setup.py" \
    "$REPO_DIR/insights.py" "$REPO_DIR/sync_tombstones.py" \
    "$REPO_DIR/sync_recovery.py" "$REPO_DIR/sync_contract.py" \
-   "$REPO_DIR/todo_structure.py" "$REPO_DIR/meetings.py" "$REPO_DIR/meeting_drop.py" "$REPO_DIR/meeting_store.py" \
+   "$REPO_DIR/todo_structure.py" "$REPO_DIR/meetings.py" "$REPO_DIR/meeting_drop.py" "$REPO_DIR/meeting_store.py" "$REPO_DIR/meeting_shred.py" \
    "$REPO_DIR/usage_collect.py" "$REPO_DIR/usage_ledger.py" \
    "$REPO_DIR/usage_quota.py" "$REPO_DIR/usage_statusline.py" \
    "$REPO_DIR/pricing.json" \
