@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
@@ -41,6 +41,7 @@ import claude_statusline_setup
 import db
 import insights as native_insights
 import meetings
+import meeting_crypto_trial
 import meeting_drop
 import meeting_shred
 import meeting_store
@@ -3904,6 +3905,83 @@ class MeetingCloudStripped(BaseModel):
 @app.post("/api/meeting-shred/cloud-done")
 async def meeting_shred_cloud_done(payload: MeetingCloudStripped):
     return {"updated": meeting_shred.cloud_done(db.get_conn(), payload.record_meeting_ids)}
+
+
+# --- Crypto-shredding trial (meeting_crypto_trial.py) -------------------------
+# Shadow copies of raw meeting content under per-meeting keys, which the
+# native apps hold; plaintext stays authoritative. These endpoints are the
+# Mac app's shadow worker's: a work list, the plaintext of database
+# members to seal, and results to file. The summary is for people and agents.
+
+
+class MeetingTrialSwitch(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/meeting-shred/trial")
+async def meeting_shred_trial():
+    """The trial's settings and summary: devices, meetings covered, checks,
+    would-be losses, coverage gaps, open problems."""
+    return meeting_crypto_trial.summary(db.get_conn())
+
+
+@app.patch("/api/meeting-shred/trial")
+async def update_meeting_shred_trial(payload: MeetingTrialSwitch):
+    """Switch the trial on (starts the clock; existing meetings get shadows)
+    or off (every shadow and key is destroyed on the next pass)."""
+    conn = db.get_conn()
+    meeting_crypto_trial.set_enabled(conn, payload.enabled)
+    return meeting_crypto_trial.summary(conn)
+
+
+@app.get("/api/meeting-shred/trial/work")
+async def meeting_shred_trial_work(
+    device: str = Query(..., min_length=1, max_length=80),
+    platform: str = Query("mac", pattern="^(mac|iphone)$"),
+):
+    conn = db.get_conn()
+    return await asyncio.to_thread(
+        meeting_crypto_trial.work, conn, device=device, platform=platform, **_shred_paths()
+    )
+
+
+@app.get("/api/meeting-shred/trial/member")
+async def meeting_shred_trial_member(meeting_id: int, name: str = Query(..., max_length=400)):
+    """The plaintext of one database member (a raw field or a combined
+    transcript) of a live meeting, for the worker to seal."""
+    conn = db.get_conn()
+    data = meeting_crypto_trial.member_bytes(conn, meeting_id, name)
+    if data is None:
+        raise HTTPException(status_code=404, detail="no such member")
+    return Response(content=data, media_type="application/octet-stream",
+                    headers={"Cache-Control": "no-store"})
+
+
+class MeetingTrialReport(BaseModel):
+    event: Literal["capability", "sealed", "seal_failed", "check", "final", "destroyed", "import_check"]
+    device: str = Field(..., min_length=1, max_length=80)
+    platform: Literal["mac", "iphone"] = "mac"
+    meeting_id: Optional[int] = None
+    external_id: Optional[str] = Field(None, max_length=128)
+    key_name: Optional[str] = Field(None, max_length=128)
+    phase: Optional[str] = Field(None, max_length=20)
+    result: Optional[str] = Field(None, max_length=40)
+    digest: Optional[str] = Field(None, max_length=128)
+    capability: Optional[str] = Field(None, max_length=40)
+    detail: Optional[str] = Field(None, max_length=500)
+    reason: Optional[str] = Field(None, max_length=80)
+    sent_at: Optional[str] = Field(None, max_length=40)
+    key_created: Optional[bool] = None
+
+
+class MeetingTrialReports(BaseModel):
+    reports: list[MeetingTrialReport] = Field(..., max_length=500)
+
+
+@app.post("/api/meeting-shred/trial/report")
+async def meeting_shred_trial_report(payload: MeetingTrialReports):
+    conn = db.get_conn()
+    return {"filed": [meeting_crypto_trial.report(conn, r.model_dump()) for r in payload.reports]}
 
 
 class MeetingTag(BaseModel):

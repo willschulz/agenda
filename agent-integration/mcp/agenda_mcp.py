@@ -808,6 +808,15 @@ class Agenda:
                 out[key] = m[key]
         return out
 
+    def meeting_shred_trial(self) -> Any:
+        """The crypto-shredding trial's report (read-only)."""
+        data = self.client.get("/api/meeting-shred/trial") or {}
+        if not data.get("started_at"):
+            return "The crypto-shredding trial hasn't been switched on."
+        keep = ("verdict", "enabled", "started_at", "days_running", "meetings", "devices", "checks",
+                "would_be_losses", "coverage_gaps", "open_conditions", "recent_problems", "switch_bar", "log")
+        return {k: data[k] for k in keep if k in data}
+
     def list_meetings(
         self,
         project_id: Optional[int] = None,
@@ -1236,6 +1245,17 @@ TOOLS: List[Dict[str, Any]] = [
             "required": ["project_id", "user_approval"],
         },
         "annotations": WRITE,
+    },
+    {
+        "name": "meeting_shred_trial",
+        "description": (
+            "Report of the crypto-shredding trial (meeting content shadowed under per-meeting keys "
+            "while plaintext stays authoritative): days running, devices, meetings covered, checks, "
+            "would-be losses (events that would have lost a meeting had crypto-shredding been in "
+            "charge), coverage gaps, open problems, and whether the switch bar is met."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": READ_ONLY,
     },
     {
         "name": "list_meetings",

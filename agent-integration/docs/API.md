@@ -23,6 +23,7 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `GET` / `PATCH` | `/api/meeting-shred/settings` | Shredding of raw meeting content: `enabled`, `days_after_review` (unreviewed meetings go `max(30, days_after_review)` days after they took place) |
 | `GET` | `/api/meeting-shred/preview` | Dry run: every meeting with `status` and the `shred_on` date, under the current settings or the `enabled` / `days_after_review` given |
 | `POST` | `/api/meetings/<id>/shred` | Shred one meeting's raw recording and transcript now (`{"confirm": true}`); the review stays. Can't be undone |
+| `GET` / `PATCH` | `/api/meeting-shred/trial` | Crypto-shredding trial: report (`verdict`, meetings, devices, `would_be_losses`, `coverage_gaps`, `switch_bar`); `PATCH {"enabled": true}` switches it on. `/trial/work`, `/trial/member` and `/trial/report` are for the Mac app's shadow worker |
 | `DELETE` | `/api/meetings/<id>` | Remove a meeting from Agenda now (its files stay on disk) |
 | `PUT` | `/api/meetings/<id>/projects/<project_id>` | Tag with a project (`{"status": "tagged"}`) or dismiss a suggestion (`"dismissed"`) |
 | `DELETE` | `/api/meetings/<id>/projects/<project_id>` | Remove a tag (not suggested again) |

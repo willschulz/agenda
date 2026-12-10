@@ -28,6 +28,7 @@ preview of what would go and when).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -85,6 +86,12 @@ CREATE TABLE IF NOT EXISTS meeting_shred_settings (
 """
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+# Called as ``hook(conn, meeting_id, raw)`` just before ``shred`` deletes
+# anything (the crypto-shredding trial notes what the plaintext was). A hook
+# that fails is logged and skipped: nothing may stop or delay a shred.
+BEFORE_SHRED_HOOKS: list = []
 
 
 class ShredError(RuntimeError):
@@ -396,6 +403,11 @@ def shred(
     assert raw is not None
     labels = [b["label"] for b in meetings.bookmarks(row["folder"]) if b.get("label")]
     files = raw.files()
+    for hook in BEFORE_SHRED_HOOKS:
+        try:
+            hook(conn, meeting_id, raw)
+        except Exception:  # noqa: BLE001 - a hook may never stop a shred
+            logging.getLogger(__name__).exception("meeting M%s: before-shred hook failed", meeting_id)
     for folder in ([raw.folder] if raw.folder is not None else []) + raw.recording_folders:
         if not folder.exists():
             continue
@@ -549,6 +561,10 @@ def scrub_connection(conn: sqlite3.Connection, *, only_if_enabled: bool = True) 
     conn.execute(f"UPDATE meetings SET {', '.join(sets)}", values)
     if "meeting_combined" in tables:
         conn.execute("DELETE FROM meeting_combined")
+    if "meeting_trial" in tables:
+        import meeting_crypto_trial  # the trial's plaintext hashes go too
+
+        meeting_crypto_trial.scrub(conn)
     if conn.in_transaction:
         conn.commit()
     conn.execute("VACUUM")
