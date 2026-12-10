@@ -60,5 +60,7 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>AgendaMeetingKeyAccessGroup</key>
+    <string>NK3J94B5PX.com.willschulz.Agenda.meetingkeys</string>
 </dict>
 </plist>

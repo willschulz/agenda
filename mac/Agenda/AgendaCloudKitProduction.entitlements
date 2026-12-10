@@ -26,6 +26,14 @@
     </array>
     <key>com.apple.developer.icloud-container-environment</key>
     <string>Production</string>
+    <!-- Meeting keys (crypto-shredding trial) are shared between the Mac and
+         iPhone apps through this group. The app's own group stays first so
+         items stored without an explicit group keep their default. -->
+    <key>keychain-access-groups</key>
+    <array>
+        <string>NK3J94B5PX.com.willschulz.Agenda</string>
+        <string>NK3J94B5PX.com.willschulz.Agenda.meetingkeys</string>
+    </array>
 </dict>
 </plist>
 
