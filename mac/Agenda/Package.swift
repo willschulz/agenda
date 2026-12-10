@@ -50,6 +50,7 @@ let package = Package(
             dependencies: [
                 "Agenda",
                 .product(name: "AgendaSyncCore", package: "AgendaSyncCore"),
+                .product(name: "AgendaMeetingCore", package: "AgendaMeetingCore"),
             ],
             path: "Tests/AgendaTests"
         ),
