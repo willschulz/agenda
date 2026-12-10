@@ -1124,6 +1124,16 @@
     font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint);
   }
   .meeting-trash-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; opacity: .75; }
+  .meetings-shred { padding: 2px 20px 6px; font-size: 12px; color: var(--text-muted); }
+  .meetings-shred-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .meetings-shred-form { display: grid; gap: 8px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+  .meetings-shred-form label { display: flex; gap: 6px; align-items: center; color: var(--text); }
+  .meetings-shred-form input[type=number] { width: 64px; font: inherit; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .meetings-shred-preview { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow-y: auto; display: grid; gap: 2px; }
+  .meetings-shred-preview li { display: flex; gap: 10px; justify-content: space-between; }
+  .meetings-shred-preview li span:last-child { color: var(--text-faint); white-space: nowrap; }
+  .meetings-shred-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .meeting-shredded { font-size: 13px; color: var(--text-muted); padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; margin: 10px 0; }
   .meeting-trash-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
   .meeting-trash-row .meeting-row-title { font-weight: 500; }
   .meeting-title {
@@ -2131,6 +2141,7 @@
     transition: background .15s, border-color .15s;
   }
   .modal-footer .btn:hover { background: var(--bg-hover); }
+  .modal-footer .btn[hidden] { display: none; }
   .modal-footer .btn-primary {
     background: var(--accent);
     border-color: var(--accent);
@@ -3500,6 +3511,7 @@
     <input id="meetings-search" type="search" placeholder="Search meetings…" autocomplete="off" />
     <select id="meetings-project" aria-label="Project"></select>
   </div>
+  <div id="meetings-shred" class="meetings-shred"></div>
   <ul id="meetings-list" class="meetings-list"></ul>
 </dialog>
 
@@ -4077,6 +4089,8 @@ function renderMeetingModal(m) {
   const titleInput = document.getElementById('meeting-title');
   if (document.activeElement !== titleInput || !titleInput.value) titleInput.value = m.title;
   document.getElementById('meeting-id').textContent = `M${m.id}`;
+  // A shredded meeting has no files left to show.
+  document.getElementById('meeting-reveal').hidden = Boolean(m.shredded_at);
   const people = (m.participants || []).map(p => p.name).filter(Boolean);
   const meta = [_meetingWhen(m), _meetingLength(m), people.join(', ')].filter(Boolean).join(' · ');
 
@@ -4115,12 +4129,14 @@ function renderMeetingModal(m) {
       m.auto_summary,
       el('div', { class: 'meeting-hint' }, ['Summarized on this Mac by the on-device model; not reviewed. It can get who does what wrong: check the transcript.']),
     ]);
+  } else if (m.shredded_at) {
+    summary = el('div', { class: 'meeting-hint' }, ['No reviewed summary.']);
   } else if (!m.auto_summary_status) {
     summary = el('div', { class: 'meeting-hint' }, ['Summarizing…']);
   } else {
     summary = el('div', { class: 'meeting-hint' }, [`No summary: ${m.auto_summary_status}.`]);
   }
-  const reviewHint = reviewed ? null : el('div', { class: 'meeting-review-hint' }, [
+  const reviewHint = reviewed || m.shredded_at ? null : el('div', { class: 'meeting-review-hint' }, [
     'To review it with Claude: ask to "review meeting ',
     el('code', {}, [`M${m.id}`]),
     '", or run ',
@@ -4220,8 +4236,28 @@ function renderMeetingModal(m) {
     el('summary', {}, ['Chat']), el('pre', {}, [m.chat_text]),
   ]) : null;
 
+  // Shredded: the raw recording and transcript are gone; say so, with the
+  // bookmark labels that were kept. Otherwise offer to shred it now.
+  const shred = m.shred || {};
+  const shredLine = m.shredded_at ? el('div', { class: 'meeting-shredded' }, [
+    `Recording and transcript shredded on ${new Date(m.shredded_at).toLocaleDateString()}`
+      + ({ reviewed: ` (${shred.policy_days} days after review)`, unreviewed: ' (never reviewed)', manual: ' (by hand)' }[shred.reason] || '')
+      + '. The review below is what\'s kept.',
+    (shred.bookmark_labels || []).length ? el('div', {}, [`Bookmarks: ${shred.bookmark_labels.join(' · ')}`]) : null,
+  ]) : null;
+  const shredNow = m.shredded_at ? null : el('button', {
+    type: 'button', class: 'meeting-link', title: 'Delete the recording, transcript and notes for good; keep the review',
+    onclick: async () => {
+      if (!confirm(`Shred the recording and transcript of “${m.title}” now? This can't be undone. The summary, decisions, action items and tags stay.`)) return;
+      try { await api('POST', `/api/meetings/${m.id}/shred`, { confirm: true }); } catch (err) { toast(err.message); return; }
+      toast('Shredded');
+      refreshMeetingModal();
+    },
+  }, ['Shred recording now…']);
+
   body.replaceChildren(...[
-    el('div', { class: 'meeting-meta' }, [meta, reviewed ? el('span', { class: 'meeting-reviewed' }, ['Reviewed']) : null]),
+    el('div', { class: 'meeting-meta' }, [meta, reviewed ? el('span', { class: 'meeting-reviewed' }, ['Reviewed']) : null, shredNow]),
+    shredLine,
     overlapLine,
     videoLine,
     el('div', { class: 'meeting-tag-row' }, [chips, adder]),
@@ -4314,7 +4350,7 @@ function _meetingRow(m) {
         m.title,
       ]),
       el('span', { class: 'meeting-row-meta' }, [
-        [_meetingWhen(m), people].filter(Boolean).join(' · '),
+        [_meetingWhen(m), people, m.shredded_at ? 'recording shredded' : null].filter(Boolean).join(' · '),
       ]),
       el('span', { class: 'meeting-row-tags' }, [
         (m.projects || []).map(t => t.name).join(', ') || 'No project yet',
@@ -4415,6 +4451,7 @@ async function renderMeetingsList() {
     select.value = current;
     dlg.showModal();
     renderMeetingsList();
+    renderMeetingShred();
   });
   document.getElementById('meetings-close').addEventListener('click', () => dlg.close());
   document.getElementById('meetings-project').addEventListener('change', renderMeetingsList);
@@ -4423,6 +4460,62 @@ async function renderMeetingsList() {
     _meetingsSearchTimer = setTimeout(renderMeetingsList, 200);
   });
 })();
+
+// Shredding raw recordings after review: a one-line status under the
+// meetings filter; Change… opens the setting with a dated preview of what
+// would be shredded, so nothing goes before the user has seen the list.
+async function renderMeetingShred(expanded = false) {
+  const box = document.getElementById('meetings-shred');
+  let cur;
+  try { cur = await api('GET', '/api/meeting-shred/settings'); } catch { box.replaceChildren(); return; }
+  const status = cur.enabled
+    ? `Recordings and transcripts are shredded ${cur.days_after_review === 0 ? 'right after review' : `${cur.days_after_review} day${cur.days_after_review === 1 ? '' : 's'} after review`}; reviews are kept.`
+    : 'Recordings and transcripts are kept until you delete them.';
+  const line = el('div', { class: 'meetings-shred-line' }, [
+    status,
+    expanded ? null : el('button', { type: 'button', class: 'meeting-link', onclick: () => renderMeetingShred(true) }, ['Change…']),
+  ]);
+  if (!expanded) { box.replaceChildren(line); return; }
+  const on = el('input', { type: 'checkbox', id: 'meetings-shred-on' });
+  on.checked = cur.enabled;
+  const days = el('input', { type: 'number', min: '0', max: '3650', id: 'meetings-shred-days', value: String(cur.days_after_review) });
+  const preview = el('ul', { class: 'meetings-shred-preview' });
+  const note = el('div', {});
+  const fmt = d => new Date(d).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  async function refresh() {
+    const params = new URLSearchParams({ enabled: on.checked ? 'true' : 'false', days_after_review: days.value || '0' });
+    let p;
+    try { p = await api('GET', `/api/meeting-shred/preview?${params}`); } catch (err) { note.textContent = err.message; return; }
+    const pending = p.meetings.filter(i => i.status !== 'shredded' && !i.trashed);
+    note.textContent = on.checked
+      ? `Unreviewed meetings go ${Math.max(cur.unreviewed_min_days, Number(days.value || 0))} days after they took place. Nothing is shredded in the first ${cur.grace_hours} hours after turning this on.`
+      : 'Off: nothing is shredded. With it on, these dates would apply:';
+    preview.replaceChildren(...(pending.length ? pending.map(i => el('li', {}, [
+      el('span', {}, [`M${i.meeting_id} ${i.title}`]),
+      el('span', {}, [`${i.status === 'due' ? 'next check' : fmt(i.shred_on)}${i.reason === 'unreviewed' ? ' (not reviewed)' : ''}`]),
+    ])) : [el('li', {}, ['No meetings to shred.'])]));
+  }
+  on.addEventListener('change', refresh);
+  days.addEventListener('input', refresh);
+  const save = el('button', { type: 'button', class: 'btn-sm', onclick: async () => {
+    try {
+      await api('PATCH', '/api/meeting-shred/settings', { enabled: on.checked, days_after_review: Number(days.value || 0) });
+    } catch (err) { toast(err.message); return; }
+    toast(on.checked ? 'Shredding on' : 'Shredding off');
+    renderMeetingShred();
+  } }, ['Save']);
+  box.replaceChildren(line, el('div', { class: 'meetings-shred-form' }, [
+    el('label', {}, [on, 'Shred raw recordings, transcripts and notes after review']),
+    el('label', {}, ['Days after review:', days]),
+    note,
+    preview,
+    el('div', { class: 'meetings-shred-actions' }, [
+      el('button', { type: 'button', class: 'btn-sm', onclick: () => renderMeetingShred() }, ['Cancel']),
+      save,
+    ]),
+  ]));
+  refresh();
+}
 
 async function renderProjectMeetings() {
   const section = document.getElementById('f-meetings-section');
