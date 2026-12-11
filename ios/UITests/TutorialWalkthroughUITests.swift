@@ -118,16 +118,26 @@ final class TutorialWalkthroughUITests: XCTestCase {
         XCTAssertTrue(app.buttons["open-settings"].waitForExistence(timeout: 3))
         app.buttons["open-settings"].tap()
         let learn = any("settings-learn-agenda")
+        // On a small phone the row is below the fold: scroll to it.
+        _ = app.buttons["settings-done"].waitForExistence(timeout: 5)
+        for _ in 0..<4 where !learn.exists {
+            app.swipeUp()
+        }
         XCTAssertTrue(learn.waitForExistence(timeout: 5))
         snap("settings-learn-row")
         learn.tap()
         XCTAssertTrue(any("tutorial.chapter.board").waitForExistence(timeout: 5))
-        for id in ["board", "todos", "menu", "details", "search", "project", "settings"] {
-            XCTAssertTrue(any("tutorial.chapter.\(id)").exists, id)
-        }
         XCTAssertTrue(any("tutorial.map.resume").exists)
         snap("chapter-map")
-        any("tutorial.chapter.search").tap()
+        // A small phone shows part of the map: scroll down it.
+        for id in ["board", "todos", "menu", "details", "search", "project", "settings"] {
+            let row = any("tutorial.chapter.\(id)")
+            for _ in 0..<3 where !row.exists { app.swipeUp() }
+            XCTAssertTrue(row.exists, id)
+        }
+        let search = any("tutorial.chapter.search")
+        for _ in 0..<3 where !(search.exists && search.isHittable) { app.swipeDown() }
+        search.tap()
         let first = any("tutorial.step.search.more")
         XCTAssertTrue(first.waitForExistence(timeout: 8), "Replay should start the chosen chapter")
         snap("replay-search")
