@@ -160,6 +160,14 @@ public enum MeetingCloudRecord {
         public var requestedAt: Date? = nil
 
         public var needsFiling: Bool { revision > filedRevision }
+
+        /// Shredded, yet carrying content again: a device that missed the
+        /// shred sent it back without a newer revision (a retried upload,
+        /// say), so the Mac's filing never sees it. Strip it again.
+        public var needsRestrip: Bool {
+            shreddedAt != nil && !needsFiling
+                && (payloadURL != nil || audioURL != nil || shadowPayloadURL != nil)
+        }
     }
 
     public static func inbound(_ record: CKRecord) -> Inbound? {
