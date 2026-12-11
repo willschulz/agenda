@@ -226,7 +226,8 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             self.conn.execute("SELECT notes FROM projects WHERE id = ?", (pid,)).fetchone()["notes"]
         )
         self.assertTrue(notes[0]["text"].startswith("Meeting filed: Paper planning"))
-        self.assertIn("They agreed to split the paper.", notes[0]["text"])
+        # The unreviewed summary isn't quoted: it is shredded, project notes are kept.
+        self.assertNotIn("They agreed to split the paper.", notes[0]["text"])
         # A finished drop can't take more files.
         with self.assertRaises(main.HTTPException):
             await main.upload_meeting_drop_file(start["drop_id"], FakeRequest(b"x"), path="late.txt")

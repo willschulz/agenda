@@ -3033,15 +3033,16 @@ async def _summarize_text_raw(material: str, context: str) -> tuple[Optional[str
     return "\n\n".join(partials), None
 
 
-def _filed_note(meeting: dict[str, Any], summary: Optional[str]) -> str:
+def _filed_note(meeting: dict[str, Any]) -> str:
+    """The project note for a newly filed meeting. It names the meeting and doesn't
+    quote the on-device summary: that is unreviewed and is shredded with the meeting,
+    while project notes are kept."""
     when = (meeting.get("started_at") or "")[:10]
     people = ", ".join(
         p.get("name", "") for p in meeting.get("participants", [])[:6] if isinstance(p, dict)
     )
     bits = [b for b in (when, meeting_drop.meetings_duration(meeting.get("duration_seconds") or 0), people) if b]
     text = f"Meeting filed: {meeting['title']} ({'; '.join(bits)}). Agenda meeting M{meeting['id']}, not yet reviewed."
-    if summary:
-        text += " " + meeting_drop.first_sentences(summary)
     return text
 
 
@@ -3070,7 +3071,7 @@ async def _summarize_meeting(meeting_id: int, *, note: bool, write_file: Optiona
         meeting = meeting_store.get(conn, meeting_id)
         if meeting is not None:
             for tag in meeting["projects"]:
-                _prepend_project_note(conn, tag["project_id"], _filed_note(meeting, summary))
+                _prepend_project_note(conn, tag["project_id"], _filed_note(meeting))
     _notify_change()
 
 
