@@ -22,6 +22,10 @@ struct AgendaStatusCheck: View {
                         todo.isBlocker ? AgendaPalette.blocker : AgendaPalette.faint,
                         lineWidth: max(1, size * 0.085)
                     )
+                if todo.showsTouched {
+                    Circle().fill(AgendaPalette.touchedDot)
+                        .frame(width: size * 0.36, height: size * 0.36)
+                }
             }
         }
         .frame(width: size, height: size)
@@ -85,6 +89,7 @@ enum AgendaRowTint {
         if todo.showsRunning { return AgendaPalette.runningBackground }
         if todo.awaitingReview { return AgendaPalette.reviewBackground }
         if todo.flagged { return AgendaPalette.flaggedBackground }
+        if todo.showsTouched { return AgendaPalette.touchedBackground }
         return AgendaPalette.elevated
     }
 }
@@ -499,6 +504,7 @@ struct AgendaTodoRowView: View {
         if todo.showsRunning { parts.append("an agent is working on it") }
         if todo.flagged { parts.append("flagged") }
         if todo.awaitingReview { parts.append("needs review") }
+        if todo.showsTouched { parts.append("worked on, not finished") }
         if todo.isBlocker { parts.append("blocker") }
         if !node.children.isEmpty { parts.append("\(node.children.count) sub-items") }
         return parts.joined(separator: ", ")

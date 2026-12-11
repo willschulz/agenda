@@ -409,6 +409,10 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     /// Open todos an agent is working on right now. Carried here, not on
     /// the todos, so starting or stopping never changes a todo's revision.
     public let runningTodoIDs: [String]?
+    /// Open todos worked on before and not finished, with no agent on them
+    /// now (the Mac's "touched" look). Display only, like runningTodoIDs.
+    /// Optional: older snapshots omit it, and clients then show none.
+    public let touchedTodoIDs: [String]?
     /// The rest of the board settings. Optional: older snapshots omit it.
     public let settings: AgendaBoardSettings?
 
@@ -421,7 +425,8 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         dailyGoal: Int? = nil,
         dayOverrides: [String]? = nil,
         runningTodoIDs: [String]? = nil,
-        settings: AgendaBoardSettings? = nil
+        settings: AgendaBoardSettings? = nil,
+        touchedTodoIDs: [String]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -431,6 +436,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         self.dailyGoal = dailyGoal
         self.dayOverrides = dayOverrides
         self.runningTodoIDs = runningTodoIDs
+        self.touchedTodoIDs = touchedTodoIDs
         self.settings = settings
     }
 
@@ -443,6 +449,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
             && dailyGoal == other.dailyGoal
             && dayOverrides == other.dayOverrides
             && runningTodoIDs == other.runningTodoIDs
+            && touchedTodoIDs == other.touchedTodoIDs
             && settings == other.settings
     }
 
@@ -455,6 +462,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         case dailyGoal = "daily_goal"
         case dayOverrides = "day_overrides"
         case runningTodoIDs = "running_todo_ids"
+        case touchedTodoIDs = "touched_todo_ids"
         case settings
     }
 }

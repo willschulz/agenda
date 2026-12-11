@@ -26,6 +26,11 @@ enum AgendaPalette {
     static let reviewBar = dynamic(light: 0xC09400, dark: 0xC49020)
     static let blockerBackground = dynamic(light: 0xFFF3EF, dark: 0x2E1C19)
     static let runningBackground = dynamic(light: 0xE8F8F8, dark: 0x0D2424)
+    // Touched (worked on, not finished, nobody on it now): deliberately
+    // colourless, as on the Mac. The row is the elevated colour mixed with
+    // black (94% light, 70% dark); the dot is the Mac's muted/faint text.
+    static let touchedBackground = dynamic(light: 0xF0F0F0, dark: 0x161513)
+    static let touchedDot = dynamic(light: 0x6B6964, dark: 0x6B6862)
 
     private static func dynamic(light: Int, dark: Int) -> Color {
         Color(

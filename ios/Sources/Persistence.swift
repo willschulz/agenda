@@ -187,6 +187,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     @Published private(set) var dayOverrides = Set<String>()
     /// Open todos an agent is working on right now.
     @Published private(set) var runningTodoIDs = Set<String>()
+    /// Open todos worked on before and not finished, nobody on them now.
+    @Published private(set) var touchedTodoIDs = Set<String>()
     /// Day overrides sent from this phone and not yet shown back by the
     /// Mac: date to the desired state.
     @Published private(set) var pendingDayOverrides: [String: Bool] = [:]
@@ -279,6 +281,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if dayOverrides != overrides { dayOverrides = overrides }
         let running = Set(snapshot.runningTodoIDs ?? [])
         if runningTodoIDs != running { runningTodoIDs = running }
+        let touched = Set(snapshot.touchedTodoIDs ?? [])
+        if touchedTodoIDs != touched { touchedTodoIDs = touched }
     }
 
     private func reloadBoardOrder() {
