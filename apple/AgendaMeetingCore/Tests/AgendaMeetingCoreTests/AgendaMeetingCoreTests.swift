@@ -392,6 +392,21 @@ final class MeetingCloudRecordTests: XCTestCase {
         XCTAssertNil(MeetingCloudRecord.inbound(record))
     }
 
+    func testTheShredSettingTravelsOnTheSettingsRecord() {
+        XCTAssertNil(MeetingCloudRecord.shredSetting(nil))
+        let record = CKRecord(recordType: MeetingCloudRecord.settingsRecordType,
+                              recordID: MeetingCloudRecord.settingsRecordID)
+        // A record the trial wrote, without the shred fields: not heard.
+        record[MeetingCloudRecord.shredTrialKey] = 1 as CKRecordValue
+        XCTAssertNil(MeetingCloudRecord.shredSetting(record))
+        MeetingCloudRecord.setShredSetting(record, .init(enabled: true, daysAfterReview: 60))
+        XCTAssertEqual(MeetingCloudRecord.shredSetting(record), .init(enabled: true, daysAfterReview: 60))
+        MeetingCloudRecord.setShredSetting(record, .init(enabled: false, daysAfterReview: 7))
+        XCTAssertEqual(MeetingCloudRecord.shredSetting(record), .init(enabled: false, daysAfterReview: 7))
+        // The trial switch is untouched.
+        XCTAssertTrue(MeetingCloudRecord.shredTrialEnabled(record))
+    }
+
     func testShadowFieldsTravelAndAreStrippedAtShred() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

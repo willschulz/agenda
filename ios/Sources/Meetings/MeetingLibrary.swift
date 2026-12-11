@@ -52,6 +52,9 @@ final class MeetingLibrary: ObservableObject {
     @Published private(set) var voiceProfile: MeetingVoiceProfile? = MeetingFiles.loadProfile()
     @Published private(set) var speakerModelsInstalled = MeetingDiarizer.modelsLookInstalled()
     @Published var lastError: String?
+    /// The Mac's shredding setting as this iPhone last heard it (nil:
+    /// never heard), for meetings never sent (`MeetingUnsentShred`).
+    @Published private(set) var unsentShredPolicy = MeetingUnsentShred.load()
 
     let diarizer = MeetingDiarizer()
     private lazy var processor = MeetingProcessor(diarizer: diarizer)
@@ -449,13 +452,18 @@ final class MeetingLibrary: ObservableObject {
     /// Asks iCloud whether the Mac has filed sent meetings yet, and (about
     /// once a day per meeting) whether it has shredded filed ones.
     func refreshFilingStatus() async {
-        guard cloud.isEnabled else { return }
         let now = Date()
-        // Crypto-shredding trial: follow the Mac's switch (unknown: keep the
-        // last answer, which starts as off).
-        if let on = try? await cloud.shredTrialEnabled() {
-            MeetingShadowPhone.setTrialOn(on)
+        if cloud.isEnabled, let read = try? await cloud.macSettings() {
+            // Crypto-shredding trial: follow the Mac's switch (unknown: keep
+            // the last answer, which starts as off).
+            MeetingShadowPhone.setTrialOn(MeetingCloudRecord.shredTrialEnabled(read.record))
+            if let setting = MeetingCloudRecord.shredSetting(read.record) {
+                heardShredSetting(setting, now: now)
+            }
         }
+        // With the last setting heard, even offline.
+        shredUnsent(now: now)
+        guard cloud.isEnabled else { return }
         for meeting in meetings where meeting.upload.revisionSent > 0 && meeting.shreddedAt == nil {
             if meeting.isFiled {
                 if let last = shredChecks[meeting.id], now.timeIntervalSince(last) < 24 * 3600 { continue }
@@ -514,8 +522,28 @@ final class MeetingLibrary: ObservableObject {
         }
     }
 
-    /// The Mac shredded this meeting: delete the raw content here too and
-    /// keep a stub. Bookmarks go with the times they point into.
+    func heardShredSetting(_ setting: MeetingCloudRecord.ShredSetting, now: Date = Date()) {
+        MeetingUnsentShred.heard(setting, now: now)
+        unsentShredPolicy = MeetingUnsentShred.load()
+    }
+
+    /// Meetings never sent to the Mac that are past the Mac's shredding
+    /// age: deleted here the same way as a meeting the Mac shredded.
+    func shredUnsent(now: Date = Date()) {
+        guard let policy = unsentShredPolicy, policy.enabled else { return }
+        for meeting in meetings
+        where MeetingUnsentShred.isDue(meeting, policy: policy, now: now, busyID: progress?.meetingID) {
+            guard var latest = self.meeting(meeting.id),
+                  MeetingUnsentShred.isDue(latest, policy: policy, now: now, busyID: progress?.meetingID)
+            else { continue }
+            shredLocally(&latest, at: now)
+            save(latest)
+        }
+    }
+
+    /// The Mac shredded this meeting (or it was never sent and is past the
+    /// Mac's shredding age): delete the raw content here and keep a stub.
+    /// Bookmarks go with the times they point into.
     private func shredLocally(_ meeting: inout StoredMeeting, at date: Date) {
         MeetingFiles.deleteRawFiles(meeting.id)
         if let keyName = meeting.shadowKeyName {
@@ -632,14 +660,17 @@ final class MeetingCloudSender: @unchecked Sendable {
         }
     }
 
-    /// Whether the Mac has the crypto-shredding trial on (its settings
-    /// record in the meetings zone; none means off).
-    func shredTrialEnabled() async throws -> Bool {
-        guard isEnabled else { return false }
+    /// The settings record the Mac shares in the meetings zone (the
+    /// crypto-shredding trial switch and the shredding setting); `record`
+    /// is nil when there is none yet. Throws when iCloud can't be read.
+    struct MacSettings { var record: CKRecord? }
+
+    func macSettings() async throws -> MacSettings {
+        guard isEnabled else { throw CKError(.notAuthenticated) }
         do {
-            return MeetingCloudRecord.shredTrialEnabled(try await database.record(for: MeetingCloudRecord.settingsRecordID))
+            return MacSettings(record: try await database.record(for: MeetingCloudRecord.settingsRecordID))
         } catch let error as CKError where error.code == .unknownItem || error.code == .zoneNotFound {
-            return false
+            return MacSettings(record: nil)
         }
     }
 

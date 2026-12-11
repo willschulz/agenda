@@ -38,7 +38,9 @@ struct MeetingDetailView: View {
             if let shredded = meeting.shreddedAt {
                 Section {
                     Label(
-                        "Recording and transcript shredded on \(shredded.formatted(date: .abbreviated, time: .omitted)), after review on your Mac. The review is kept there.",
+                        meeting.shreddedUnsent
+                            ? "Recording and transcript deleted from this iPhone on \(shredded.formatted(date: .abbreviated, time: .omitted)). It was never sent to your Mac."
+                            : "Recording and transcript shredded on \(shredded.formatted(date: .abbreviated, time: .omitted)), after review on your Mac. The review is kept there.",
                         systemImage: "scissors"
                     )
                     .font(.footnote)
@@ -220,7 +222,7 @@ struct MeetingDetailView: View {
     @ViewBuilder
     private func statusSection(_ meeting: StoredMeeting) -> some View {
         Section {
-            MeetingStatusLabel(meeting: meeting, progress: library.progress)
+            MeetingStatusLabel(meeting: meeting, progress: library.progress, unsentShred: library.unsentShredPolicy)
             if let progress = library.progress, progress.meetingID == meetingID {
                 ProgressView(value: progress.fraction)
                     .tint(AgendaPalette.running)
