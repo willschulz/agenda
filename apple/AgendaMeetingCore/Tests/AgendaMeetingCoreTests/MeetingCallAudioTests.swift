@@ -53,6 +53,37 @@ final class MeetingCallAudioTests: XCTestCase {
         XCTAssertEqual(Array(mask.suffix(own.count)), Array(repeating: false, count: own.count))
     }
 
+    func testEchoOfAReplyWithoutAPauseIsStillDropped() {
+        // Found with real recognition of a synthetic call: the far end
+        // answered 0.1 s after the owner stopped, so the microphone heard
+        // one unbroken run (the owner's question, then the reply's echo,
+        // then the owner again) where under half the words matched.
+        let question = words("hi Robin can you hear me lets go over the budget for the spring study", from: 0)
+        let reply = words("yes loud and clear the main effect holds but the subgroups are noisy", from: 6.1)
+        let echo = words("yes loud and clear the main effect holds but the subgroups are noisy", from: 6.25)
+        let after = words("agreed I will draft the summary tonight", from: echo.last!.end + 0.5)
+        let mic = question + echo + after
+        let mask = MeetingCallAudio.echoMask(mic: mic, system: reply, lag: 0.15)
+        XCTAssertEqual(mask, question.map { _ in false } + echo.map { _ in true } + after.map { _ in false })
+    }
+
+    func testOwnersWordsTouchingTheEchoAreKept() {
+        // Real recognizer times: the owner's last word before the reply
+        // and first word after it overlap the Mac's speech by a little.
+        let reply = words("yes loud and clear the main effect holds", from: 4.3)
+        let echo = words("yes loud and clear the main effect holds", from: 4.45)
+        let before = [MeetingWord(text: " study.", start: 3.9, end: 4.38)]
+        let after = [MeetingWord(text: " Agreed.", start: echo.last!.end + 0.05, end: echo.last!.end + 0.6)]
+        let mask = MeetingCallAudio.echoMask(mic: before + echo + after, system: reply, lag: 0.15)
+        XCTAssertEqual(mask, [false] + echo.map { _ in true } + [false])
+    }
+
+    func testSpeechWhileTheMacIsQuietIsNeverEcho() {
+        let system = words("the budget", from: 20)
+        let mic = words("the budget is fine", from: 2)
+        XCTAssertEqual(MeetingCallAudio.echoMask(mic: mic, system: system), [false, false, false, false])
+    }
+
     func testOwnSentenceSharingAWordWithTheCallIsKept() {
         let system = words("so the deadline is Friday", from: 0)
         // The user's own sentence shares "Friday" at about the same time.

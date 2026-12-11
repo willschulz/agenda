@@ -62,6 +62,9 @@ public enum MeetingCallAudio {
         public var window: Double
         /// Microphone words closer than this belong to one run of speech.
         public var runGap: Double
+        /// A microphone word counts as said while the Mac played speech
+        /// when a word of the Mac's audio is this close to it (after `lag`).
+        public var activityMargin: Double = 0.3
         /// A run is echo when at least this share of its words matched.
         public var runShare: Double
 
@@ -83,7 +86,12 @@ public enum MeetingCallAudio {
     /// Judged per run of speech, not per word, because the recognizer
     /// hears an echo a little differently from the clean stream: a run that
     /// mostly matches is dropped whole, and a lone matching word inside
-    /// the user's own speech ("yes", "right") is kept.
+    /// the user's own speech ("yes", "right") is kept. A run ends at a
+    /// pause on the microphone and also where the Mac's audio starts or
+    /// stops speaking, because in a real conversation the far end often
+    /// answers without a pause: the owner's sentence and the echo of the
+    /// reply must not be judged as one run. Speech while the Mac's audio
+    /// is quiet is never echo.
     public static func echoMask(
         mic: [MeetingWord],
         system: [MeetingWord],
@@ -116,18 +124,48 @@ public enum MeetingCallAudio {
             return candidates.contains { abs(starts[$0] - target) <= options.window }
         }
 
+        // Stretches when the Mac's audio was speaking, merged, on the
+        // microphone's timeline.
+        var spans: [(start: Double, end: Double)] = []
+        for word in system.sorted(by: { $0.start < $1.start }) {
+            let start = word.start + lag - options.activityMargin
+            let end = max(word.end, word.start) + lag + options.activityMargin
+            if let last = spans.last, start <= last.end {
+                spans[spans.count - 1].end = max(last.end, end)
+            } else {
+                spans.append((start, end))
+            }
+        }
+        let active: [Bool] = mic.map { word in
+            let end = max(word.end, word.start)
+            var low = 0
+            var high = spans.count
+            while low < high {
+                let mid = (low + high) / 2
+                if spans[mid].end < word.start { low = mid + 1 } else { high = mid }
+            }
+            return low < spans.count && spans[low].start <= end
+        }
+
         var mask = [Bool](repeating: false, count: mic.count)
         var runStart = 0
         func closeRun(_ end: Int) {
+            guard active[runStart] else { return }
             let indices = (runStart..<end).filter { !tokens[$0].isEmpty }
             guard !indices.isEmpty else { return }
             let hits = indices.filter { matched[$0] }.count
             let share = Double(hits) / Double(indices.count)
             // One word alone is too little to call a run the user's own.
             let isEcho = indices.count == 1 ? hits == 1 : (hits >= 2 && share >= options.runShare)
-            if isEcho { for i in runStart..<end { mask[i] = true } }
+            // From its first to its last matching word: the recognizer's
+            // word times are loose at the edges of speech, so the owner's
+            // last word before the reply (or first after it) can land in
+            // the run; it never matches, so it is kept.
+            if isEcho, let first = indices.first(where: { matched[$0] }), let last = indices.last(where: { matched[$0] }) {
+                for i in first...last { mask[i] = true }
+            }
         }
-        for i in 1..<mic.count where mic[i].start - mic[i - 1].end > options.runGap {
+        for i in 1..<mic.count where mic[i].start - mic[i - 1].end > options.runGap || active[i] != active[i - 1] {
             closeRun(i)
             runStart = i
         }
