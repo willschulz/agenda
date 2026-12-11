@@ -32,7 +32,9 @@ struct ContentView: View {
     var body: some View {
         let presentation = AgendaBoardPresentation(
             projects: sync.store.projects,
-            todos: Self.markRunning(sync.store.todos, sync.store.runningTodoIDs),
+            todos: Self.markRunning(
+                sync.store.todos, sync.store.runningTodoIDs, touched: sync.store.touchedTodoIDs
+            ),
             boardOrderRows: sync.store.boardOrderRows,
             rowDefinitions: sync.store.rowDefinitions,
             now: Date(),
@@ -219,12 +221,15 @@ struct ContentView: View {
 
 /// The Mac's top bar: the serif wordmark, then a few round buttons.
 extension ContentView {
-    static func markRunning(_ todos: [TodoViewValue], _ running: Set<String>) -> [TodoViewValue] {
-        guard !running.isEmpty else { return todos }
+    static func markRunning(
+        _ todos: [TodoViewValue], _ running: Set<String>, touched: Set<String> = []
+    ) -> [TodoViewValue] {
+        guard !running.isEmpty || !touched.isEmpty else { return todos }
         return todos.map { todo in
-            guard running.contains(todo.id) else { return todo }
+            guard running.contains(todo.id) || touched.contains(todo.id) else { return todo }
             var value = todo
-            value.running = true
+            value.running = running.contains(todo.id)
+            value.touched = touched.contains(todo.id)
             return value
         }
     }

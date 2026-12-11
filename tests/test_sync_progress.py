@@ -65,6 +65,29 @@ class SyncProgressTests(unittest.TestCase):
         # Completed todos never show as running.
         self.assertEqual(payload["running_todo_ids"], ["uuid-run"])
 
+    def test_board_order_carries_touched_todos(self):
+        long_ago = "2026-01-01T00:00:00+00:00"
+        just_now = datetime.now(timezone.utc).isoformat()
+        pid = self.conn.execute("SELECT id FROM projects").fetchone()[0]
+        for uuid, touched_at, active_since, in_progress, running, completed in (
+            ("uuid-touched", long_ago, None, 0, 0, 0),
+            ("uuid-touched-done", long_ago, None, 0, 0, 1),
+            ("uuid-touched-running", long_ago, long_ago, 0, 1, 0),
+            # In progress for a while: touched, and the phone hides it while
+            # the todo stays in progress.
+            ("uuid-working", None, long_ago, 1, 0, 0),
+            # Only just started: not touched yet.
+            ("uuid-new", None, just_now, 1, 0, 0),
+        ):
+            self.conn.execute(
+                "INSERT INTO todos (project_id, text, touched_at, active_since, in_progress, "
+                "running, completed, created_at, updated_at, stable_uuid) "
+                "VALUES (?, 't', ?, ?, ?, ?, ?, ?, ?, ?)",
+                (pid, touched_at, active_since, in_progress, running, completed,
+                 just_now, just_now, uuid))
+        payload = asyncio.run(main.sync_board_order())
+        self.assertEqual(payload["touched_todo_ids"], ["uuid-touched", "uuid-working"])
+
     def test_phone_sets_and_clears_a_day_override(self):
         result = asyncio.run(main.apply_sync_mutation(day_mutation("m1", "2026-12-24", True)))
         self.assertEqual(result["outcome"], "accept")

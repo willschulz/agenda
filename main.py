@@ -1237,6 +1237,20 @@ def _sync_progress_fields(conn) -> dict[str, Any]:
                 "ORDER BY stable_uuid"
             )
         ]
+    if {"touched_at", "active_since"} <= todo_columns:
+        # Worked on before and not finished, with nobody on it now (the Mac's
+        # touched look). In-progress ones are included so the phone can show
+        # touched as soon as it clears in-progress; it hides touched while a
+        # todo is in progress, as the Mac does.
+        fields["touched_todo_ids"] = [
+            r["stable_uuid"]
+            for r in conn.execute(
+                "SELECT stable_uuid, touched_at, active_since, in_progress, running "
+                "FROM todos WHERE completed = 0 AND running = 0 "
+                "AND sync_deleted_at IS NULL ORDER BY stable_uuid"
+            )
+            if db.todo_is_touched(dict(r))
+        ]
     return fields
 
 

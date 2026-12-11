@@ -377,6 +377,31 @@ final class AgendaSyncCoreTests: XCTestCase {
         XCTAssertFalse(snapshot.hasSameContent(as: stopped))
     }
 
+    func testBoardOrderTouchedTodosAreOptional() throws {
+        // An older Mac's snapshot has no touched list: decodes as none.
+        let old = try JSONDecoder().decode(AgendaBoardOrderSnapshot.self, from: Data("""
+        {"schema_version": 2, "generated_at": "2026-12-08T10:00:00Z", "rows": {},
+         "running_todo_ids": ["todo-1"]}
+        """.utf8))
+        XCTAssertNil(old.touchedTodoIDs)
+
+        let json = Data("""
+        {"schema_version": 2, "generated_at": "2026-12-08T10:00:00Z", "rows": {},
+         "running_todo_ids": ["todo-1"], "touched_todo_ids": ["todo-2", "todo-3"]}
+        """.utf8)
+        let snapshot = try JSONDecoder().decode(AgendaBoardOrderSnapshot.self, from: json)
+        XCTAssertEqual(snapshot.touchedTodoIDs, ["todo-2", "todo-3"])
+        let record = try AgendaCloudRecord.boardOrder(snapshot)
+        XCTAssertEqual(try AgendaCloudRecord.decodeBoardOrder(record), snapshot)
+        // A change in which todos are touched is a change worth republishing.
+        XCTAssertFalse(snapshot.hasSameContent(as: old))
+        let same = AgendaBoardOrderSnapshot(
+            generatedAt: "2026-12-08T10:05:00Z", rows: [:], runningTodoIDs: ["todo-1"],
+            touchedTodoIDs: ["todo-2", "todo-3"]
+        )
+        XCTAssertTrue(snapshot.hasSameContent(as: same))
+    }
+
     func testBoardOrderCarriesTheBoardSettings() throws {
         let json = Data(#"""
         {"schema_version": 2, "generated_at": "2026-12-08T10:00:00Z", "rows": {},

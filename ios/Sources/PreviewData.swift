@@ -24,7 +24,8 @@ enum AgendaPreviewData {
                 AgendaCloudFetchCycle(records: records, physicalDeletions: [], zoneDeleted: false)
             )
             // What the Mac adds to its board order: the daily goal, one
-            // weekday marked as a holiday, and a todo an agent is working on.
+            // weekday marked as a holiday, a todo an agent is working on, and
+            // todos worked on before and left unfinished.
             store.applyBoardOrder(AgendaBoardOrderSnapshot(
                 generatedAt: ISO8601DateFormatter().string(from: Date()),
                 rows: [:],
@@ -33,7 +34,10 @@ enum AgendaPreviewData {
                 runningTodoIDs: ["paper-3"],
                 settings: AgendaBoardSettings(
                     velGoal: 1.5, retireHours: 24, boardSort: "activity"
-                )
+                ),
+                // Worked on, not finished; paper-1 is in progress, so it
+                // shows as in progress rather than touched.
+                touchedTodoIDs: ["paper-1", "paper-4", "site-3"]
             ))
             AgendaUsagePreviewData.seed(store)
         } catch {

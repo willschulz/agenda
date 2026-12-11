@@ -81,12 +81,18 @@ struct TodoViewValue: Identifiable, Hashable {
     var owner: String = ""
     /// An agent is working on it right now (from the Mac's board order).
     var running: Bool = false
+    /// Worked on before and not finished (from the Mac's board order).
+    var touched: Bool = false
     /// Markdown the Mac pins atop the todo's dialog ("" = none). Read-only
     /// on the phone: never part of the edit values or a scalar change.
     var brief: String = ""
 
     /// What the row shows, in the Mac's order of precedence.
     var showsRunning: Bool { running && !inProgress && !completed }
+    /// The quiet touched look, below every coloured status.
+    var showsTouched: Bool {
+        touched && !running && !inProgress && !completed && !awaitingReview && !flagged
+    }
 }
 
 struct AgendaTodoEditValues: Hashable {
