@@ -70,9 +70,20 @@ struct MacRecording: Codable, Identifiable, Equatable {
 /// the transcript and the recognizer's words stay until Agenda shreds the
 /// meeting, which removes the whole folder (and, while shredding is on,
 /// keeps these folders out of Time Machine).
+///
+/// Everything a recording makes, including this Mac's audio for a call
+/// (`system-audio.wav`) and the words recognized in it
+/// (`system-artifacts.json`), lives in that one folder, named by the
+/// recording's id. The server knows the folder by the same id (the
+/// meeting's `external_id`, `meeting_shred.raw_content`), which is how
+/// shredding, the backup exclusions and the crypto-shredding trial cover
+/// it. Never write a recording's audio or words anywhere else.
 enum MacRecordingStore {
+    /// Tests point this at a temporary folder.
+    nonisolated(unsafe) static var rootOverride: URL?
+
     static var root: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let base = rootOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(AgendaRuntime.dataFolderName, isDirectory: true)
             .appendingPathComponent("Meetings", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -94,6 +105,21 @@ enum MacRecordingStore {
     static func jobURL(_ id: String) -> URL { folder(id).appendingPathComponent("job.json") }
     static func metaURL(_ id: String) -> URL { folder(id).appendingPathComponent("recording.json") }
     static var profileURL: URL { root.appendingPathComponent("voice-profile.json") }
+
+    /// The audio files in a recording's folder: the microphone, this Mac's
+    /// audio (a call) and the compressed copy made for filing. All of them
+    /// are removed once the meeting is filed, since the filed folder then
+    /// holds the (mixed) audio.
+    static let audioFileNames = ["recording.wav", "system-audio.wav", "audio.m4a"]
+
+    static func removeWorkingAudio(_ id: String) {
+        // Not through `folder(_:)`, which would make the folder again
+        // after a shred removed it.
+        let folder = root.appendingPathComponent(id, isDirectory: true)
+        for name in audioFileNames {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
 
     static func save(_ recording: MacRecording) {
         // A filed recording whose folder is gone was shredded by Agenda:

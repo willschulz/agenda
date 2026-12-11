@@ -303,6 +303,10 @@ public struct MeetingProcessor: Sendable {
             localArtifacts.diarization = nil
             localArtifacts.diarizationError = nil
             localRequest.expectedSpeakers = 1
+        } else {
+            // The attendees are mostly on the far end of the call: handing
+            // their names to voices in the room would be a guess.
+            localRequest.attendees = []
         }
         var remoteRequest = request
         remoteRequest.ownerProfile = nil
@@ -320,6 +324,7 @@ public struct MeetingProcessor: Sendable {
             attendees: request.attendees,
             oneOnOne: request.expectedSpeakers == 2
         )
+        merged.attendees = request.attendees
         let noSpeech = "No speech was recognized in the recording."
         merged.warnings.removeAll { $0 == noSpeech }
         if merged.turns.isEmpty { merged.warnings.append(noSpeech) }

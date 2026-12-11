@@ -73,6 +73,10 @@ final class MeetingRecorderController: ObservableObject {
     }
     /// Level of this Mac's audio while it is recorded (0...1).
     @Published private(set) var systemLevel: Double = 0
+    /// This Mac's audio has been pure silence for a while: either nothing
+    /// is playing yet or macOS refused the permission (it can't be told
+    /// apart, so the recorder says both).
+    @Published private(set) var systemAudioSilent = false
 
     @Published var ownerName: String {
         didSet { UserDefaults.standard.set(ownerName, forKey: Self.ownerNameKey) }
@@ -399,9 +403,11 @@ final class MeetingRecorderController: ObservableObject {
         if #available(macOS 14.2, *), let system = systemAudio as? MacSystemAudioRecorder {
             system.stop(padTo: duration)
             recording.systemAudioPeak = Double(system.peak)
+            if system.peak == 0 { problem = MacSystemAudio.silentAfterStop }
         }
         systemAudio = nil
         systemLevel = 0
+        systemAudioSilent = false
         timer?.invalidate()
         timer = nil
         heartbeat?.invalidate()
@@ -424,6 +430,8 @@ final class MeetingRecorderController: ObservableObject {
         level = level * 0.6 + microphone.level() * 0.4
         if #available(macOS 14.2, *), let system = systemAudio as? MacSystemAudioRecorder {
             systemLevel = systemLevel * 0.6 + system.level() * 0.4
+            let silent = elapsed >= MacSystemAudio.silenceHintAfter && system.peak == 0
+            if silent != systemAudioSilent { systemAudioSilent = silent }
         }
         if recorderState == .recording { history.push(level) }
     }
@@ -505,10 +513,9 @@ final class MeetingRecorderController: ObservableObject {
             recording.filedFolder = result.folder
             recording.meetingRowID = result.meetingID
             store(recording)
-            // The filed folder now holds the audio.
-            try? FileManager.default.removeItem(at: wav)
-            try? FileManager.default.removeItem(at: MacRecordingStore.systemAudioURL(id))
-            try? FileManager.default.removeItem(at: compressed)
+            // The filed folder now holds the audio (both sides of a call,
+            // mixed): no other copy of either stream stays behind.
+            MacRecordingStore.removeWorkingAudio(id)
             // Another device may have recorded this meeting too.
             checkCombines()
         } catch {

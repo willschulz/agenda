@@ -10,6 +10,22 @@ enum MacSystemAudio {
         if #available(macOS 14.2, *) { return true }
         return false
     }
+
+    /// Seconds of recording after which a tap that has delivered nothing
+    /// but digital silence is worth a hint. A refused permission looks
+    /// exactly like that (macOS has no public way to ask), and so does a
+    /// call that hasn't started yet, so the hint covers both.
+    static let silenceHintAfter: TimeInterval = 20
+
+    /// Privacy & Security in System Settings, where "Screen & System Audio
+    /// Recording" lists Agenda once macOS has asked.
+    static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security")!
+
+    /// Shown after a recording whose Mac audio was silent from start to end.
+    static let silentAfterStop =
+        "This Mac’s audio was silent for the whole recording, so only the microphone will be transcribed. "
+        + "If a call was playing, allow Agenda in System Settings → Privacy & Security → "
+        + "Screen & System Audio Recording, then record again."
 }
 
 /// Records what this Mac plays (the far end of a Zoom, Meet or Teams call,

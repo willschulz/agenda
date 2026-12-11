@@ -56,6 +56,34 @@ final class MeetingCallTests: XCTestCase {
         XCTAssertEqual(transcript.speakers.first { !$0.isOwner }?.label, "Remote")
     }
 
+    func testGroupCallLeavesRoomVoicesUnnamedAndKeepsTheAttendees() {
+        // Two people in the room (the owner and a colleague), separated by
+        // the speaker models; the attendees are on the far end.
+        let mine = words("shall we start with the budget", from: 0)
+        let colleague = words("yes I have the numbers here", from: 4)
+        let remote = words("great go ahead", from: 8)
+        var local = artifacts(mine + colleague)
+        local.diarization = MeetingDiarization(
+            segments: [
+                MeetingSpeakerSegment(speakerKey: "S1", start: 0, end: 3),
+                MeetingSpeakerSegment(speakerKey: "S2", start: 4, end: 7),
+            ],
+            clusterEmbeddings: ["S1": [1, 0, 0], "S2": [0, 1, 0]],
+            engine: MeetingDiarizer.engineName
+        )
+        var call = request(nil, attendees: ["Robin", "Kim"])
+        call.ownerProfile = MeetingVoiceProfile(
+            name: "Sam", embedding: [1, 0, 0], speechSeconds: 20, engine: MeetingDiarizer.engineName
+        )
+        let (transcript, _) = MeetingProcessor.assembleCall(call, local: local, remote: artifacts(remote))
+        let labels = transcript.speakers.map(\.label)
+        XCTAssertTrue(labels.contains("Sam"), "\(labels)")
+        XCTAssertFalse(labels.contains("Robin"), "a room voice was given a remote attendee's name: \(labels)")
+        XCTAssertFalse(labels.contains("Kim"), "\(labels)")
+        XCTAssertTrue(labels.contains("Remote"), "\(labels)")
+        XCTAssertEqual(transcript.attendees, ["Robin", "Kim"])
+    }
+
     func testSilentCallStillWarnsWhenNothingAtAll() {
         let (transcript, _) = MeetingProcessor.assembleCall(request(2), local: artifacts([]), remote: artifacts([]))
         XCTAssertTrue(transcript.warnings.contains("No speech was recognized in the recording."))
