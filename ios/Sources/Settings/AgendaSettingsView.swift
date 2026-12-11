@@ -19,10 +19,20 @@ struct AgendaSettingsView: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 boardSection
                 phoneSection
+                TutorialSettingsSection(close: { dismiss() })
+                    .id("settings-learn")
                 macSection
+            }
+            .onAppear {
+                // Learn Agenda's step about this row: it sits below the fold.
+                TutorialCenter.shared.register(action: "showLearn") {
+                    withAnimation { proxy.scrollTo("settings-learn", anchor: .center) }
+                }
+            }
             }
             .scrollContentBackground(.hidden)
             .background(AgendaPalette.background)
@@ -32,6 +42,7 @@ struct AgendaSettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("settings-done")
+                        .tutorialAnchor(TutorialAnchorID.settingsDone)
                 }
             }
             .onChange(of: settings) { _, now in
@@ -42,6 +53,8 @@ struct AgendaSettingsView: View {
             }
         }
         .accessibilityIdentifier("settings-pane")
+        .onAppear { Tutorial.emit("settingsOpened") }
+        .onDisappear { Tutorial.emit("settingsClosed") }
     }
 
     // MARK: Board (on the Mac)
@@ -57,6 +70,7 @@ struct AgendaSettingsView: View {
                 ))
                 .accessibilityIdentifier("setting-points-enabled")
             }
+            .tutorialAnchor(TutorialAnchorID.settingsBoard)
             described("Dots fill toward this; the ring around today shows how close you are.") {
                 stepper(
                     points ? "Daily effort goal" : "Daily goal",
@@ -66,11 +80,13 @@ struct AgendaSettingsView: View {
                     id: "setting-daily-goal"
                 )
             }
+            .tutorialAnchor(TutorialAnchorID.settingsBoard)
             described(points
                 ? "Effort points a day that earns a fully green pill."
                 : "Completed tasks a day that earns a fully green pill.") {
                 velocityStepper
             }
+            .tutorialAnchor(TutorialAnchorID.settingsBoard)
             described("Completed todos leave the board after this long.") {
                 stepper(
                     "Hide completed after", unit: "hours",
@@ -80,6 +96,7 @@ struct AgendaSettingsView: View {
                     id: "setting-retire-hours"
                 )
             }
+            .tutorialAnchor(TutorialAnchorID.settingsBoard)
             described("By activity puts the projects you've worked on most recently first; manually keeps the order you drag cards into.") {
                 Picker("Order projects", selection: Binding(
                     get: { textValue(AgendaBoardSettingName.boardSort, settings.boardSort) },
@@ -187,7 +204,6 @@ struct AgendaSettingsView: View {
             macRow("Claude usage limits", systemImage: "gauge.with.dots.needle.50percent", status: limitsStatus)
             macRow("Agent tools (MCP)", systemImage: "wrench.and.screwdriver", status: nil)
             macRow("Board rows", systemImage: "rectangle.split.1x2", status: "\(sync.store.rowDefinitions?.count ?? 4) rows")
-            macRow("Welcome tour", systemImage: "sparkles", status: nil)
         } header: {
             Text("On the Mac")
         } footer: {

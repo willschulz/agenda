@@ -27,6 +27,7 @@ struct AgendaSearchView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("search-done")
+                        .tutorialAnchor(TutorialAnchorID.searchDone)
                 }
             }
         }
@@ -43,7 +44,14 @@ struct AgendaSearchView: View {
             guard !Task.isCancelled else { return }
             activeQuery = query
         }
+        .onDisappear { Tutorial.emit("searchClosed") }
+        .onChange(of: activeQuery) { _, _ in
+            if !AgendaSearch.tokens(activeQuery).isEmpty, !results.isEmpty {
+                Tutorial.emit("searchResults")
+            }
+        }
         .onAppear {
+            Tutorial.emit("searchOpened")
             // Focus once the sheet is up, so the keyboard rises with it.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { fieldFocused = true }
         }
@@ -113,6 +121,7 @@ struct AgendaSearchView: View {
             .padding(.horizontal, 12)
             .frame(height: 42)
             .background(AgendaPalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .tutorialAnchor(TutorialAnchorID.searchField)
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(fieldFocused ? AgendaPalette.accent : AgendaPalette.border, lineWidth: 1)
@@ -165,6 +174,7 @@ struct AgendaSearchView: View {
                             }
                             .buttonStyle(AgendaSearchRowButtonStyle())
                             .accessibilityIdentifier("search-result-\(result.id)")
+                            .tutorialAnchor(result.id == results.first?.id ? TutorialAnchorID.searchFirstResult : nil)
                             if result.id != results.last?.id {
                                 Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
                             }

@@ -45,6 +45,27 @@ enum AgendaPreviewData {
         }
     }
 
+    /// `-AgendaPreviewMacConfirms YES`: a stand-in Mac that confirms every
+    /// change a moment after it's made (Learn Agenda's walkthrough).
+    static var macConfirms: Bool {
+        isEnabled && UserDefaults.standard.bool(forKey: "AgendaPreviewMacConfirms")
+    }
+
+    @MainActor
+    static func confirmPending(_ store: MobileAgendaStore) async {
+        do {
+            let now = ISO8601DateFormatter().string(from: Date())
+            let records = try store.todos.map { todo -> CKRecord in
+                var value = todo
+                if value.completed, value.completedAt == nil { value.completedAt = now }
+                return try AgendaCloudRecord.todo(todoRecord(value))
+            }
+            await store.previewAcceptPendingMutations(records: records)
+        } catch {
+            print("AgendaMobile: preview confirm failed: \(error)")
+        }
+    }
+
     /// `-AgendaPreviewBulk N`: N more projects of 12 todos each, spread
     /// over the rows, for checking the board at a real board's size.
     private static func bulk(_ count: Int) -> ([ProjectViewValue], [TodoViewValue]) {
@@ -91,7 +112,7 @@ enum AgendaPreviewData {
                 ["ts": note.ts as Any? ?? NSNull(), "author": note.author as Any? ?? NSNull(), "text": note.text]
             },
             "effort": value.effort ?? NSNull(), "deadline": value.deadline ?? NSNull(),
-            "brief": value.brief,
+            "brief": value.brief, "owner": value.owner,
             "created_at": "2026-08-09T19:00:00+00:00", "updated_at": "2026-08-09T19:00:00+00:00",
         ]
         return try JSONDecoder().decode(

@@ -169,6 +169,7 @@ struct AgendaTodoRowView: View {
         }
         .opacity(todo.completed ? 0.5 : 1)
         .contentShape(Rectangle())
+        .tutorialAnchor(TutorialAnchorID.row + todo.id)
         .contextMenu { menu }
         .modifier(AgendaRowDrag(todo: todo, enabled: canMove))
         .dropDestination(for: String.self) { values, _ in
@@ -188,6 +189,8 @@ struct AgendaTodoRowView: View {
             cycleStatus()
         } label: {
             AgendaStatusCheck(todo: todo, size: scale.s(18))
+                // Learn Agenda rings the circle itself, not the wider tap area.
+                .tutorialAnchor(TutorialAnchorID.check + todo.id)
                 .padding(.top, scale.s(9))
                 .frame(width: scale.s(42), alignment: .top)
                 .frame(minHeight: scale.s(38), alignment: .top)
@@ -225,6 +228,7 @@ struct AgendaTodoRowView: View {
                 ],
                 statusText: "Starting todo…"
             )
+            Tutorial.emit("todoStarted", todo.id)
         }
     }
 
@@ -245,6 +249,7 @@ struct AgendaTodoRowView: View {
         }
         if completed { AgendaHaptics.success() } else { AgendaHaptics.tap() }
         sync.setCompleted(todoID: todo.id, completed: completed)
+        if completed { Tutorial.emit("todoCompleted", todo.id) }
     }
 
     // MARK: Accessories (sub-items, effort, deadline, notes)
@@ -324,6 +329,7 @@ struct AgendaTodoRowView: View {
                             patch(todo.inProgress
                                 ? ["in_progress": false]
                                 : ["in_progress": true, "flagged": false, "awaiting_review": false])
+                            if !todo.inProgress { Tutorial.emit("todoStarted", todo.id) }
                         }
                         Button(
                             todo.flagged ? "Unflag" : "Flag",
@@ -392,7 +398,9 @@ struct AgendaTodoRowView: View {
                         todo.forLater ? "Move to Main List" : "Move to Later",
                         systemImage: todo.forLater ? "tray.and.arrow.up" : "archivebox"
                     ) {
-                        _ = move(todo.id, intent: .root(forLater: !todo.forLater))
+                        if move(todo.id, intent: .root(forLater: !todo.forLater)), !todo.forLater {
+                            Tutorial.emit("movedToLater", todo.id)
+                        }
                     }
                 }
             }

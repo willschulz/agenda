@@ -69,15 +69,18 @@ struct AgendaProjectCardView: View {
                 .padding(.trailing, -scale.s(8))
                 .accessibilityLabel("Project context")
                 .accessibilityIdentifier("project-context-\(card.project.name)")
+                .tutorialAnchor(TutorialAnchorID.projectContext + projectID)
             }
             if let deadline = card.deadline {
                 AgendaDeadlineChip(deadline: deadline)
             }
             AgendaAddTodoField(projectID: projectID, projectName: card.project.name)
+                .tutorialAnchor(TutorialAnchorID.addTodo + projectID)
         }
         .padding(.horizontal, scale.s(16))
         .padding(.top, scale.s(14))
         .padding(.bottom, scale.s(8))
+        .tutorialAnchor(TutorialAnchorID.cardHeader + projectID)
         .overlay(alignment: .bottom) {
             Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
         }
@@ -281,6 +284,7 @@ struct AgendaLaterToggle: View {
         Button {
             guard enabled else { return }
             withAnimation(.snappy(duration: 0.25)) { board.toggleLater(projectID) }
+            if board.openLaterProjectIDs.contains(projectID) { Tutorial.emit("laterOpened", projectID) }
         } label: {
             HStack(spacing: scale.s(5)) {
                 Image(systemName: "chevron.right")
@@ -310,10 +314,12 @@ struct AgendaLaterToggle: View {
             else { return false }
             AgendaHaptics.tap()
             sync.moveTodo(projectID: projectID, todoID: movedID, intent: .root(forLater: true))
+            Tutorial.emit("movedToLater", movedID)
             return true
         } isTargeted: { targeted = $0 }
         .accessibilityLabel(count > 0 ? "Later, \(count) todos" : "Later, empty")
         .accessibilityIdentifier("later-\(projectID)")
+        .tutorialAnchor(TutorialAnchorID.later + projectID)
     }
 }
 
@@ -382,7 +388,8 @@ struct AgendaAddTodoField: View {
         }
         text = ""
         AgendaHaptics.tap()
-        sync.createTodo(projectID: projectID, text: value)
+        let created = sync.createTodo(projectID: projectID, text: value)
+        Tutorial.emit("todoCreated", projectID, value: created)
         // Show the new row now, though the keyboard stays up for the next one.
         sync.refreshUI()
         focused = true

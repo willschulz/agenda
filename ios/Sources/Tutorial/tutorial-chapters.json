@@ -1,0 +1,363 @@
+{
+  "version": 1,
+  "mapTitle": "Learn Agenda",
+  "mapIntro": "Short hands-on chapters on your own board. They only touch the todos you add along the way, and those are yours to keep.",
+  "offerTitle": "New to Agenda on iPhone?",
+  "offerBody": "A hands-on tour of your own board, in seven short chapters.",
+  "finale": "That's the iPhone app: the board, todos and their menu, details, search, projects and settings. Replay any chapter from Settings › Learn Agenda.",
+  "chapters": [
+    {
+      "id": "board",
+      "title": "Get around the board",
+      "summary": "Rows and cards, the overview, and a dot for every day.",
+      "wrapUp": "That's the board: rows of project cards, the overview for the whole picture, and a dot for every day.",
+      "steps": [
+        {
+          "id": "cards",
+          "anchor": "board.cardHeader.{project}",
+          "title": "Your board, from your Mac",
+          "body": "Each card is a project, in the rows you set up on your Mac. The first row, Top of Mind, holds what you check every day. Swipe a row sideways for more cards."
+        },
+        {
+          "id": "zoom-out",
+          "placement": "bottom",
+          "allowOutsideTouches": true,
+          "title": "See it all",
+          "body": "Pinch the board with two fingers to zoom out to the overview.",
+          "doThis": "Pinch the board smaller",
+          "completeOn": "zoomedOut"
+        },
+        {
+          "id": "zoom-in",
+          "anchor": "board.card.{project}",
+          "title": "The overview",
+          "body": "Every row at once. Here a tap zooms in instead of changing a todo, so nothing gets hit by mistake.",
+          "doThis": "Tap {projectName} to zoom back in",
+          "completeOn": "zoomedIn"
+        },
+        {
+          "id": "today-dot",
+          "anchor": "header.todayDot",
+          "title": "A dot for every day",
+          "body": "The dots along the top fill as you finish work. Today's has the ring.",
+          "doThis": "Tap today's dot",
+          "completeOn": "dayOpened",
+          "param": "today"
+        },
+        {
+          "id": "day-detail",
+          "anchor": "header.dayDetail",
+          "allowOutsideTouches": true,
+          "title": "What got done",
+          "body": "Everything finished that day, by project. Make Day Off marks a day you weren't working.",
+          "doThis": "Tap outside it to close",
+          "completeOn": "dayClosed"
+        }
+      ]
+    },
+    {
+      "id": "todos",
+      "title": "Add and finish a todo",
+      "summary": "Add one, start it, finish it, and watch your Mac confirm it.",
+      "wrapUp": "Add, start, finish: the circle does it all, and your Mac confirms each change.",
+      "steps": [
+        {
+          "id": "add",
+          "anchor": "board.addTodo.{project}",
+          "title": "Add a todo",
+          "body": "Something small you could finish today. It goes at the top of {projectName}.",
+          "doThis": "Type it in Add todo…, then tap +",
+          "completeOn": "todoCreated",
+          "param": "{project}",
+          "remember": "todo1"
+        },
+        {
+          "id": "mac-confirms",
+          "onStart": "dismissKeyboard",
+          "anchor": "board.row.{made:todo1}",
+          "title": "Your Mac adds it",
+          "body": "Your phone sends each change to your Mac through your own iCloud, and the Mac puts it on the board. Until then the row shows a small clock.",
+          "ring": "steady",
+          "completeOn": "macConfirmed",
+          "param": "{made:todo1}"
+        },
+        {
+          "id": "start",
+          "anchor": "board.check.{made:todo1}",
+          "padding": 5,
+          "waitsForMac": "{made:todo1}",
+          "title": "Start it",
+          "body": "The circle is the todo's status. One tap marks it in progress: purple, with a play mark.",
+          "doThis": "Tap the circle",
+          "completeOn": "todoStarted",
+          "param": "{made:todo1}"
+        },
+        {
+          "id": "finish",
+          "anchor": "board.check.{made:todo1}",
+          "padding": 5,
+          "waitsForMac": "{made:todo1}",
+          "title": "Finish it",
+          "body": "Tap again when it's done. A todo takes one change at a time, so the circle waits for your Mac between taps.",
+          "doThis": "Tap the circle again",
+          "completeOn": "todoCompleted",
+          "param": "{made:todo1}"
+        },
+        {
+          "id": "finished",
+          "anchor": "board.row.{made:todo1}",
+          "title": "Done",
+          "body": "Finished todos stay on the card, struck through, and count toward today's dot. They leave the board after the time set in Settings."
+        }
+      ]
+    },
+    {
+      "id": "menu",
+      "title": "Touch and hold",
+      "summary": "A todo's menu, and parking it in Later….",
+      "wrapUp": "Touch and hold any todo for its menu. Later… keeps what can wait out of your way.",
+      "steps": [
+        {
+          "id": "add",
+          "anchor": "board.addTodo.{project}",
+          "title": "One to move around",
+          "body": "Add another todo to {projectName}. A real one is fine: it stays on your board.",
+          "doThis": "Type it, then tap +",
+          "completeOn": "todoCreated",
+          "param": "{project}",
+          "remember": "todo2"
+        },
+        {
+          "id": "to-later",
+          "onStart": "dismissKeyboard closeLater",
+          "anchor": "board.row.{made:todo2}",
+          "waitsForMac": "{made:todo2}",
+          "title": "Park it in Later…",
+          "body": "Touch and hold a todo for its menu: status, effort, moving, editing and deleting. Not now, but don't want to forget it? Move it to Later.",
+          "doThis": "Touch and hold, then Move to Later",
+          "completeOn": "movedToLater",
+          "param": "{made:todo2}"
+        },
+        {
+          "id": "open-later",
+          "anchor": "board.later.{project}",
+          "title": "It's parked",
+          "body": "Later… keeps what can wait out of your way. The count shows how many are parked.",
+          "doThis": "Tap Later… to open it",
+          "completeOn": "laterOpened",
+          "param": "{project}"
+        },
+        {
+          "id": "bring-back",
+          "anchor": "board.row.{made:todo2}",
+          "title": "Bring it back any time",
+          "body": "Touch and hold a parked todo and choose Move to Main List. You can also drag a todo onto Later… to park it, or onto another todo to put it just above."
+        }
+      ]
+    },
+    {
+      "id": "details",
+      "title": "Todo details",
+      "summary": "Deadlines, every status, and notes in one sheet.",
+      "wrapUp": "Details holds everything about a todo. Nothing changes until you tap Save.",
+      "steps": [
+        {
+          "id": "add",
+          "anchor": "board.addTodo.{project}",
+          "title": "One more todo",
+          "body": "Add a todo to {projectName} that has a due date.",
+          "doThis": "Type it, then tap +",
+          "completeOn": "todoCreated",
+          "param": "{project}",
+          "remember": "todo3"
+        },
+        {
+          "id": "open",
+          "onStart": "dismissKeyboard",
+          "anchor": "board.row.{made:todo3}",
+          "waitsForMac": "{made:todo3}",
+          "title": "Open its details",
+          "body": "Details has every status, who's responsible, effort and a deadline.",
+          "doThis": "Touch and hold, then Details…",
+          "completeOn": "detailsOpened",
+          "param": "{made:todo3}"
+        },
+        {
+          "id": "deadline",
+          "onStart": "showDeadline",
+          "anchor": "details.deadline",
+          "placement": "above",
+          "title": "Give it a deadline",
+          "body": "It starts as today; tap the date to pick another.",
+          "doThis": "Turn on Deadline",
+          "completeOn": "deadlineOn",
+          "param": "{made:todo3}"
+        },
+        {
+          "id": "save",
+          "anchor": "details.save",
+          "title": "Save it",
+          "body": "Cancel drops your edits. Notes added on the Mac show in this sheet too.",
+          "doThis": "Tap Save",
+          "completeOn": "detailsSaved",
+          "param": "{made:todo3}"
+        },
+        {
+          "id": "chip",
+          "anchor": "board.row.{made:todo3}",
+          "title": "On the card",
+          "body": "The clock shows the deadline. It turns red two days ahead."
+        }
+      ]
+    },
+    {
+      "id": "search",
+      "title": "Search",
+      "summary": "Find any todo by its text or its notes.",
+      "wrapUp": "Search looks through every todo and its notes, on every card.",
+      "steps": [
+        {
+          "id": "more",
+          "anchor": "header.more",
+          "skipIfVisible": "header.search",
+          "title": "More buttons",
+          "body": "The ⋯ button brings out Meetings, Search, AI usage and Settings.",
+          "doThis": "Tap ⋯",
+          "completeOn": "headerExpanded"
+        },
+        {
+          "id": "open",
+          "anchor": "header.search",
+          "title": "Search",
+          "body": "Search looks through every todo's text and notes.",
+          "doThis": "Tap the magnifying glass",
+          "completeOn": "searchOpened"
+        },
+        {
+          "id": "type",
+          "anchor": "search.field",
+          "title": "Type a word",
+          "body": "Results come as you type. Completed todos stay out unless you include them.",
+          "doThis": "Type a word from one of your todos",
+          "completeOn": "searchResults"
+        },
+        {
+          "id": "result",
+          "anchor": "search.firstResult",
+          "title": "Open a result",
+          "body": "Each result shows its project. A tap opens its details right here.",
+          "doThis": "Tap a result",
+          "completeOn": "detailsOpened"
+        },
+        {
+          "id": "cancel",
+          "anchor": "details.cancel",
+          "title": "Back to the results",
+          "body": "Cancel closes the details and keeps your search.",
+          "doThis": "Tap Cancel",
+          "completeOn": "detailsClosed"
+        },
+        {
+          "id": "done",
+          "anchor": "search.done",
+          "title": "Back to the board",
+          "body": "Done closes search.",
+          "doThis": "Tap Done",
+          "completeOn": "searchClosed"
+        }
+      ]
+    },
+    {
+      "id": "project",
+      "title": "A project's context",
+      "summary": "Its goals, its finished work, and its meetings.",
+      "wrapUp": "Every card's page button opens what Agenda knows about the project.",
+      "steps": [
+        {
+          "id": "open",
+          "anchor": "board.projectContext.{project}",
+          "title": "Open a project",
+          "body": "The page button at the top of a card opens the project's context.",
+          "doThis": "Tap the page button",
+          "completeOn": "projectOpened",
+          "param": "{project}"
+        },
+        {
+          "id": "look",
+          "anchor": "project.sheet",
+          "title": "What's here",
+          "body": "Its counts, and its northstars: the lasting goals you set on the Mac. Record a Meeting files a meeting under this project."
+        },
+        {
+          "id": "finished",
+          "onStart": "showCompleted",
+          "anchor": "project.completed",
+          "title": "Finished work",
+          "body": "Todos you finish land here, newest first. Tap a check to reopen one."
+        },
+        {
+          "id": "close",
+          "anchor": "project.done",
+          "title": "Close it",
+          "body": "Back to the board.",
+          "doThis": "Tap Done",
+          "completeOn": "projectClosed",
+          "param": "{project}"
+        }
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "Settings and sync",
+      "summary": "Your Mac's settings, this phone's, and how syncing works.",
+      "wrapUp": "Your Mac is home base, and this iPhone is your board on the go.",
+      "steps": [
+        {
+          "id": "more",
+          "anchor": "header.more",
+          "skipIfVisible": "header.settings",
+          "title": "More buttons",
+          "body": "Settings is behind ⋯ too.",
+          "doThis": "Tap ⋯",
+          "completeOn": "headerExpanded"
+        },
+        {
+          "id": "open",
+          "anchor": "header.settings",
+          "title": "Settings",
+          "body": "Settings for the board, and for this iPhone.",
+          "doThis": "Tap the gear",
+          "completeOn": "settingsOpened"
+        },
+        {
+          "id": "board",
+          "anchor": "settings.board",
+          "placement": "bottom",
+          "title": "Your Mac's settings",
+          "body": "Points, goals, and how long finished todos stay. Changes here apply on your Mac too."
+        },
+        {
+          "id": "learn",
+          "onStart": "showLearn",
+          "anchor": "settings.learn",
+          "title": "Learn Agenda",
+          "body": "Come back here to replay any chapter."
+        },
+        {
+          "id": "close",
+          "anchor": "settings.done",
+          "title": "Close Settings",
+          "body": "Back to the board.",
+          "doThis": "Tap Done",
+          "completeOn": "settingsClosed"
+        },
+        {
+          "id": "home-base",
+          "anchor": "header.more",
+          "title": "Your Mac is home base",
+          "body": "Your board lives on your Mac, and this iPhone shows it through your own iCloud, offline too. While changes wait for the Mac, ⋯ turns into a cloud. New projects and rows are made on the Mac."
+        }
+      ]
+    }
+  ]
+}
