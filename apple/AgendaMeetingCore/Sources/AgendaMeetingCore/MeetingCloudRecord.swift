@@ -46,6 +46,39 @@ public enum MeetingCloudRecord {
         (record?[shredTrialKey] as? Int) == 1
     }
 
+    /// The Mac's shredding setting (`meeting_shred_settings`), on the same
+    /// record: whether shredding is on and the days after review. The
+    /// iPhone uses it to delete meetings it never sent (they never reach
+    /// the Mac's own shredding). Written only once shredding has been on;
+    /// a record without these fields means the iPhone hasn't heard.
+    public static let shredEnabledKey = "shredEnabled"
+    public static let shredDaysAfterReviewKey = "shredDaysAfterReview"
+
+    public struct ShredSetting: Codable, Equatable, Sendable {
+        public var enabled: Bool
+        public var daysAfterReview: Int
+
+        public init(enabled: Bool, daysAfterReview: Int) {
+            self.enabled = enabled
+            self.daysAfterReview = daysAfterReview
+        }
+    }
+
+    /// The shredding setting on a settings record, or nil when the Mac
+    /// hasn't shared one.
+    public static func shredSetting(_ record: CKRecord?) -> ShredSetting? {
+        guard
+            let enabled = record?[shredEnabledKey] as? Int,
+            let days = record?[shredDaysAfterReviewKey] as? Int
+        else { return nil }
+        return ShredSetting(enabled: enabled == 1, daysAfterReview: max(0, days))
+    }
+
+    public static func setShredSetting(_ record: CKRecord, _ setting: ShredSetting) {
+        record[shredEnabledKey] = (setting.enabled ? 1 : 0) as CKRecordValue
+        record[shredDaysAfterReviewKey] = setting.daysAfterReview as CKRecordValue
+    }
+
     public static func recordID(meetingID: String) -> CKRecord.ID {
         CKRecord.ID(recordName: "meeting-\(meetingID)", zoneID: zoneID)
     }

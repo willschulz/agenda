@@ -96,7 +96,7 @@ struct MeetingsHomeView: View {
                     }
                     ForEach(library.meetings) { meeting in
                         NavigationLink(value: meeting.id) {
-                            MeetingRow(meeting: meeting, progress: library.progress)
+                            MeetingRow(meeting: meeting, progress: library.progress, unsentShred: library.unsentShredPolicy)
                         }
                     }
                     .onDelete { offsets in
@@ -284,6 +284,12 @@ extension MeetingsHomeView {
                 expectedSpeakers: justMe ? 1 : 2
             )
         }
+        if defaults.object(forKey: "AgendaMeetingShredDays") != nil {
+            // As if the Mac had shredding on with these days, heard long
+            // ago (no notice period left).
+            let days = defaults.integer(forKey: "AgendaMeetingShredDays")
+            library.heardShredSetting(.init(enabled: true, daysAfterReview: days), now: .distantPast)
+        }
         if defaults.bool(forKey: "AgendaResetMeetings") {
             for meeting in library.meetings { library.delete(meeting.id) }
         }
@@ -293,6 +299,7 @@ extension MeetingsHomeView {
                 ("Weekly sync", ["Alex", "Sam"], 1),
                 ("Meeting with Alex", ["Alex"], 3),
                 ("Design review", ["Priya", "Sam", "Jordan"], 6),
+                ("Planning call", ["Jordan"], 57),
             ]
             for (title, people, daysAgo) in samples {
                 try? MeetingFiles.save(StoredMeeting(
@@ -315,6 +322,7 @@ extension MeetingsHomeView {
 struct MeetingRow: View {
     let meeting: StoredMeeting
     let progress: MeetingLibrary.Progress?
+    var unsentShred: MeetingUnsentShred.Policy? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -332,7 +340,7 @@ struct MeetingRow: View {
             }
             .font(.caption)
             .foregroundStyle(AgendaPalette.muted)
-            MeetingStatusLabel(meeting: meeting, progress: progress)
+            MeetingStatusLabel(meeting: meeting, progress: progress, unsentShred: unsentShred)
         }
         .padding(.vertical, 2)
     }
@@ -341,6 +349,7 @@ struct MeetingRow: View {
 struct MeetingStatusLabel: View {
     let meeting: StoredMeeting
     let progress: MeetingLibrary.Progress?
+    var unsentShred: MeetingUnsentShred.Policy? = nil
 
     var body: some View {
         let (text, icon, color) = describe()
@@ -352,6 +361,12 @@ struct MeetingStatusLabel: View {
     private func describe() -> (String, String, Color) {
         if let progress, progress.meetingID == meeting.id {
             return ("\(progress.stage) \(Int(progress.fraction * 100))%", "waveform", AgendaPalette.running)
+        }
+        if meeting.shreddedUnsent {
+            return ("Recording deleted; it was never sent to the Mac", "scissors", AgendaPalette.muted)
+        }
+        if let warning = MeetingUnsentShred.warning(meeting, policy: unsentShred, now: Date()) {
+            return (warning, "clock.badge.exclamationmark", AgendaPalette.flagged)
         }
         switch meeting.phase {
         case .recording:

@@ -28,6 +28,7 @@ actor MeetingInbox {
     private var forwardedChecks: [String: String] = [:]
     /// When sharing the trial switch last failed (retried hourly, not every pass).
     private var trialShareFailedAt: Date?
+    private var shredShareFailedAt: Date?
 
     init(localAPI: URL, containerIdentifier: String = agendaCloudContainerIdentifier) {
         self.database = CKContainer(identifier: containerIdentifier).privateCloudDatabase
@@ -113,6 +114,7 @@ actor MeetingInbox {
             }
             await stripShredded()
             await shareTrialSwitch()
+            await shareShredSetting()
             if filedCount > 0 {
                 // A meeting from the iPhone may have been recorded on this
                 // Mac (or another device) too.
@@ -244,6 +246,56 @@ actor MeetingInbox {
         } catch {
             trialShareFailedAt = Date()
             NSLog("Agenda meetings: sharing the trial switch failed: %@", error.localizedDescription)
+        }
+    }
+
+    // MARK: The shredding setting, for the iPhone
+
+    private static let sharedShredKey = "MeetingShredSettingShared"
+
+    /// Tells the iPhone whether shredding is on and after how many days,
+    /// on the same settings record, so it can delete meetings it never
+    /// sent (they never reach this Mac's shredding). Written only when the
+    /// setting differs from what was last shared, and never while
+    /// shredding has never been on. Kept apart from the trial switch so a
+    /// failure of one doesn't hold up the other.
+    private func shareShredSetting() async {
+        struct State: Decodable { var enabled: Bool; var days_after_review: Int }
+        guard
+            let (data, response) = try? await URLSession.shared.data(
+                from: localAPI.appendingPathComponent("api/meeting-shred/settings")
+            ),
+            (response as? HTTPURLResponse)?.statusCode == 200,
+            let state = try? JSONDecoder().decode(State.self, from: data)
+        else { return }  // unknown: leave what the iPhone has
+        let setting = MeetingCloudRecord.ShredSetting(enabled: state.enabled, daysAfterReview: state.days_after_review)
+        let token = "\(setting.enabled ? 1 : 0):\(setting.daysAfterReview)"
+        let defaults = UserDefaults.standard
+        if defaults.string(forKey: Self.sharedShredKey) == token { return }
+        if let failed = shredShareFailedAt, Date().timeIntervalSince(failed) < 3600 { return }
+        let recordID = MeetingCloudRecord.settingsRecordID
+        do {
+            var record: CKRecord?
+            do {
+                record = try await database.record(for: recordID)
+            } catch let error as CKError where error.code == .unknownItem {
+                record = nil
+            }
+            if !setting.enabled && MeetingCloudRecord.shredSetting(record)?.enabled != true {
+                // Off, and the iPhone doesn't think otherwise: nothing to write.
+                defaults.set(token, forKey: Self.sharedShredKey)
+                return
+            }
+            let target = record ?? CKRecord(recordType: MeetingCloudRecord.settingsRecordType, recordID: recordID)
+            MeetingCloudRecord.setShredSetting(target, setting)
+            let saved = try await database.modifyRecords(saving: [target], deleting: [], savePolicy: .changedKeys)
+            if case .failure(let error)? = saved.saveResults[recordID] { throw error }
+            defaults.set(token, forKey: Self.sharedShredKey)
+            shredShareFailedAt = nil
+            NSLog("Agenda meetings: told the iPhone shredding is %@ (%d days)", setting.enabled ? "on" : "off", setting.daysAfterReview)
+        } catch {
+            shredShareFailedAt = Date()
+            NSLog("Agenda meetings: sharing the shredding setting failed: %@", error.localizedDescription)
         }
     }
 
