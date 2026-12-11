@@ -194,6 +194,7 @@ struct TutorialOverlayView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .font(.footnote)
+            .tint(AgendaPalette.accent)
         }
     }
 
