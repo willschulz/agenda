@@ -28,6 +28,7 @@ struct ContentView: View {
     @State private var showingSearch = false
     @State private var showingUsage = false
     @State private var showingSettings = false
+    @ObservedObject private var tutorial = TutorialPresence.shared
 
     var body: some View {
         let presentation = AgendaBoardPresentation(
@@ -51,6 +52,10 @@ struct ContentView: View {
             } else {
                 AgendaBoardView(presentation: presentation)
             }
+        }
+        .onChange(of: Self.firstProjectKey(presentation), initial: true) { _, _ in
+            let first = presentation.sections.lazy.compactMap(\.projects.first).first
+            TutorialCenter.shared.firstProject = first.map { ($0.project.id, $0.project.name) }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
@@ -82,10 +87,18 @@ struct ContentView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            if let limits = sync.store.usageLimits, !limits.groups.isEmpty {
+            // Hidden during Learn Agenda: it would cover the steps' todos.
+            if let limits = sync.store.usageLimits, !limits.groups.isEmpty, !tutorial.active {
                 AgendaPaceDock(limits: limits)
                     .padding(.trailing, 14)
                     .padding(.bottom, 14)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if tutorial.offerVisible, !sync.store.projects.isEmpty {
+                TutorialOffer()
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottom) {
@@ -167,9 +180,50 @@ struct ContentView: View {
             }
         }
         #endif
+        .onAppear(perform: connectTutorial)
         .environmentObject(board)
         .tint(AgendaPalette.accent)
         .environment(\.agendaPointsEnabled, sync.store.pointsEnabled)
+        .environment(\.tutorialAnchorsActive, tutorial.active)
+    }
+
+    private static func firstProjectKey(_ presentation: AgendaBoardPresentation) -> String {
+        guard let first = presentation.sections.lazy.compactMap(\.projects.first).first else { return "" }
+        return first.project.id + "\n" + first.project.name
+    }
+
+    /// What Learn Agenda needs from the board: whether a todo waits for the
+    /// Mac, a way to ask iCloud for news, and closing every sheet.
+    private func connectTutorial() {
+        let center = TutorialCenter.shared
+        let store = sync.store
+        center.isPending = { id in
+            store.pendingTodoIDs.contains(id) || store.pendingCreateTodoIDs.contains(id)
+        }
+        center.syncNow = { [weak sync] in sync?.syncNow() }
+        center.register(action: "closeSheets") {
+            showingMeetings = false
+            showingSearch = false
+            showingUsage = false
+            showingSettings = false
+            board.editDraft = nil
+            board.projectSheetID = nil
+            board.editingTodoID = nil
+        }
+        center.register(action: "closeLater") {
+            if let id = center.firstProject?.id { board.openLaterProjectIDs.remove(id) }
+        }
+        center.updatePresence()
+        #if DEBUG
+        // UI tests: start one chapter straight away.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-UITestTutorialChapter"), i + 1 < args.count {
+            let chapter = args[i + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                TutorialCenter.shared.start(chapterId: chapter)
+            }
+        }
+        #endif
     }
 
     private var waitingForMac: some View {
@@ -325,6 +379,7 @@ struct AgendaTopBar: View {
             }
             .accessibilityLabel("Search")
             .accessibilityIdentifier("open-search")
+            .tutorialAnchor(TutorialAnchorID.searchButton)
         case .usage:
             Button { collapse(); showUsage() } label: {
                 AgendaUsageGlyph().agendaRoundButton()
@@ -337,6 +392,7 @@ struct AgendaTopBar: View {
             }
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("open-settings")
+            .tutorialAnchor(TutorialAnchorID.settingsButton)
         }
     }
 
@@ -344,6 +400,7 @@ struct AgendaTopBar: View {
         Button {
             AgendaHaptics.tap()
             withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) { expanded.toggle() }
+            if expanded { Tutorial.emit("headerExpanded") }
         } label: {
             Image(systemName: expanded ? "xmark" : collapsedIcon)
                 .contentTransition(.symbolEffect(.replace))
@@ -355,6 +412,10 @@ struct AgendaTopBar: View {
         }
         .accessibilityLabel(expanded ? "Hide header buttons" : "Show header buttons")
         .accessibilityIdentifier("agenda-options")
+        .tutorialAnchor(TutorialAnchorID.more)
+        .onAppear {
+            TutorialCenter.shared.register(action: "collapseHeader") { collapse() }
+        }
     }
 
     private func collapse() {
@@ -425,6 +486,7 @@ struct AgendaTodoEditSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 if !draft.brief.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Section {
@@ -507,6 +569,8 @@ struct AgendaTodoEditSheet: View {
                         }
                     }
                     Toggle("Deadline", isOn: hasDeadline)
+                        .tutorialAnchor(TutorialAnchorID.detailsDeadline)
+                        .id("details-deadline")
                     if values.deadline != nil {
                         DatePicker(
                             "Due",
@@ -532,6 +596,13 @@ struct AgendaTodoEditSheet: View {
                     }
                 }
             }
+            .onAppear {
+                // Learn Agenda's deadline step: the row sits below the fold.
+                TutorialCenter.shared.register(action: "showDeadline") {
+                    withAnimation { proxy.scrollTo("details-deadline", anchor: .center) }
+                }
+            }
+            }
             .navigationTitle("Todo Details")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: values.completed) { _, completed in
@@ -544,18 +615,23 @@ struct AgendaTodoEditSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
+                        .tutorialAnchor(TutorialAnchorID.detailsCancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         var submitted = values
                         submitted.text = textBuffer.text
                         save(submitted)
+                        Tutorial.emit("detailsSaved", draft.todoID)
                         dismiss()
                     }
                     .disabled(!textIsValid)
+                    .tutorialAnchor(TutorialAnchorID.detailsSave)
                 }
             }
         }
+        .onAppear { Tutorial.emit("detailsOpened", draft.todoID) }
+        .onDisappear { Tutorial.emit("detailsClosed", draft.todoID) }
     }
 
     private var hasDeadline: Binding<Bool> {
@@ -564,6 +640,7 @@ struct AgendaTodoEditSheet: View {
             set: { enabled in
                 values.deadline = enabled
                     ? Self.dateString(from: Date()) : nil
+                if enabled { Tutorial.emit("deadlineOn", draft.todoID) }
             }
         )
     }

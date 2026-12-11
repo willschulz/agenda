@@ -19,10 +19,20 @@ struct AgendaSettingsView: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 boardSection
                 phoneSection
+                TutorialSettingsSection(close: { dismiss() })
+                    .id("settings-learn")
                 macSection
+            }
+            .onAppear {
+                // Learn Agenda's step about this row: it sits below the fold.
+                TutorialCenter.shared.register(action: "showLearn") {
+                    withAnimation { proxy.scrollTo("settings-learn", anchor: .center) }
+                }
+            }
             }
             .scrollContentBackground(.hidden)
             .background(AgendaPalette.background)
@@ -32,6 +42,7 @@ struct AgendaSettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("settings-done")
+                        .tutorialAnchor(TutorialAnchorID.settingsDone)
                 }
             }
             .onChange(of: settings) { _, now in
@@ -42,6 +53,8 @@ struct AgendaSettingsView: View {
             }
         }
         .accessibilityIdentifier("settings-pane")
+        .onAppear { Tutorial.emit("settingsOpened") }
+        .onDisappear { Tutorial.emit("settingsClosed") }
     }
 
     // MARK: Board (on the Mac)
@@ -57,6 +70,7 @@ struct AgendaSettingsView: View {
                 ))
                 .accessibilityIdentifier("setting-points-enabled")
             }
+            .tutorialAnchor(TutorialAnchorID.settingsBoard)
             described("Dots fill toward this; the ring around today shows how close you are.") {
                 stepper(
                     points ? "Daily effort goal" : "Daily goal",

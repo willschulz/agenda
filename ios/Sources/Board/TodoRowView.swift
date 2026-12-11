@@ -169,6 +169,7 @@ struct AgendaTodoRowView: View {
         }
         .opacity(todo.completed ? 0.5 : 1)
         .contentShape(Rectangle())
+        .tutorialAnchor(TutorialAnchorID.row + todo.id)
         .contextMenu { menu }
         .modifier(AgendaRowDrag(todo: todo, enabled: canMove))
         .dropDestination(for: String.self) { values, _ in
@@ -196,6 +197,7 @@ struct AgendaTodoRowView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(checkLabel)
         .accessibilityIdentifier("check-\(todo.id)")
+        .tutorialAnchor(TutorialAnchorID.check + todo.id)
     }
 
     private var checkLabel: String {
@@ -225,6 +227,7 @@ struct AgendaTodoRowView: View {
                 ],
                 statusText: "Starting todo…"
             )
+            Tutorial.emit("todoStarted", todo.id)
         }
     }
 
@@ -245,6 +248,7 @@ struct AgendaTodoRowView: View {
         }
         if completed { AgendaHaptics.success() } else { AgendaHaptics.tap() }
         sync.setCompleted(todoID: todo.id, completed: completed)
+        if completed { Tutorial.emit("todoCompleted", todo.id) }
     }
 
     // MARK: Accessories (sub-items, effort, deadline, notes)
@@ -324,6 +328,7 @@ struct AgendaTodoRowView: View {
                             patch(todo.inProgress
                                 ? ["in_progress": false]
                                 : ["in_progress": true, "flagged": false, "awaiting_review": false])
+                            if !todo.inProgress { Tutorial.emit("todoStarted", todo.id) }
                         }
                         Button(
                             todo.flagged ? "Unflag" : "Flag",
@@ -392,7 +397,9 @@ struct AgendaTodoRowView: View {
                         todo.forLater ? "Move to Main List" : "Move to Later",
                         systemImage: todo.forLater ? "tray.and.arrow.up" : "archivebox"
                     ) {
-                        _ = move(todo.id, intent: .root(forLater: !todo.forLater))
+                        if move(todo.id, intent: .root(forLater: !todo.forLater)), !todo.forLater {
+                            Tutorial.emit("movedToLater", todo.id)
+                        }
                     }
                 }
             }

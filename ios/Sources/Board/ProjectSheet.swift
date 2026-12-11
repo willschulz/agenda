@@ -90,11 +90,13 @@ struct AgendaProjectSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(AgendaPalette.background)
+            .tutorialAnchor(TutorialAnchorID.projectSheet)
             .navigationTitle(project?.name ?? "Project")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .tutorialAnchor(TutorialAnchorID.projectDone)
                 }
             }
             .sheet(item: $selectedConflict) { conflict in
@@ -106,6 +108,8 @@ struct AgendaProjectSheet: View {
             }
         }
         .tint(AgendaPalette.accent)
+        .onAppear { Tutorial.emit("projectOpened", projectID) }
+        .onDisappear { Tutorial.emit("projectClosed", projectID) }
     }
 
     private func completedRow(_ todo: TodoViewValue) -> some View {

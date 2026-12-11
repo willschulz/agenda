@@ -356,13 +356,18 @@ final class MobileSyncController: ObservableObject {
         }
     }
 
-    func createTodo(projectID: String, text: String) {
+    /// Returns the new todo's id (Learn Agenda follows the todos it asks
+    /// the person to add).
+    @discardableResult
+    func createTodo(projectID: String, text: String) -> String? {
+        let before = store.pendingCreateTodoIDs
         submit(statusText: "Creating todo…") {
             try self.store.makeCreateTodoMutation(
                 projectID: projectID,
                 text: text
             )
         }
+        return store.pendingCreateTodoIDs.subtracting(before).first
     }
 
     func editTodo(todoID: String, text: String) {
@@ -512,6 +517,14 @@ final class MobileSyncController: ObservableObject {
             status = "Edit could not be queued: \(error.localizedDescription)"
             return
         }
+#if DEBUG
+        if AgendaPreviewData.macConfirms {
+            Task {
+                try? await Task.sleep(for: .seconds(8))
+                await AgendaPreviewData.confirmPending(store)
+            }
+        }
+#endif
         Task {
             if engine == nil {
                 start()

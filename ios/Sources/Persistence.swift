@@ -2335,3 +2335,22 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     }
 }
 
+
+#if DEBUG
+extension MobileAgendaStore {
+    /// Sample boards only (`AgendaPreviewMacConfirms`): what a Mac would do
+    /// with every pending change, so a walkthrough can make several changes
+    /// to one todo. Writes the board as it looks now as canonical, then
+    /// drops the pending changes.
+    func previewAcceptPendingMutations(records: [CKRecord]) async {
+        _ = await applyFetchedCycle(
+            AgendaCloudFetchCycle(records: records, physicalDeletions: [], zoneDeleted: false)
+        )
+        for mutation in pendingMutations() {
+            clearPendingMutationMetadata(mutationID: mutation.mutationID)
+        }
+        try? context.save()
+        reloadPublishedValues()
+    }
+}
+#endif

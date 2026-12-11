@@ -128,7 +128,10 @@ struct AgendaProgressDots: View {
                         .frame(width: day.isToday ? ring + 6 : step, height: proxy.size.height)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { toggle(day) }
-                        .onTapGesture { selectedDay = day.id }
+                        .onTapGesture {
+                            selectedDay = day.id
+                            Tutorial.emit("dayOpened", day.isToday ? "today" : day.id)
+                        }
                         .popover(
                             isPresented: Binding(
                                 get: { selectedDay == day.id },
@@ -145,6 +148,8 @@ struct AgendaProgressDots: View {
                                 toggle: { toggle(day) }
                             )
                             .presentationCompactAdaptation(.popover)
+                            .tutorialAnchor(TutorialAnchorID.dayDetail)
+                            .onDisappear { Tutorial.emit("dayClosed", day.isToday ? "today" : day.id) }
                         }
                         .accessibilityElement()
                         .accessibilityLabel(label(day))
@@ -155,6 +160,7 @@ struct AgendaProgressDots: View {
                             toggle(day)
                         }
                         .accessibilityIdentifier("progress-dot-\(day.id)")
+                        .tutorialAnchor(day.isToday ? TutorialAnchorID.todayDot : nil)
                 }
                 Spacer(minLength: 0)
             }

@@ -203,6 +203,7 @@ struct AgendaBoardView: View {
             .onAppear {
                 configurePinch()
                 viewportWidth = geometry.size.width - side.total
+                registerTutorialHome(viewport: geometry.size)
                 #if DEBUG
                 // Screenshots of a pinch in progress: hold the live preview
                 // at this scale, around the middle of the screen.
@@ -251,6 +252,29 @@ struct AgendaBoardView: View {
         }
         .clipped()
         .accessibilityIdentifier("agenda-board")
+    }
+
+    /// Learn Agenda starts each chapter here: 100%, scrolled to the top,
+    /// every row at its start.
+    private func registerTutorialHome(viewport: CGSize) {
+        TutorialCenter.shared.register(action: "boardHome") {
+            let scrollHome = {
+                if let vertical = registry.vertical {
+                    vertical.setContentOffset(
+                        CGPoint(x: 0, y: -vertical.adjustedContentInset.top), animated: true
+                    )
+                }
+                for row in registry.allRows where row.contentOffset.x != 0 {
+                    row.setContentOffset(.zero, animated: true)
+                }
+            }
+            if abs(zoom - 1) > 0.001 {
+                animateZoom(to: 1, anchor: CGPoint(x: viewport.width / 2, y: viewport.height / 2))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: scrollHome)
+            } else {
+                scrollHome()
+            }
+        }
     }
 
     // MARK: Pinch
@@ -329,6 +353,12 @@ struct AgendaBoardView: View {
 
         var transaction = Transaction()
         transaction.disablesAnimations = true
+        let interactive = AgendaBoardScale.interactiveZoom - 0.001
+        if oldZoom >= interactive, target < interactive {
+            Tutorial.emit("zoomedOut")
+        } else if oldZoom < interactive, target >= interactive {
+            Tutorial.emit("zoomedIn")
+        }
         withTransaction(transaction) {
             storedZoom = Double(target)
             live.reset()
@@ -650,6 +680,7 @@ struct AgendaBoardRow: View {
                     if section.projects.isEmpty { emptyCard }
                     ForEach(Array(section.projects.enumerated()), id: \.element.id) { index, card in
                         AgendaProjectCardView(card: card)
+                            .tutorialAnchor(TutorialAnchorID.card + card.project.id)
                             .allowsHitTesting(scale.isInteractive)
                             .overlay {
                                 if !scale.isInteractive {
