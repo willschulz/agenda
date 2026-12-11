@@ -171,6 +171,9 @@ struct MeetingRecorderView: View {
                 )
                 .textFieldStyle(.roundedBorder)
             }
+            if !live {
+                systemAudioOption
+            }
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10).fill(P.elevated.opacity(0.6)))
@@ -224,6 +227,62 @@ struct MeetingRecorderView: View {
 
     // MARK: While recording
 
+    /// "Also record this Mac's audio": the far end of a call. Off until
+    /// the user turns it on; on macOS before 14.2 it is shown, disabled,
+    /// with the reason.
+    private var systemAudioOption: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle("Also record this Mac’s audio (for calls)", isOn: $controller.captureSystemAudio)
+                .toggleStyle(.checkbox)
+                .font(.callout)
+                .disabled(!MacSystemAudio.isSupported)
+                .help("Records what this Mac plays, such as the other people on a Zoom, Meet or Teams call, so they’re transcribed too, even with headphones on. It stays on this Mac and is shredded with the meeting. macOS asks once to allow System Audio Recording.")
+            if !MacSystemAudio.isSupported {
+                Text("Needs macOS 14.2 or later.")
+                    .font(.caption)
+                    .foregroundStyle(P.muted)
+            } else if controller.captureSystemAudio {
+                Text("Records every sound this Mac plays while recording, not just the call.")
+                    .font(.caption)
+                    .foregroundStyle(P.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Under the waveform while this Mac's audio is recorded: its level,
+    /// and a hint when it has stayed silent.
+    private var systemAudioLevel: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: "speaker.wave.2")
+                    .foregroundStyle(P.muted)
+                ProgressView(value: controller.systemLevel)
+                    .progressViewStyle(.linear)
+                    .frame(width: 90)
+            }
+            .font(.caption)
+            .help("This Mac’s audio (the call) is being recorded too.")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("This Mac’s audio level")
+            if controller.systemAudioSilent {
+                VStack(spacing: 2) {
+                    Text("Nothing from this Mac’s audio yet. If others on the call are talking, Agenda may not be allowed to record it.")
+                        .font(.caption)
+                        .foregroundStyle(P.flagged)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Privacy & Security") {
+                        NSWorkspace.shared.open(MacSystemAudio.privacySettingsURL)
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .help("Allow Agenda under Screen & System Audio Recording. The microphone keeps recording meanwhile.")
+                }
+            }
+        }
+    }
+
     private var recording: some View {
         VStack(spacing: 12) {
             Button {
@@ -250,6 +309,9 @@ struct MeetingRecorderView: View {
                 .frame(height: 40)
                 .padding(.horizontal, 8)
                 .accessibilityHidden(true)
+            if controller.current?.systemAudio == true {
+                systemAudioLevel
+            }
             Text(controller.recorderState == .recording ? "Recording" : "Paused")
                 .font(.footnote)
                 .foregroundStyle(controller.recorderState == .recording ? P.muted : P.flagged)

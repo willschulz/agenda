@@ -1,6 +1,7 @@
 import AgendaMeetingCore
 import AgendaSyncCore
 import AppKit
+import CoreAudio
 import Foundation
 
 /// Records meetings on this Mac and files them in Agenda.
@@ -65,13 +66,28 @@ final class MeetingRecorderController: ObservableObject {
     @Published var draftProjectID: Int?
     @Published var draftMode: MacRecording.Mode = .group
     @Published var draftAttendees = ""
+    /// Also record this Mac's own audio (the far end of a call). Off until
+    /// the user turns it on; remembered for later recordings.
+    @Published var captureSystemAudio: Bool {
+        didSet { UserDefaults.standard.set(captureSystemAudio, forKey: Self.captureSystemAudioKey) }
+    }
+    /// Level of this Mac's audio while it is recorded (0...1).
+    @Published private(set) var systemLevel: Double = 0
+    /// This Mac's audio has been pure silence for a while: either nothing
+    /// is playing yet or macOS refused the permission (it can't be told
+    /// apart, so the recorder says both).
+    @Published private(set) var systemAudioSilent = false
 
     @Published var ownerName: String {
         didSet { UserDefaults.standard.set(ownerName, forKey: Self.ownerNameKey) }
     }
 
     private static let ownerNameKey = "meetingOwnerName"
+    private static let captureSystemAudioKey = "meetingCaptureSystemAudio"
     private let microphone = MacMicrophoneRecorder()
+    /// A `MacSystemAudioRecorder` while one records (typed `AnyObject` so
+    /// the controller itself needs no macOS 14.2 availability).
+    private var systemAudio: AnyObject?
     private var timer: Timer?
     private var localAPI: URL?
     private var queueRunning = false
@@ -92,6 +108,7 @@ final class MeetingRecorderController: ObservableObject {
         let saved = UserDefaults.standard.string(forKey: Self.ownerNameKey)
         let first = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
         ownerName = saved ?? first
+        captureSystemAudio = UserDefaults.standard.bool(forKey: Self.captureSystemAudioKey)
         microphone.onProblem = { [weak self] message in self?.problem = message }
         recordings = MacRecordingStore.loadAll()
     }
@@ -115,6 +132,9 @@ final class MeetingRecorderController: ObservableObject {
                 let seconds = MeetingWAVRepair.repair(MacRecordingStore.audioURL(recording.id))
                 recording.durationSeconds = seconds ?? recording.durationSeconds
                 recording.problem = "Recovered after Agenda quit while recording."
+                if recording.systemAudio == true {
+                    MeetingWAVRepair.repair(MacRecordingStore.systemAudioURL(recording.id))
+                }
             }
             recording.state = .recorded
             store(recording)
@@ -261,12 +281,26 @@ final class MeetingRecorderController: ObservableObject {
             }
         }
         recording.sessionID = joining?.sessionID ?? UUID().uuidString
+        let micStart = AudioGetCurrentHostTime()
         do {
             try microphone.start(to: MacRecordingStore.audioURL(id))
         } catch {
             problem = error.localizedDescription
             try? FileManager.default.removeItem(at: MacRecordingStore.folder(id))
             return
+        }
+        if captureSystemAudio, #available(macOS 14.2, *) {
+            let recorder = MacSystemAudioRecorder()
+            do {
+                // The first time, macOS asks to allow "System Audio
+                // Recording Only" here; the microphone is already running.
+                try recorder.start(to: MacRecordingStore.systemAudioURL(id), referenceHostTime: micStart)
+                systemAudio = recorder
+                recording.systemAudio = true
+            } catch {
+                try? FileManager.default.removeItem(at: MacRecordingStore.systemAudioURL(id))
+                problem = "Recording the microphone only. This Mac's audio couldn't be recorded: \(error.localizedDescription)"
+            }
         }
         recording.state = .recording
         current = recording
@@ -289,12 +323,14 @@ final class MeetingRecorderController: ObservableObject {
     func pause() {
         guard recorderState == .recording else { return }
         microphone.pause()
+        if #available(macOS 14.2, *) { (systemAudio as? MacSystemAudioRecorder)?.pause() }
         recorderState = .paused
     }
 
     func resume() {
         guard recorderState == .paused else { return }
         if microphone.resume() {
+            if #available(macOS 14.2, *) { (systemAudio as? MacSystemAudioRecorder)?.resume() }
             recorderState = .recording
         } else {
             problem = "Recording couldn't resume. Stop and start a new recording."
@@ -364,6 +400,14 @@ final class MeetingRecorderController: ObservableObject {
     func stopRecording() {
         guard recorderState != .idle, var recording = current else { return }
         let duration = microphone.stop()
+        if #available(macOS 14.2, *), let system = systemAudio as? MacSystemAudioRecorder {
+            system.stop(padTo: duration)
+            recording.systemAudioPeak = Double(system.peak)
+            if system.peak == 0 { problem = MacSystemAudio.silentAfterStop }
+        }
+        systemAudio = nil
+        systemLevel = 0
+        systemAudioSilent = false
         timer?.invalidate()
         timer = nil
         heartbeat?.invalidate()
@@ -384,6 +428,11 @@ final class MeetingRecorderController: ObservableObject {
     private func tick() {
         elapsed = microphone.currentTime > 0 ? microphone.currentTime : elapsed
         level = level * 0.6 + microphone.level() * 0.4
+        if #available(macOS 14.2, *), let system = systemAudio as? MacSystemAudioRecorder {
+            systemLevel = systemLevel * 0.6 + system.level() * 0.4
+            let silent = elapsed >= MacSystemAudio.silenceHintAfter && system.peak == 0
+            if silent != systemAudioSilent { systemAudioSilent = silent }
+        }
         if recorderState == .recording { history.push(level) }
     }
 
@@ -438,7 +487,9 @@ final class MeetingRecorderController: ObservableObject {
                 outputPath: MacRecordingStore.payloadURL(id).path,
                 artifactsPath: MacRecordingStore.artifactsURL(id).path,
                 reuseArtifacts: FileManager.default.fileExists(atPath: MacRecordingStore.artifactsURL(id).path),
-                sessionID: recording.sessionID
+                sessionID: recording.sessionID,
+                systemAudioPath: systemAudioPath(recording)?.path,
+                systemArtifactsPath: MacRecordingStore.systemArtifactsURL(id).path
             )
             try MeetingCloudRecord.encoder().encode(job).write(to: MacRecordingStore.jobURL(id), options: .atomic)
             try await MeetingHelperRunner.run(["process", MacRecordingStore.jobURL(id).path]) { event in
@@ -452,7 +503,8 @@ final class MeetingRecorderController: ObservableObject {
             let compressed = MacRecordingStore.compressedURL(id)
             let wav = MacRecordingStore.audioURL(id)
             if !FileManager.default.fileExists(atPath: compressed.path) {
-                try await Task.detached { try MacAudioCompressor.compress(wav: wav, to: compressed) }.value
+                let system = systemAudioPath(recording)
+                try await Task.detached { try MacAudioCompressor.compress(wav: wav, adding: system, to: compressed) }.value
             }
             let result = try await file(recording)
             recording.revision += 1
@@ -461,9 +513,9 @@ final class MeetingRecorderController: ObservableObject {
             recording.filedFolder = result.folder
             recording.meetingRowID = result.meetingID
             store(recording)
-            // The filed folder now holds the audio.
-            try? FileManager.default.removeItem(at: wav)
-            try? FileManager.default.removeItem(at: compressed)
+            // The filed folder now holds the audio (both sides of a call,
+            // mixed): no other copy of either stream stays behind.
+            MacRecordingStore.removeWorkingAudio(id)
             // Another device may have recorded this meeting too.
             checkCombines()
         } catch {
@@ -471,6 +523,13 @@ final class MeetingRecorderController: ObservableObject {
             recording.problem = error.localizedDescription
             store(recording)
         }
+    }
+
+    /// This Mac's audio for `recording`, if it was recorded and is still here.
+    private func systemAudioPath(_ recording: MacRecording) -> URL? {
+        guard recording.systemAudio == true else { return nil }
+        let url = MacRecordingStore.systemAudioURL(recording.id)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     private func file(_ recording: MacRecording) async throws -> (folder: String, meetingID: Int?) {

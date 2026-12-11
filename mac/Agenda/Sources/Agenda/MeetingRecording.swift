@@ -56,6 +56,12 @@ struct MacRecording: Codable, Identifiable, Equatable {
     var revision: Int = 0
     /// Shared with recordings of the same meeting on other devices.
     var sessionID: String?
+    /// This Mac's own audio (a call's far end) was recorded beside the
+    /// microphone, to `MacRecordingStore.systemAudioURL`.
+    var systemAudio: Bool?
+    /// The loudest sample in it (0...1): zero usually means macOS didn't
+    /// allow the recording.
+    var systemAudioPeak: Double?
 }
 
 /// Where recordings live until they are filed: one folder per recording
@@ -64,9 +70,20 @@ struct MacRecording: Codable, Identifiable, Equatable {
 /// the transcript and the recognizer's words stay until Agenda shreds the
 /// meeting, which removes the whole folder (and, while shredding is on,
 /// keeps these folders out of Time Machine).
+///
+/// Everything a recording makes, including this Mac's audio for a call
+/// (`system-audio.wav`) and the words recognized in it
+/// (`system-artifacts.json`), lives in that one folder, named by the
+/// recording's id. The server knows the folder by the same id (the
+/// meeting's `external_id`, `meeting_shred.raw_content`), which is how
+/// shredding, the backup exclusions and the crypto-shredding trial cover
+/// it. Never write a recording's audio or words anywhere else.
 enum MacRecordingStore {
+    /// Tests point this at a temporary folder.
+    nonisolated(unsafe) static var rootOverride: URL?
+
     static var root: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let base = rootOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(AgendaRuntime.dataFolderName, isDirectory: true)
             .appendingPathComponent("Meetings", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -80,12 +97,29 @@ enum MacRecordingStore {
     }
 
     static func audioURL(_ id: String) -> URL { folder(id).appendingPathComponent("recording.wav") }
+    static func systemAudioURL(_ id: String) -> URL { folder(id).appendingPathComponent("system-audio.wav") }
+    static func systemArtifactsURL(_ id: String) -> URL { folder(id).appendingPathComponent("system-artifacts.json") }
     static func compressedURL(_ id: String) -> URL { folder(id).appendingPathComponent("audio.m4a") }
     static func payloadURL(_ id: String) -> URL { folder(id).appendingPathComponent("payload.json") }
     static func artifactsURL(_ id: String) -> URL { folder(id).appendingPathComponent("artifacts.json") }
     static func jobURL(_ id: String) -> URL { folder(id).appendingPathComponent("job.json") }
     static func metaURL(_ id: String) -> URL { folder(id).appendingPathComponent("recording.json") }
     static var profileURL: URL { root.appendingPathComponent("voice-profile.json") }
+
+    /// The audio files in a recording's folder: the microphone, this Mac's
+    /// audio (a call) and the compressed copy made for filing. All of them
+    /// are removed once the meeting is filed, since the filed folder then
+    /// holds the (mixed) audio.
+    static let audioFileNames = ["recording.wav", "system-audio.wav", "audio.m4a"]
+
+    static func removeWorkingAudio(_ id: String) {
+        // Not through `folder(_:)`, which would make the folder again
+        // after a shred removed it.
+        let folder = root.appendingPathComponent(id, isDirectory: true)
+        for name in audioFileNames {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
 
     static func save(_ recording: MacRecording) {
         // A filed recording whose folder is gone was shredded by Agenda:
@@ -194,10 +228,13 @@ final class MacMicrophoneRecorder: NSObject, AVAudioRecorderDelegate {
 }
 
 /// Makes the small AAC copy that is filed with the meeting (about 14 MB an
-/// hour, against 115 MB for the WAV).
+/// hour, against 115 MB for the WAV). With `adding` (this Mac's audio,
+/// recorded on the same timeline), the copy is the two mixed, so playback
+/// has both sides of a call.
 enum MacAudioCompressor {
-    static func compress(wav: URL, to output: URL) throws {
+    static func compress(wav: URL, adding system: URL? = nil, to output: URL) throws {
         let input = try AVAudioFile(forReading: wav)
+        let second = try system.map { try AVAudioFile(forReading: $0) }
         try? FileManager.default.removeItem(at: output)
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
@@ -215,10 +252,33 @@ enum MacAudioCompressor {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: frames) else {
             return
         }
-        while input.framePosition < input.length {
-            try input.read(into: buffer, frameCount: frames)
-            if buffer.frameLength == 0 { break }
-            try out.write(from: buffer)
+        guard let second, second.processingFormat == input.processingFormat,
+              let other = AVAudioPCMBuffer(pcmFormat: second.processingFormat, frameCapacity: frames)
+        else {
+            while input.framePosition < input.length {
+                try input.read(into: buffer, frameCount: frames)
+                if buffer.frameLength == 0 { break }
+                try out.write(from: buffer)
+            }
+            return
+        }
+        while input.framePosition < input.length || second.framePosition < second.length {
+            buffer.frameLength = 0
+            other.frameLength = 0
+            if input.framePosition < input.length { try input.read(into: buffer, frameCount: frames) }
+            if second.framePosition < second.length { try second.read(into: other, frameCount: frames) }
+            guard let a = buffer.floatChannelData?[0], let b = other.floatChannelData?[0] else { break }
+            let mixed = MeetingCallAudio.mix(
+                Array(UnsafeBufferPointer(start: a, count: Int(buffer.frameLength))),
+                Array(UnsafeBufferPointer(start: b, count: Int(other.frameLength)))
+            )
+            if mixed.isEmpty { break }
+            guard let chunk = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: AVAudioFrameCount(mixed.count)),
+                  let target = chunk.floatChannelData?[0]
+            else { break }
+            mixed.withUnsafeBufferPointer { target.update(from: $0.baseAddress!, count: mixed.count) }
+            chunk.frameLength = AVAudioFrameCount(mixed.count)
+            try out.write(from: chunk)
         }
     }
 }
