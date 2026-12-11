@@ -95,9 +95,12 @@ actor MeetingInbox {
                         await MeetingShadowInbox.forwardCheck(localAPI: localAPI, meetingID: inbound.meetingID, json: check)
                         forwardedChecks[inbound.meetingID] = check
                     }
-                    guard let inbound = MeetingCloudRecord.inbound(record), inbound.needsFiling else {
+                    guard let inbound = MeetingCloudRecord.inbound(record) else { continue }
+                    if inbound.needsRestrip {
+                        if !(await restrip(record)) { allFiled = false }
                         continue
                     }
+                    guard inbound.needsFiling else { continue }
                     if await file(record: record, inbound: inbound) {
                         filedCount += 1
                     } else {
@@ -350,6 +353,21 @@ actor MeetingInbox {
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["record_meeting_ids": done])
         _ = try? await URLSession.shared.data(for: request)
         NSLog("Agenda meetings: stripped %d shredded meeting(s) in iCloud", done.count)
+    }
+
+    /// Strips a shredded record that came back with content at a revision
+    /// already filed (see `MeetingCloudRecord.Inbound.needsRestrip`).
+    private func restrip(_ record: CKRecord) async -> Bool {
+        MeetingCloudRecord.markShredded(record)
+        do {
+            let saved = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .changedKeys)
+            if case .failure(let error)? = saved.saveResults[record.recordID] { throw error }
+            NSLog("Agenda meetings: stripped %@ again (content came back after the shred)", record.recordID.recordName)
+            return true
+        } catch {
+            NSLog("Agenda meetings: re-stripping %@ failed: %@", record.recordID.recordName, error.localizedDescription)
+            return false
+        }
     }
 
     private func markFailed(_ record: CKRecord, error: String) async {

@@ -379,6 +379,36 @@ final class MeetingCloudRecordTests: XCTestCase {
         XCTAssertEqual(MeetingCloudRecord.filingStatus(record).shreddedAt, first)
     }
 
+    /// A shredded record sent back with content at a revision the Mac
+    /// already filed is never filed again, so it must be stripped directly.
+    func testShreddedRecordWithContentAtAFiledRevisionNeedsRestrip() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let payloadURL = dir.appendingPathComponent("payload.json")
+        try Data("{}".utf8).write(to: payloadURL)
+        let record = CKRecord(
+            recordType: MeetingCloudRecord.recordType,
+            recordID: MeetingCloudRecord.recordID(meetingID: "abc")
+        )
+        record[MeetingCloudRecord.meetingIDKey] = "abc" as CKRecordValue
+        record[MeetingCloudRecord.revisionKey] = 2 as CKRecordValue
+        record[MeetingCloudRecord.filedRevisionKey] = 2 as CKRecordValue
+        record[MeetingCloudRecord.shreddedAtKey] = Date() as CKRecordValue
+        // Stripped tombstone: nothing to do.
+        XCTAssertFalse(try XCTUnwrap(MeetingCloudRecord.inbound(record)).needsRestrip)
+        // Content back at the filed revision: strip again.
+        record[MeetingCloudRecord.payloadKey] = CKAsset(fileURL: payloadURL)
+        XCTAssertTrue(try XCTUnwrap(MeetingCloudRecord.inbound(record)).needsRestrip)
+        // At a newer revision, filing handles it (the server refuses, the Mac strips).
+        record[MeetingCloudRecord.revisionKey] = 3 as CKRecordValue
+        XCTAssertFalse(try XCTUnwrap(MeetingCloudRecord.inbound(record)).needsRestrip)
+        // Never shredded: content is normal.
+        record[MeetingCloudRecord.revisionKey] = 2 as CKRecordValue
+        record[MeetingCloudRecord.shreddedAtKey] = nil
+        XCTAssertFalse(try XCTUnwrap(MeetingCloudRecord.inbound(record)).needsRestrip)
+    }
+
     func testTheTrialSwitchRecordDefaultsToOff() {
         XCTAssertFalse(MeetingCloudRecord.shredTrialEnabled(nil))
         let record = CKRecord(recordType: MeetingCloudRecord.settingsRecordType,
