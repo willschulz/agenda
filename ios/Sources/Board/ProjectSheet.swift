@@ -34,6 +34,7 @@ struct AgendaProjectSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 if let card {
                     Section {
@@ -77,9 +78,17 @@ struct AgendaProjectSheet: View {
                     if completedTodos.isEmpty {
                         Text("Nothing completed yet")
                             .foregroundStyle(AgendaPalette.faint)
+                            .id(Self.firstCompletedID)
+                            .tutorialAnchor(TutorialAnchorID.projectCompleted)
                     } else {
-                        ForEach(completedTodos.prefix(100)) { todo in
-                            completedRow(todo)
+                        ForEach(Array(completedTodos.prefix(100).enumerated()), id: \.element.id) { index, todo in
+                            if index == 0 {
+                                completedRow(todo)
+                                    .id(Self.firstCompletedID)
+                                    .tutorialAnchor(TutorialAnchorID.projectCompleted)
+                            } else {
+                                completedRow(todo)
+                            }
                         }
                     }
                 } header: {
@@ -91,6 +100,13 @@ struct AgendaProjectSheet: View {
             .scrollContentBackground(.hidden)
             .background(AgendaPalette.background)
             .tutorialAnchor(TutorialAnchorID.projectSheet)
+            .onAppear {
+                // Learn Agenda's finished-work step: Completed is below the fold.
+                TutorialCenter.shared.register(action: "showCompleted") {
+                    withAnimation { proxy.scrollTo(Self.firstCompletedID, anchor: .center) }
+                }
+            }
+            }
             .navigationTitle(project?.name ?? "Project")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -111,6 +127,8 @@ struct AgendaProjectSheet: View {
         .onAppear { Tutorial.emit("projectOpened", projectID) }
         .onDisappear { Tutorial.emit("projectClosed", projectID) }
     }
+
+    private static let firstCompletedID = "project-first-completed"
 
     private func completedRow(_ todo: TodoViewValue) -> some View {
         let pending = sync.store.pendingTodoIDs.contains(todo.id)

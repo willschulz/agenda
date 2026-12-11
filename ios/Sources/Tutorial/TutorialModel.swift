@@ -125,6 +125,7 @@ enum TutorialAnchorID {
     static let settingsButton = "header.settings"
     static let projectSheet = "project.sheet"
     static let projectDone = "project.done"
+    static let projectCompleted = "project.completed"
     static let detailsDeadline = "details.deadline"
     static let detailsSave = "details.save"
     static let detailsCancel = "details.cancel"
@@ -132,13 +133,16 @@ enum TutorialAnchorID {
     static let searchFirstResult = "search.firstResult"
     static let searchDone = "search.done"
     static let settingsBoard = "settings.board"
+    /// Anchors put on several views that ring all of them together
+    /// (a group of rows), not just the topmost.
+    static let spanning: Set<String> = [settingsBoard]
     static let settingsLearn = "settings.learn"
     static let settingsDone = "settings.done"
 
     static let all: [String] = [
         card, cardHeader, addTodo, projectContext, later, row, check,
         todayDot, dayDetail, more, searchButton, settingsButton,
-        projectSheet, projectDone, detailsDeadline, detailsSave, detailsCancel,
+        projectSheet, projectDone, projectCompleted, detailsDeadline, detailsSave, detailsCancel,
         searchField, searchFirstResult, searchDone,
         settingsBoard, settingsLearn, settingsDone,
     ]

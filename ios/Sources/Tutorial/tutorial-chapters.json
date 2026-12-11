@@ -84,6 +84,7 @@
         {
           "id": "start",
           "anchor": "board.check.{made:todo1}",
+          "padding": 5,
           "waitsForMac": "{made:todo1}",
           "title": "Start it",
           "body": "The circle is the todo's status. One tap marks it in progress: purple, with a play mark.",
@@ -94,6 +95,7 @@
         {
           "id": "finish",
           "anchor": "board.check.{made:todo1}",
+          "padding": 5,
           "waitsForMac": "{made:todo1}",
           "title": "Finish it",
           "body": "Tap again when it's done. A todo takes one change at a time, so the circle waits for your Mac between taps.",
@@ -284,7 +286,14 @@
           "id": "look",
           "anchor": "project.sheet",
           "title": "What's here",
-          "body": "Its counts, northstars (the lasting goals you set on the Mac), and finished todos: tap a check to reopen one. Record a Meeting files a meeting under this project."
+          "body": "Its counts, and its northstars: the lasting goals you set on the Mac. Record a Meeting files a meeting under this project."
+        },
+        {
+          "id": "finished",
+          "onStart": "showCompleted",
+          "anchor": "project.completed",
+          "title": "Finished work",
+          "body": "Todos you finish land here, newest first. Tap a check to reopen one."
         },
         {
           "id": "close",

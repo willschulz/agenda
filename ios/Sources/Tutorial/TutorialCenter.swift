@@ -454,6 +454,7 @@ final class TutorialCenter: ObservableObject {
     func visibleFrame(of id: String) -> CGRect? {
         guard let list = probes[id] else { return nil }
         let screen = UIScreen.main.bounds
+        let spans = TutorialAnchorID.spanning.contains(id)
         var best: CGRect?
         for box in list {
             guard let view = box.view, let host = view.window, !host.isHidden,
@@ -471,7 +472,9 @@ final class TutorialCenter: ObservableObject {
             }
             guard !visible.isNull, visible.height >= min(rect.height, 24) * 0.8,
                   visible.width >= min(rect.width, 24) * 0.8 else { continue }
-            if best.map({ visible.minY < $0.minY - 1 }) ?? true {
+            if spans {
+                best = best.map { $0.union(visible) } ?? visible
+            } else if best.map({ visible.minY < $0.minY - 1 }) ?? true {
                 best = visible
             }
         }

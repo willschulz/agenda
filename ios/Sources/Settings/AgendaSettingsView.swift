@@ -80,11 +80,13 @@ struct AgendaSettingsView: View {
                     id: "setting-daily-goal"
                 )
             }
+            .tutorialAnchor(TutorialAnchorID.settingsBoard)
             described(points
                 ? "Effort points a day that earns a fully green pill."
                 : "Completed tasks a day that earns a fully green pill.") {
                 velocityStepper
             }
+            .tutorialAnchor(TutorialAnchorID.settingsBoard)
             described("Completed todos leave the board after this long.") {
                 stepper(
                     "Hide completed after", unit: "hours",
@@ -94,6 +96,7 @@ struct AgendaSettingsView: View {
                     id: "setting-retire-hours"
                 )
             }
+            .tutorialAnchor(TutorialAnchorID.settingsBoard)
             described("By activity puts the projects you've worked on most recently first; manually keeps the order you drag cards into.") {
                 Picker("Order projects", selection: Binding(
                     get: { textValue(AgendaBoardSettingName.boardSort, settings.boardSort) },
@@ -201,7 +204,6 @@ struct AgendaSettingsView: View {
             macRow("Claude usage limits", systemImage: "gauge.with.dots.needle.50percent", status: limitsStatus)
             macRow("Agent tools (MCP)", systemImage: "wrench.and.screwdriver", status: nil)
             macRow("Board rows", systemImage: "rectangle.split.1x2", status: "\(sync.store.rowDefinitions?.count ?? 4) rows")
-            macRow("Welcome tour", systemImage: "sparkles", status: nil)
         } header: {
             Text("On the Mac")
         } footer: {

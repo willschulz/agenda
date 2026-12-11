@@ -204,7 +204,9 @@ final class TutorialWalkthroughUITests: XCTestCase {
         }
         switch step {
         case "board.zoom-out":
-            app.otherElements["card-Agenda"].pinch(withScale: 0.45, velocity: -1.5)
+            // High on the card: a pinch whose finger lifts over "Later…"
+            // toggles that list (the board's pinch doesn't cancel the tap).
+            app.staticTexts["Review iOS board on physical iPhone"].pinch(withScale: 0.45, velocity: -1.5)
         case "board.day-detail":
             // Outside the popover and the card, in the board's margin.
             let card = any("tutorial.card").frame

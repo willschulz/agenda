@@ -189,6 +189,8 @@ struct AgendaTodoRowView: View {
             cycleStatus()
         } label: {
             AgendaStatusCheck(todo: todo, size: scale.s(18))
+                // Learn Agenda rings the circle itself, not the wider tap area.
+                .tutorialAnchor(TutorialAnchorID.check + todo.id)
                 .padding(.top, scale.s(9))
                 .frame(width: scale.s(42), alignment: .top)
                 .frame(minHeight: scale.s(38), alignment: .top)
@@ -197,7 +199,6 @@ struct AgendaTodoRowView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(checkLabel)
         .accessibilityIdentifier("check-\(todo.id)")
-        .tutorialAnchor(TutorialAnchorID.check + todo.id)
     }
 
     private var checkLabel: String {
