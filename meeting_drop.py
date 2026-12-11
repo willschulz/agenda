@@ -465,23 +465,6 @@ def meetings_duration(seconds: float) -> str:
     return f"{minutes // 60} h {minutes % 60:02d} min"
 
 
-def first_sentences(text: str, limit: int = 3, max_chars: int = 600) -> str:
-    """The opening sentences of a summary, for the lab note."""
-    paragraph = ""
-    for block in re.split(r"\n\s*\n", (text or "").strip()):
-        candidate = block.strip()
-        if candidate and not candidate.startswith(("#", "-", "*", "Decisions", "Action")):
-            paragraph = " ".join(candidate.split())
-            break
-    if not paragraph:
-        return ""
-    sentences = re.split(r"(?<=[.!?])\s+", paragraph)
-    out = " ".join(sentences[:limit]).strip()
-    if len(out) > max_chars:
-        out = out[: max_chars - 1].rstrip() + "…"
-    return out
-
-
 def chunks(text: str, max_chars: int = 6000, max_chunks: int = 24) -> list[str]:
     """Split on line boundaries into pieces the model can take in one go.
 
