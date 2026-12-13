@@ -905,5 +905,154 @@ class SyncRecoveryScratchTests(unittest.TestCase):
         )
 
 
+
+class SameDeviceChainTests(unittest.TestCase):
+    """A phone sends several edits to one todo before the Mac confirms any.
+
+    Each carries a rising device_sequence, the same base revision, and every
+    field the phone still has unconfirmed for that todo.
+    """
+
+    # The scratch database and helpers, without re-running those tests.
+    setUp = SyncRecoveryScratchTests.setUp
+    tearDown = SyncRecoveryScratchTests.tearDown
+    proposal = SyncRecoveryScratchTests.proposal
+    apply = SyncRecoveryScratchTests.apply
+
+    def chained(self, mutation_id, sequence, payload, *, base=0, device="device-a"):
+        return MutationProposal(
+            schema_version=2,
+            mutation_id=mutation_id,
+            device_id=device,
+            entity_id="todo-1",
+            operation=MutationOperation.SCALAR_EDIT,
+            base_revision=base,
+            proposed_payload=json.dumps(payload, sort_keys=True),
+            device_sequence=sequence,
+        )
+
+    def row(self):
+        return self.conn.execute(
+            "SELECT in_progress, flagged, completed, completed_at IS NOT NULL "
+            "AS stamped, sync_revision FROM todos WHERE stable_uuid='todo-1'"
+        ).fetchone()
+
+    START = {"in_progress": True, "flagged": False, "awaiting_review": False}
+    COMPLETE = {
+        "in_progress": False, "flagged": False, "awaiting_review": False,
+        "completed": True,
+    }
+
+    def test_start_then_complete_in_order_both_apply(self):
+        first = self.apply(self.chained("m1", 1, self.START))
+        second = self.apply(self.chained("m2", 2, self.COMPLETE))
+        self.assertEqual(first["outcome"], "accept")
+        self.assertEqual(second["outcome"], "accept")
+        self.assertEqual(second["canonical_revision"], 2)
+        self.assertEqual(tuple(self.row()), (0, 0, 1, 1, 2))
+        self.assertEqual(sync_recovery.list_conflicts(self.conn), [])
+
+    def test_later_edit_first_then_earlier_is_superseded(self):
+        second = self.apply(self.chained("m2", 2, self.COMPLETE))
+        first = self.apply(self.chained("m1", 1, self.START))
+        self.assertEqual(second["outcome"], "accept")
+        self.assertEqual(first["outcome"], "idempotent")
+        self.assertEqual(first["reason"], "superseded")
+        self.assertEqual(first["canonical_revision"], 1)
+        # The earlier start did not reopen the completed todo.
+        self.assertEqual(tuple(self.row()), (0, 0, 1, 1, 1))
+        self.assertEqual(sync_recovery.list_conflicts(self.conn), [])
+        # A replay returns the same stored answer.
+        self.assertEqual(self.apply(self.chained("m1", 1, self.START)), first)
+
+    def test_three_edits_chain(self):
+        self.apply(self.chained("m1", 1, self.START))
+        self.apply(self.chained("m2", 2, self.COMPLETE))
+        third = self.apply(
+            self.chained("m3", 3, {**self.COMPLETE, "completed": False})
+        )
+        self.assertEqual(third["outcome"], "accept")
+        self.assertEqual(tuple(self.row()), (0, 0, 0, 0, 3))
+
+    def test_mac_edit_in_between_is_still_a_conflict(self):
+        self.apply(self.chained("m1", 1, self.START))
+        self.conn.execute(
+            "UPDATE todos SET text = 'Edited on the Mac' WHERE stable_uuid='todo-1'"
+        )
+        second = self.apply(self.chained("m2", 2, self.COMPLETE))
+        self.assertEqual(second["outcome"], "conflict")
+        self.assertEqual(second["reason"], "stale_revision")
+        self.assertEqual(tuple(self.row())[2], 0)
+
+    def test_mac_edit_before_any_phone_edit_is_still_a_conflict(self):
+        self.conn.execute(
+            "UPDATE todos SET text = 'Edited on the Mac' WHERE stable_uuid='todo-1'"
+        )
+        result = self.apply(self.chained("m1", 1, self.START))
+        self.assertEqual(result["reason"], "stale_revision")
+
+    def test_another_devices_edit_in_between_is_a_conflict(self):
+        self.apply(self.chained("other", 50, {"flagged": True}, device="device-b"))
+        result = self.apply(self.chained("m1", 1, self.START))
+        self.assertEqual(result["outcome"], "conflict")
+        self.assertEqual(result["reason"], "stale_revision")
+
+    def test_another_devices_later_sequence_does_not_supersede(self):
+        self.apply(self.chained("other", 50, {"flagged": True}, device="device-b"))
+        result = self.apply(self.chained("m1", 1, self.START, base=1))
+        self.assertEqual(result["outcome"], "accept")
+
+    def test_edit_without_sequence_keeps_old_stale_rule(self):
+        self.apply(self.chained("m1", 1, self.START))
+        legacy = self.apply(self.proposal("m2", base_revision=0, text="Old phone"))
+        self.assertEqual(legacy["reason"], "stale_revision")
+
+    def test_chain_needs_sequenced_predecessors(self):
+        # The intervening edit came from this device but without a sequence
+        # (an older build), so it can't be ordered: conflict.
+        self.apply(self.proposal("m1", payload=self.START))
+        result = self.apply(self.chained("m2", 2, self.COMPLETE))
+        self.assertEqual(result["reason"], "stale_revision")
+
+    def test_conflicted_later_edit_does_not_supersede(self):
+        self.conn.execute(
+            "UPDATE todos SET text = 'Edited on the Mac' WHERE stable_uuid='todo-1'"
+        )
+        later = self.apply(self.chained("m2", 2, self.COMPLETE))
+        self.assertEqual(later["outcome"], "conflict")
+        earlier = self.apply(self.chained("m1", 1, self.START, base=1))
+        self.assertEqual(earlier["outcome"], "accept")
+
+    def test_sequence_is_part_of_the_replay_fingerprint(self):
+        first = self.apply(self.chained("m1", 1, self.START))
+        reused = self.apply(self.chained("m1", 2, self.START))
+        self.assertEqual(first["outcome"], "accept")
+        self.assertEqual(reused["reason"], "mutation_id_reuse")
+
+    def test_api_model_accepts_device_sequence(self):
+        mutation = sync_recovery.proposal_from_dict(
+            {
+                "schema_version": 2,
+                "mutation_id": "m1",
+                "device_id": "device-a",
+                "entity_id": "todo-1",
+                "operation": "scalar_edit",
+                "base_revision": 0,
+                "proposed_payload": "{}",
+                "device_sequence": 7,
+            }
+        )
+        self.assertEqual(mutation.device_sequence, 7)
+        with self.assertRaises(ValueError):
+            sync_recovery.proposal_from_dict(
+                {
+                    "schema_version": 2, "mutation_id": "m1",
+                    "device_id": "d", "entity_id": "t",
+                    "operation": "scalar_edit", "base_revision": 0,
+                    "device_sequence": "7",
+                }
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

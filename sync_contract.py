@@ -49,6 +49,23 @@ class PriorMutation(str, Enum):
     DIFFERENT = "different"
 
 
+class OwnChain(str, Enum):
+    """How a stale scalar edit relates to its own device's earlier edits.
+
+    A phone may send several edits to one todo before the Mac confirms any.
+    Each carries the phone's increasing device_sequence and everything the
+    phone still has unconfirmed for that todo, all on the same base revision.
+    """
+
+    # No device_sequence, or nothing on record that explains the gap.
+    NONE = "none"
+    # Every revision after the base came from this device's earlier edits.
+    COVERS = "covers"
+    # This device already had a later edit to the entity accepted, and that
+    # edit carried this one's fields: applying this one would roll it back.
+    SUPERSEDED = "superseded"
+
+
 @dataclass(frozen=True)
 class CanonicalState:
     schema_version: int
@@ -72,6 +89,9 @@ class MutationProposal:
     note_payload: str | None = None
     proposed_payload: str | None = None
     entity_kind: EntityKind | None = None
+    # Increases with every mutation a device makes. Optional: older clients
+    # omit it, and their stale edits stay conflicts.
+    device_sequence: int | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +133,7 @@ def fingerprint_mutation(mutation: MutationProposal) -> str:
             "note_payload": mutation.note_payload,
             "proposed_payload": mutation.proposed_payload,
             "entity_kind": mutation.entity_kind,
+            "device_sequence": mutation.device_sequence,
         }
     )
 
@@ -144,6 +165,7 @@ def evaluate_mutation(
     mutation: MutationProposal,
     *,
     prior_mutation: PriorMutation = PriorMutation.NONE,
+    own_chain: OwnChain = OwnChain.NONE,
 ) -> ContractDecision:
     """Evaluate one proposal without mutating canonical state."""
     if canonical.schema_version > SUPPORTED_SCHEMA_VERSION:
@@ -207,6 +229,19 @@ def evaluate_mutation(
         return _accept(canonical, increment_structure=False)
 
     if mutation.base_revision != canonical.revision:
+        if (
+            mutation.operation is MutationOperation.SCALAR_EDIT
+            and mutation.device_sequence is not None
+        ):
+            if own_chain is OwnChain.SUPERSEDED:
+                return ContractDecision(
+                    ContractOutcome.IDEMPOTENT,
+                    "superseded",
+                    canonical.revision,
+                    canonical.structure_revision,
+                )
+            if own_chain is OwnChain.COVERS:
+                return _accept(canonical, increment_structure=False)
         return _conflict(canonical, "stale_revision")
 
     if mutation.operation is MutationOperation.STRUCTURE_EDIT:

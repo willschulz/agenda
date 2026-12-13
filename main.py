@@ -847,6 +847,7 @@ class SyncMutationApply(BaseModel):
     note_id: Optional[str] = None
     note_payload: Optional[str] = None
     proposed_payload: Optional[str] = None
+    device_sequence: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------
@@ -1251,6 +1252,10 @@ def _sync_progress_fields(conn) -> dict[str, Any]:
             )
             if db.todo_is_touched(dict(r))
         ]
+    # This Mac accepts a phone's sequenced edits that build on the same
+    # phone's earlier unconfirmed ones (sync_recovery.own_chain), so the
+    # phone may send another change to a todo without waiting.
+    fields["chained_scalar_edits"] = True
     return fields
 
 

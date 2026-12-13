@@ -402,6 +402,47 @@ final class AgendaSyncCoreTests: XCTestCase {
         XCTAssertTrue(snapshot.hasSameContent(as: same))
     }
 
+    func testBoardOrderAdvertisesChainedScalarEdits() throws {
+        // An older Mac says nothing: the phone keeps waiting per change.
+        let old = try JSONDecoder().decode(AgendaBoardOrderSnapshot.self, from: Data("""
+        {"schema_version": 2, "generated_at": "2026-12-13T10:00:00Z", "rows": {}}
+        """.utf8))
+        XCTAssertNil(old.chainedScalarEdits)
+        let current = try JSONDecoder().decode(AgendaBoardOrderSnapshot.self, from: Data("""
+        {"schema_version": 2, "generated_at": "2026-12-13T10:00:00Z", "rows": {},
+         "chained_scalar_edits": true}
+        """.utf8))
+        XCTAssertEqual(current.chainedScalarEdits, true)
+        // Gaining the capability republishes the snapshot.
+        XCTAssertFalse(current.hasSameContent(as: old))
+    }
+
+    func testMutationProposalCarriesOptionalDeviceSequence() throws {
+        let legacy = try JSONDecoder().decode(AgendaMutationProposal.self, from: Data("""
+        {"schema_version": 2, "mutation_id": "m1", "device_id": "phone",
+         "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 3}
+        """.utf8))
+        XCTAssertNil(legacy.deviceSequence)
+        let sequenced = AgendaMutationProposal(
+            schemaVersion: 2, mutationID: "m2", deviceID: "phone",
+            entityID: "todo-1", operation: .scalarEdit, baseRevision: 3,
+            proposedPayload: "{}", deviceSequence: 9
+        )
+        let round = try JSONDecoder().decode(
+            AgendaMutationProposal.self,
+            from: JSONEncoder().encode(sequenced)
+        )
+        XCTAssertEqual(round.deviceSequence, 9)
+        XCTAssertNotEqual(
+            AgendaSyncContract.fingerprint(mutation: legacy),
+            AgendaSyncContract.fingerprint(mutation: AgendaMutationProposal(
+                schemaVersion: 2, mutationID: "m1", deviceID: "phone",
+                entityID: "todo-1", operation: .scalarEdit, baseRevision: 3,
+                deviceSequence: 1
+            ))
+        )
+    }
+
     func testBoardOrderCarriesTheBoardSettings() throws {
         let json = Data(#"""
         {"schema_version": 2, "generated_at": "2026-12-08T10:00:00Z", "rows": {},

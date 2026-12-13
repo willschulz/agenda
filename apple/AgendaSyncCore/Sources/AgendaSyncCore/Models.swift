@@ -415,6 +415,10 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     public let touchedTodoIDs: [String]?
     /// The rest of the board settings. Optional: older snapshots omit it.
     public let settings: AgendaBoardSettings?
+    /// Whether the Mac accepts a phone's sequenced scalar edits that build on
+    /// the same phone's unconfirmed ones. Optional: older Macs omit it, and
+    /// the phone then waits for each change to be confirmed.
+    public let chainedScalarEdits: Bool?
 
     public init(
         schemaVersion: Int = agendaContractSchemaVersion,
@@ -426,7 +430,8 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         dayOverrides: [String]? = nil,
         runningTodoIDs: [String]? = nil,
         settings: AgendaBoardSettings? = nil,
-        touchedTodoIDs: [String]? = nil
+        touchedTodoIDs: [String]? = nil,
+        chainedScalarEdits: Bool? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -438,6 +443,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         self.runningTodoIDs = runningTodoIDs
         self.touchedTodoIDs = touchedTodoIDs
         self.settings = settings
+        self.chainedScalarEdits = chainedScalarEdits
     }
 
     /// Whether two snapshots say the same thing (ignoring when each was
@@ -451,6 +457,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
             && runningTodoIDs == other.runningTodoIDs
             && touchedTodoIDs == other.touchedTodoIDs
             && settings == other.settings
+            && chainedScalarEdits == other.chainedScalarEdits
     }
 
     enum CodingKeys: String, CodingKey {
@@ -464,6 +471,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         case runningTodoIDs = "running_todo_ids"
         case touchedTodoIDs = "touched_todo_ids"
         case settings
+        case chainedScalarEdits = "chained_scalar_edits"
     }
 }
 

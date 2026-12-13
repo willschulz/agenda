@@ -17,6 +17,7 @@ from sync_contract import (
     MutationProposal,
     MutationResultRecord,
     EntityKind,
+    OwnChain,
     PriorMutation,
     evaluate_mutation,
     fingerprint_mutation,
@@ -44,7 +45,73 @@ def proposal_from_dict(payload: dict[str, Any]) -> MutationProposal:
         proposed_payload=payload.get("proposed_payload"),
         entity_kind=EntityKind(payload["entity_kind"])
         if payload.get("entity_kind") else None,
+        device_sequence=_optional_int(payload.get("device_sequence")),
     )
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int:
+        raise ValueError("device_sequence must be an integer")
+    return value
+
+
+def own_chain(
+    conn: sqlite3.Connection,
+    entity_kind: str,
+    canonical: CanonicalState,
+    mutation: MutationProposal,
+) -> OwnChain:
+    """Relate a stale scalar edit to the same device's accepted edits.
+
+    COVERS when each revision after the edit's base was produced by an
+    accepted edit from this device with a lower sequence (the phone sent
+    several changes before hearing back). SUPERSEDED when this device
+    already had a later edit to the entity accepted. Otherwise NONE, and the
+    edit is a conflict as before: something else changed the todo.
+    """
+    if (
+        entity_kind != "todo"
+        or mutation.operation is not MutationOperation.SCALAR_EDIT
+        or mutation.device_sequence is None
+        or not canonical.exists
+        or canonical.deleted
+        or not 0 <= mutation.base_revision < canonical.revision
+    ):
+        return OwnChain.NONE
+    rows = conn.execute(
+        """
+        SELECT m.device_id, m.payload_json, r.result_json
+        FROM sync_mutations m
+        JOIN sync_results r ON r.mutation_id = m.mutation_id
+        WHERE m.entity_kind = ? AND m.entity_uuid = ? AND m.operation = ?
+        """,
+        (entity_kind, mutation.entity_id, MutationOperation.SCALAR_EDIT.value),
+    ).fetchall()
+    own_revisions: set[int] = set()
+    for row in rows:
+        if row["device_id"] != mutation.device_id:
+            continue
+        try:
+            result = json.loads(row["result_json"])
+            sequence = json.loads(row["payload_json"]).get("device_sequence")
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if result.get("outcome") != ContractOutcome.ACCEPT.value:
+            continue
+        if type(sequence) is not int:
+            continue
+        if sequence > mutation.device_sequence:
+            return OwnChain.SUPERSEDED
+        if sequence < mutation.device_sequence:
+            revision = result.get("canonical_revision")
+            if type(revision) is int:
+                own_revisions.add(revision)
+    gap = range(mutation.base_revision + 1, canonical.revision + 1)
+    if all(revision in own_revisions for revision in gap):
+        return OwnChain.COVERS
+    return OwnChain.NONE
 
 
 def apply_mutation(
@@ -90,7 +157,10 @@ def apply_mutation(
         conn, entity_kind, mutation.entity_id
     )
     decision = evaluate_mutation(
-        canonical, mutation, prior_mutation=PriorMutation.NONE
+        canonical,
+        mutation,
+        prior_mutation=PriorMutation.NONE,
+        own_chain=own_chain(conn, entity_kind, canonical, mutation),
     )
 
     if decision.outcome is ContractOutcome.ACCEPT:

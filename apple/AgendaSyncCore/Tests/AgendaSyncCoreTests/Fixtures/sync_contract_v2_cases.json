@@ -146,6 +146,38 @@
       "mutation": {"schema_version": 2, "mutation_id": "m15", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 5},
       "prior_mutation": "none",
       "expected": {"outcome": "conflict", "reason": "future_revision", "next_revision": 4, "next_structure_revision": 0}
+    },
+    {
+      "name": "stale scalar edit covered by own earlier edits",
+      "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
+      "mutation": {"schema_version": 2, "mutation_id": "m16", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}", "device_sequence": 7},
+      "prior_mutation": "none",
+      "own_chain": "covers",
+      "expected": {"outcome": "accept", "reason": "accepted", "next_revision": 4, "next_structure_revision": 0}
+    },
+    {
+      "name": "stale scalar edit superseded by own later edit",
+      "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
+      "mutation": {"schema_version": 2, "mutation_id": "m17", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}", "device_sequence": 7},
+      "prior_mutation": "none",
+      "own_chain": "superseded",
+      "expected": {"outcome": "idempotent", "reason": "superseded", "next_revision": 3, "next_structure_revision": 0}
+    },
+    {
+      "name": "stale scalar edit with no own chain",
+      "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
+      "mutation": {"schema_version": 2, "mutation_id": "m18", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}", "device_sequence": 7},
+      "prior_mutation": "none",
+      "own_chain": "none",
+      "expected": {"outcome": "conflict", "reason": "stale_revision", "next_revision": 3, "next_structure_revision": 0}
+    },
+    {
+      "name": "own chain ignored without a device sequence",
+      "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
+      "mutation": {"schema_version": 2, "mutation_id": "m19", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}"},
+      "prior_mutation": "none",
+      "own_chain": "covers",
+      "expected": {"outcome": "conflict", "reason": "stale_revision", "next_revision": 3, "next_structure_revision": 0}
     }
   ],
   "deletion_cases": [
@@ -275,6 +307,11 @@
         "entity_kind": "setting"
       },
       "expected": "15098c9e922b73975f71e847e2ee5acf68b6e4713fc308ec178fff0eb52eec41"
+    },
+    {
+      "name": "device sequence is part of semantic replay identity",
+      "mutation": {"schema_version": 2, "mutation_id": "m-seq", "device_id": "phone-a", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 7, "proposed_payload": "{\"completed\":true}", "device_sequence": 12},
+      "expected": "ec8153e4ed50a300c69cc159954391db777b069a4069ac5c15be9467d4cc951f"
     }
   ],
   "result_cases": [

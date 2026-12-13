@@ -64,6 +64,8 @@ class SyncProgressTests(unittest.TestCase):
         self.assertEqual(payload["day_overrides"], ["2026-12-25"])
         # Completed todos never show as running.
         self.assertEqual(payload["running_todo_ids"], ["uuid-run"])
+        # The phone checks this before chaining edits to an unconfirmed todo.
+        self.assertIs(payload["chained_scalar_edits"], True)
 
     def test_board_order_carries_touched_todos(self):
         long_ago = "2026-01-01T00:00:00+00:00"

@@ -36,6 +36,19 @@ public enum AgendaPriorMutation: String, Codable, Sendable {
     case different
 }
 
+/// How a stale scalar edit relates to its own device's earlier edits (see
+/// sync_contract.OwnChain). A phone may send several edits to one todo before
+/// the Mac confirms any; each carries a rising `deviceSequence`, the same base
+/// revision, and every field the phone still has unconfirmed for that todo.
+public enum AgendaOwnChain: String, Codable, Sendable {
+    /// No sequence, or nothing on record explains the gap: a conflict.
+    case none
+    /// Every revision after the base came from this device's earlier edits.
+    case covers
+    /// This device already had a later edit accepted, carrying this one.
+    case superseded
+}
+
 public struct AgendaCanonicalContractState: Codable, Hashable, Sendable {
     public let schemaVersion: Int
     public let revision: Int
@@ -82,6 +95,9 @@ public struct AgendaMutationProposal: Codable, Hashable, Sendable {
     public let notePayload: String?
     public let proposedPayload: String?
     public let entityKind: AgendaContractEntityKind?
+    /// Rises with every mutation this device makes. Optional: older clients
+    /// omit it, and their stale edits stay conflicts.
+    public let deviceSequence: Int?
 
     public init(
         schemaVersion: Int,
@@ -94,7 +110,8 @@ public struct AgendaMutationProposal: Codable, Hashable, Sendable {
         noteID: String? = nil,
         notePayload: String? = nil,
         proposedPayload: String? = nil,
-        entityKind: AgendaContractEntityKind? = nil
+        entityKind: AgendaContractEntityKind? = nil,
+        deviceSequence: Int? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.mutationID = mutationID
@@ -107,6 +124,7 @@ public struct AgendaMutationProposal: Codable, Hashable, Sendable {
         self.notePayload = notePayload
         self.proposedPayload = proposedPayload
         self.entityKind = entityKind
+        self.deviceSequence = deviceSequence
     }
 
     enum CodingKeys: String, CodingKey {
@@ -121,6 +139,7 @@ public struct AgendaMutationProposal: Codable, Hashable, Sendable {
         case notePayload = "note_payload"
         case proposedPayload = "proposed_payload"
         case entityKind = "entity_kind"
+        case deviceSequence = "device_sequence"
     }
 }
 
@@ -212,6 +231,7 @@ public enum AgendaSyncContract {
                 "note_payload": mutation.notePayload,
                 "proposed_payload": mutation.proposedPayload,
                 "entity_kind": mutation.entityKind?.rawValue,
+                "device_sequence": mutation.deviceSequence.map(String.init),
             ]
         )
     }
@@ -240,7 +260,8 @@ public enum AgendaSyncContract {
     public static func evaluate(
         canonical: AgendaCanonicalContractState,
         mutation: AgendaMutationProposal,
-        priorMutation: AgendaPriorMutation = .none
+        priorMutation: AgendaPriorMutation = .none,
+        ownChain: AgendaOwnChain = .none
     ) -> AgendaContractDecision {
         if canonical.schemaVersion > agendaContractSchemaVersion {
             return quarantine("newer_canonical_schema")
@@ -324,6 +345,21 @@ public enum AgendaSyncContract {
         }
 
         if mutation.baseRevision != canonical.revision {
+            if mutation.operation == .scalarEdit, mutation.deviceSequence != nil {
+                switch ownChain {
+                case .superseded:
+                    return AgendaContractDecision(
+                        outcome: .idempotent,
+                        reason: "superseded",
+                        nextRevision: canonical.revision,
+                        nextStructureRevision: canonical.structureRevision
+                    )
+                case .covers:
+                    return accept(canonical, incrementStructure: false)
+                case .none:
+                    break
+                }
+            }
             return conflict(canonical, "stale_revision")
         }
 

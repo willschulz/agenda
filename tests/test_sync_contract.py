@@ -10,6 +10,7 @@ from sync_contract import (
     MutationOperation,
     MutationProposal,
     MutationResultRecord,
+    OwnChain,
     PriorMutation,
     canonical_semantic_fingerprint,
     evaluate_deletion_batch,
@@ -52,6 +53,7 @@ class SyncContractFixtureTests(unittest.TestCase):
                     canonical,
                     mutation,
                     prior_mutation=PriorMutation(case["prior_mutation"]),
+                    own_chain=OwnChain(case.get("own_chain", "none")),
                 )
 
                 self.assertEqual(_decision_dict(decision), case["expected"])
