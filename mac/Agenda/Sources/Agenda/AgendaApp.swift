@@ -61,6 +61,17 @@ struct AgendaApp: App {
             CommandGroup(after: .newItem) {
                 RecordMeetingCommand()
             }
+            CommandGroup(replacing: .textEditing) {
+                // The web board has its own search pane; ⌘F opens it
+                // (or refocuses it). Replacing the stock Find submenu
+                // avoids a second, always-disabled ⌘F item.
+                Button("Search Todos…") {
+                    webState.webView?.evaluateJavaScript(
+                        "typeof openAgendaSearch === 'function' && openAgendaSearch()"
+                    )
+                }
+                .keyboardShortcut("f", modifiers: .command)
+            }
             CommandGroup(after: .toolbar) {
                 Button("Reload") {
                     webState.reload()
