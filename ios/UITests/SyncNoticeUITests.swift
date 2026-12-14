@@ -13,6 +13,8 @@ final class SyncNoticeUITests: XCTestCase {
         app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
         app.launchEnvironment["AGENDA_DISABLE_CLOUDKIT"] = "1"
         app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES"]
+        // As on a phone past its first run: no Learn Agenda offer at the bottom.
+        app.launchArguments += ["-agenda.tutorial.offerDismissed", "YES"]
         if let appearance = ProcessInfo.processInfo.environment["AGENDA_UITEST_APPEARANCE"] {
             app.launchArguments += ["-AgendaAppearance", appearance]
         }
@@ -24,31 +26,60 @@ final class SyncNoticeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
     }
 
-    func testOfflineIsQuietAndClearsWhenBackOnline() {
-        launch("offline", extra: ["-AgendaPreviewReconnectAfter", "14"])
-        let offline = app.descendants(matching: .any)["agenda-offline-notice"].firstMatch
-        // Nothing waiting to send: being offline needs no message at all.
-        XCTAssertFalse(offline.exists)
+    func testOfflineIsTheHeaderButtonAlone() {
+        launch("offline", extra: ["-AgendaPreviewReconnectAfter", "16"])
+        let button = app.buttons["agenda-offline"]
+        XCTAssertTrue(button.waitForExistence(timeout: 3))
+        // No line of text in the header, and no warning.
         XCTAssertFalse(app.descendants(matching: .any)["agenda-sync-notice"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Offline.")
+        ).firstMatch.exists)
+        // The header's "…" still opens the buttons.
+        XCTAssertEqual(app.buttons["agenda-options"].label, "Show header buttons")
         shot("offline-nothing-pending")
 
-        let check = app.buttons["check-agenda-6"]
-        check.tap()
-        XCTAssertTrue(offline.waitForExistence(timeout: 6))
-        XCTAssertTrue(offline.label.hasPrefix("Offline. Changes will sync"))
+        // The first change made offline gets a brief note; its row a clock.
+        app.buttons["check-agenda-6"].tap()
+        XCTAssertTrue(app.staticTexts["Saved on this iPhone until you're back online."]
+            .waitForExistence(timeout: 3))
+        XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.exists)
+        shot("offline-first-change-note")
+        XCTAssertTrue(waitForAbsence(
+            app.staticTexts["Saved on this iPhone until you're back online."], timeout: 5
+        ))
+        XCTAssertTrue(button.exists)
         // No system error text (the sample board has a todo that mentions
         // CloudKit, so look only for a message that starts with it).
         XCTAssertFalse(app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "CloudKit")
         ).firstMatch.exists)
-        XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.exists)
         shot("offline-with-pending-change")
 
-        // Back online: the line goes; the row's clock stays until the Mac
-        // confirms.
-        XCTAssertTrue(waitForAbsence(offline, timeout: 25))
+        // Tapping the button explains.
+        button.tap()
+        let explanation = app.descendants(matching: .any)["agenda-offline-explanation"].firstMatch
+        XCTAssertTrue(explanation.waitForExistence(timeout: 3))
+        XCTAssertTrue(explanation.label.contains("1 change is saved on this iPhone"))
+        shot("offline-explained")
+        // Tap away to close it.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+        XCTAssertTrue(waitForAbsence(explanation, timeout: 3))
+
+        // Back online: the button goes; the row's clock stays until the
+        // Mac confirms.
+        XCTAssertTrue(waitForAbsence(button, timeout: 25))
         XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.exists)
         shot("back-online")
+    }
+
+    func testOfflineButtonStaysWithTheHeaderButtonsOut() {
+        launch("offline")
+        XCTAssertTrue(app.buttons["agenda-offline"].waitForExistence(timeout: 3))
+        app.buttons["agenda-options"].tap()
+        XCTAssertTrue(app.buttons["open-settings"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["agenda-offline"].isHittable)
+        shot("offline-header-open")
     }
 
     func testNotSignedInIsShownPlainly() {
@@ -56,6 +87,7 @@ final class SyncNoticeUITests: XCTestCase {
         let notice = app.descendants(matching: .any)["agenda-sync-notice"].firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 3))
         XCTAssertTrue(notice.label.hasPrefix("Not signed in to iCloud"))
+        XCTAssertFalse(app.buttons["agenda-offline"].exists)
         shot("not-signed-in")
     }
 
@@ -75,10 +107,19 @@ final class SyncNoticeUITests: XCTestCase {
         shot("service-down")
     }
 
+    func testAccountNeedsAttentionIsShown() {
+        launch("accountNeedsAttention")
+        let notice = app.descendants(matching: .any)["agenda-sync-notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 3))
+        XCTAssertTrue(notice.label.hasPrefix("iCloud needs attention"))
+        shot("account-needs-attention")
+    }
+
     func testRealFailureStaysVisible() {
         launch("failed")
-        XCTAssertTrue(app.staticTexts["CloudKit save failed: The record could not be saved."]
-            .waitForExistence(timeout: 3))
+        let notice = app.descendants(matching: .any)["agenda-sync-notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 3))
+        XCTAssertEqual(notice.label, "CloudKit save failed: The record could not be saved.")
         shot("real-failure")
     }
 

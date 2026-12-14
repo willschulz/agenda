@@ -28,6 +28,8 @@ struct ContentView: View {
     @State private var showingSearch = false
     @State private var showingUsage = false
     @State private var showingSettings = false
+    /// The offline note was shown during this time offline.
+    @State private var toldOfflineSave = false
     @ObservedObject private var tutorial = TutorialPresence.shared
     /// The window's: shaking the phone undoes the last change made here.
     @Environment(\.undoManager) private var undoManager
@@ -91,7 +93,7 @@ struct ContentView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             // Hidden during Learn Agenda: it would cover the steps' todos.
-            if let limits = sync.store.usageLimits, !limits.groups.isEmpty, !tutorial.active {
+            if paceDockShown, let limits = sync.store.usageLimits {
                 AgendaPaceDock(limits: limits)
                     .padding(.trailing, 14)
                     .padding(.bottom, 14)
@@ -112,7 +114,8 @@ struct ContentView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
                     .background(AgendaPalette.text.opacity(0.88), in: Capsule())
-                    .padding(.bottom, 64)
+                    // Clear of the usage dock in the corner when it shows.
+                    .padding(.bottom, paceDockShown ? 124 : 64)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -183,6 +186,12 @@ struct ContentView: View {
             }
         }
         #endif
+        .onChange(of: sync.store.pendingMutationCount) { old, new in
+            noteOfflineChange(from: old, to: new)
+        }
+        .onChange(of: sync.store.syncNotice) { _, notice in
+            if notice != .offline { toldOfflineSave = false }
+        }
         .onAppear(perform: connectTutorial)
         .onAppear(perform: connectUndo)
         .onChange(of: undoManager) { _, _ in connectUndo() }
@@ -192,9 +201,21 @@ struct ContentView: View {
         .environment(\.tutorialAnchorsActive, tutorial.active)
     }
 
+    private var paceDockShown: Bool {
+        sync.store.usageLimits.map { !$0.groups.isEmpty } == true && !tutorial.active
+    }
+
     private static func firstProjectKey(_ presentation: AgendaBoardPresentation) -> String {
         guard let first = presentation.sections.lazy.compactMap(\.projects.first).first else { return "" }
         return first.project.id + "\n" + first.project.name
+    }
+
+    /// The first change made while offline gets a brief note that it is
+    /// kept here; later ones only show their rows' clocks.
+    private func noteOfflineChange(from old: Int, to new: Int) {
+        guard new > old, sync.store.syncNotice == .offline, !toldOfflineSave else { return }
+        toldOfflineSave = true
+        board.showToast("Saved on this iPhone until you're back online.")
     }
 
     /// Shake to undo: the controller registers each change with the
@@ -314,6 +335,7 @@ struct AgendaTopBar: View {
     var showSettings: () -> Void = {}
 
     @State private var expanded = false
+    @State private var explainingOffline = false
 
     private enum Item: Int, CaseIterable, Identifiable {
         case record, search, usage, settings
@@ -325,8 +347,13 @@ struct AgendaTopBar: View {
             AgendaProgressDots(history: history)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .trailing) { tray }
+            if offline {
+                offlineButton
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
             moreButton
         }
+        .animation(.spring(response: 0.34, dampingFraction: 0.8), value: offline)
         .padding(.horizontal, 18)
         .padding(.top, 4)
         .padding(.bottom, 8)
@@ -435,6 +462,27 @@ struct AgendaTopBar: View {
 
     private var offline: Bool { sync.store.syncNotice == .offline }
 
+    /// Being offline is shown by this button alone, folded or not. Tapping
+    /// it says what that means; the rows' clocks show what is waiting.
+    private var offlineButton: some View {
+        Button {
+            AgendaHaptics.tap()
+            explainingOffline = true
+        } label: {
+            Image(systemName: "icloud.slash").agendaRoundButton()
+        }
+        .accessibilityLabel("Offline")
+        .accessibilityHint("Explains what happens to changes while offline")
+        .accessibilityIdentifier("agenda-offline")
+        .popover(isPresented: $explainingOffline, arrowEdge: .top) {
+            AgendaOfflineExplanation(pending: sync.store.pendingMutationCount)
+                .presentationCompactAdaptation(.popover)
+        }
+        .onChange(of: offline) { _, now in
+            if !now { explainingOffline = false }
+        }
+    }
+
     /// Offline is not trouble: changes wait, and the rows' clocks show them.
     private var syncTrouble: Bool {
         sync.store.lastError != nil
@@ -445,7 +493,8 @@ struct AgendaTopBar: View {
     /// The "…" shows sync trouble or unsent changes while the buttons are away.
     private var collapsedIcon: String {
         if syncTrouble { return "exclamationmark.icloud" }
-        if offline && sync.store.pendingMutationCount > 0 { return "icloud.slash" }
+        // Offline has its own button beside this one.
+        if offline { return "ellipsis" }
         if sync.store.pendingMutationCount > 0 { return "arrow.triangle.2.circlepath.icloud" }
         return "ellipsis"
     }
@@ -845,6 +894,10 @@ struct AgendaProjectMetrics: View {
     }
 }
 
+/// Sync problems that need the person: not signed in, storage full, a long
+/// iCloud outage, a real failure, changes stuck, deletions held. Each is a
+/// small card under the header. Being offline is not one of them: the
+/// header's offline button shows it.
 struct AgendaSyncBanner: View {
     @EnvironmentObject private var sync: MobileSyncController
     @State private var reviewingDeletions = false
@@ -852,81 +905,135 @@ struct AgendaSyncBanner: View {
     let error: String?
 
     private var notice: AgendaSyncNotice? { sync.store.syncNotice }
+    private var offline: Bool { notice == .offline }
+
+    private var problem: String? {
+        if let error { return error }
+        if let notice, notice.isProblem { return notice.message }
+        return nil
+    }
+
+    /// Stuck changes, unless being offline already explains the wait.
+    private var stalled: Int {
+        offline ? 0 : sync.store.stalledPendingMutationCount
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if let held = sync.store.heldDeletionBatch {
-                HStack(spacing: 8) {
-                    Text(
-                        "The Mac deleted \(held.projectCount + held.todoCount) "
+        cards
+            .sheet(isPresented: $reviewingDeletions) {
+                if let held = sync.store.heldDeletionBatch {
+                    AgendaHeldDeletionReview(
+                        fingerprint: held.fingerprint,
+                        items: sync.store.heldDeletionItems(),
+                        apply: { sync.approveHeldDeletions(fingerprint: $0) }
+                    )
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var cards: some View {
+        let held = sync.store.heldDeletionBatch
+        if held != nil || problem != nil || stalled > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                if let held {
+                    AgendaSyncProblemCard(
+                        text: "The Mac deleted \(held.projectCount + held.todoCount) "
                             + "item\(held.projectCount + held.todoCount == 1 ? "" : "s")"
-                            + " while this device was away."
+                            + " while this device was away.",
+                        systemImage: "trash",
+                        action: ("Review", { reviewingDeletions = true })
                     )
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    Button("Review") {
-                        reviewingDeletions = true
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .buttonStyle(.bordered)
+                } else if let problem {
+                    AgendaSyncProblemCard(text: problem, systemImage: "exclamationmark.icloud")
+                        .accessibilityIdentifier("agenda-sync-notice")
                 }
-            } else if let error {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-            } else if let notice, notice.isProblem {
-                Text(notice.message)
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    .accessibilityIdentifier("agenda-sync-notice")
-            }
-            if notice == .offline, sync.store.pendingMutationCount > 0 {
-                // Offline is normal: the rows' clocks already mark what
-                // hasn't reached the Mac. One quiet line says why.
-                Label(AgendaSyncNotice.offline.message, systemImage: "icloud.slash")
-                    .font(.caption2)
-                    .foregroundStyle(AgendaPalette.muted)
-                    .labelStyle(AgendaQuietNoticeLabelStyle())
-                    .accessibilityIdentifier("agenda-offline-notice")
-            } else if sync.store.stalledPendingMutationCount > 0 {
-                HStack(spacing: 8) {
-                    Text(
-                        "\(sync.store.stalledPendingMutationCount) change"
-                            + (sync.store.stalledPendingMutationCount == 1
-                                ? " has" : "s have")
-                            + " not reached the Mac."
+                if stalled > 0 {
+                    AgendaSyncProblemCard(
+                        text: "\(stalled) change" + (stalled == 1 ? " has" : "s have")
+                            + " not reached the Mac.",
+                        systemImage: "clock.badge.exclamationmark",
+                        action: ("Retry now", { sync.syncNow() })
                     )
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    Button("Retry now") {
-                        sync.syncNow()
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .buttonStyle(.bordered)
                 }
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $reviewingDeletions) {
-            if let held = sync.store.heldDeletionBatch {
-                AgendaHeldDeletionReview(
-                    fingerprint: held.fingerprint,
-                    items: sync.store.heldDeletionItems(),
-                    apply: { sync.approveHeldDeletions(fingerprint: $0) }
-                )
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 12)
         }
     }
 }
 
-/// Icon and text read as one line (the icon is decoration).
-private struct AgendaQuietNoticeLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
-            configuration.icon.accessibilityHidden(true)
-            configuration.title
+/// One sync problem: an orange icon and plain text on a faint orange card,
+/// with a button when there is something to do about it.
+private struct AgendaSyncProblemCard: View {
+    let text: String
+    let systemImage: String
+    var action: (String, () -> Void)?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(AgendaPalette.flagged)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(AgendaPalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let action {
+                Button(action.0, action: action.1)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(AgendaPalette.flagged)
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            AgendaPalette.flaggedBackground,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(AgendaPalette.flagged.opacity(0.28), lineWidth: 1)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What the offline button says: one sentence, and how much is waiting.
+struct AgendaOfflineExplanation: View {
+    let pending: Int
+
+    static func detail(pending: Int) -> String {
+        switch pending {
+        case 0:
+            return "Changes you make stay on this iPhone and sync when you're back online."
+        case 1:
+            return "1 change is saved on this iPhone and will sync when you're back online."
+        default:
+            return "\(pending) changes are saved on this iPhone and will sync when you're back online."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Offline")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AgendaPalette.text)
+            Text(Self.detail(pending: pending))
+                .font(.footnote)
+                .foregroundStyle(AgendaPalette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 236, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .presentationBackground(AgendaPalette.elevated)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("agenda-offline-explanation")
     }
 }
 

@@ -61,6 +61,12 @@ final class SyncNoticeTests: XCTestCase {
         XCTAssertEqual(store.syncNotice, .serviceDown)
     }
 
+    func testOfflineExplanationCountsWhatIsWaiting() {
+        XCTAssertTrue(AgendaOfflineExplanation.detail(pending: 0).hasPrefix("Changes you make stay"))
+        XCTAssertTrue(AgendaOfflineExplanation.detail(pending: 1).hasPrefix("1 change is saved"))
+        XCTAssertTrue(AgendaOfflineExplanation.detail(pending: 3).hasPrefix("3 changes are saved"))
+    }
+
     func testStatusTextNamesTheCondition() {
         XCTAssertTrue(MobileSyncController.statusText(for: .offline).hasPrefix("Offline"))
         XCTAssertTrue(MobileSyncController.statusText(for: .notSignedIn).hasPrefix("Not signed in"))
