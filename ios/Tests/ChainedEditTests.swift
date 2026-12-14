@@ -171,11 +171,15 @@ final class ChainedEditTests: XCTestCase {
         XCTAssertTrue(store.statusLockedTodoIDs.contains(todoID))
     }
 
-    func testNewTodoStillWaitsForTheMac() async throws {
+    func testNewTodoTakesChangesWithoutWaiting() async throws {
+        // Its changes wait on the phone until the Mac has added it
+        // (HeldEditTests), so the row itself doesn't wait.
         let store = try await seededStore(chained: true)
         let record = try store.makeCreateTodoMutation(projectID: "project-0", text: "New")
         let created = try mutation(record)
-        XCTAssertTrue(store.statusLockedTodoIDs.contains(created.entityID))
+        XCTAssertFalse(store.statusLockedTodoIDs.contains(created.entityID))
+        XCTAssertTrue(store.pendingTodoIDs.contains(created.entityID))
+        XCTAssertTrue(store.holdsEdits(todoID: created.entityID))
     }
 
     // MARK: Helpers

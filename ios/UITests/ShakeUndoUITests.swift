@@ -40,6 +40,32 @@ final class ShakeUndoUITests: XCTestCase {
         XCTAssertTrue(waitForAbsence(app.staticTexts["Write the release notes"]))
     }
 
+    func testARestoredTodoStartsWithoutWaiting() {
+        delete("Write the release notes")
+        XCTAssertTrue(waitForAbsence(app.staticTexts["Write the release notes"]))
+        shake()
+        undoButton().tap()
+        XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 3))
+        // The Mac hasn't brought it back (none answers in preview), yet it
+        // starts and finishes at once.
+        let check = app.buttons["check-agenda-6"]
+        XCTAssertTrue(check.waitForExistence(timeout: 3))
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Complete"))
+        XCTAssertFalse(app.staticTexts["Waiting for your Mac to confirm the last change"].exists)
+        shot("restored-then-started")
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Reopen"))
+        XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.exists)
+        // Shaking again undoes the completion, not the restore.
+        shake()
+        let undo = undoButton()
+        XCTAssertTrue(app.alerts.firstMatch.label.contains("Complete"), app.alerts.firstMatch.label)
+        undo.tap()
+        XCTAssertTrue(waitForLabel(check, "Complete"))
+        shot("restored-undo-complete")
+    }
+
     func testShakeUndoesADeleteWithSubItems() {
         app.buttons["subitems-agenda-2"].tap()
         XCTAssertTrue(app.staticTexts["Conflict and deletion safety"].waitForExistence(timeout: 2))

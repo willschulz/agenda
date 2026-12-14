@@ -235,8 +235,9 @@ struct AgendaTodoRowView: View {
         }
     }
 
-    /// A todo held by a pending create, move or delete (or any pending
-    /// change, with a Mac too old to chain edits) waits for the Mac.
+    /// A todo held by a pending move or delete (or any pending change,
+    /// a new todo's included, with a Mac too old to chain edits) waits for
+    /// the Mac.
     private func explainPending() {
         board.showToast(
             context.pendingCreate

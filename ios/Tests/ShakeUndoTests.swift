@@ -20,7 +20,11 @@ final class ShakeUndoTests: XCTestCase {
         XCTAssertTrue(try store.requestRestore(todoID: "root"))
         XCTAssertEqual(visible(store), ["child", "other", "root"])
         XCTAssertTrue(store.pendingTodoIDs.isSuperset(of: ["root", "child"]))
+        // This board's Mac can't chain edits, so they wait; with one that
+        // can, they take changes at once (HeldEditTests).
         XCTAssertTrue(store.statusLockedTodoIDs.isSuperset(of: ["root", "child"]))
+        XCTAssertTrue(store.holdsEdits(todoID: "root"))
+        XCTAssertTrue(store.holdsEdits(todoID: "child"))
         // The queued delete can't be recalled: nothing goes out until the
         // Mac has deleted it.
         XCTAssertTrue(store.advanceRestores().isEmpty)

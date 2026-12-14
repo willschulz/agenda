@@ -238,12 +238,13 @@ final class MobileSyncController: ObservableObject {
         try await fetchBoardOrder()
         await fetchUsage()
         try await fetchPendingResults()
-        sendRestores()
         if let rejection {
             markPaused(reason: rejection.reason)
         } else {
             markSynced()
         }
+        // After marking the check done, so a refusal it reports stays shown.
+        sendQueuedChanges()
     }
 
     func approveHeldDeletions(fingerprint: String) {
@@ -453,8 +454,8 @@ final class MobileSyncController: ObservableObject {
         updateTodo(todoID: todoID, fields: ["text": text], statusText: "Saving edit…")
     }
 
-    /// A text edit. One to a todo whose create is still pending replaces
-    /// that create instead.
+    /// A text edit. One to a todo whose create hasn't gone out yet
+    /// replaces that create instead.
     @discardableResult
     private func submitText(todoID: String, text: String) -> Bool {
         do {
@@ -472,12 +473,34 @@ final class MobileSyncController: ObservableObject {
             status = "Edit could not be queued: \(error.localizedDescription)"
             return false
         }
-        return submit(statusText: "Saving edit…") {
+        return submitFields(todoID: todoID, fields: ["text": text], statusText: "Saving edit…") {
             try self.store.makeEditTodoMutation(todoID: todoID, text: text)
         }
     }
 
     func saveTodo(todoID: String, values: AgendaTodoEditValues) {
+        if store.holdsEdits(todoID: todoID) {
+            // The text can still go in a create that hasn't gone out; the
+            // rest waits for the Mac to have the todo.
+            var fields = MobileAgendaStore.todoUpdateFields(values)
+            do {
+                if let replacement = try store.replacePendingCreateText(
+                    todoID: todoID,
+                    text: values.text
+                ) {
+                    submitReplacement(
+                        statusText: "Updating offline create…",
+                        replacement: replacement
+                    )
+                    fields["text"] = nil
+                }
+            } catch {
+                status = "Edit could not be queued: \(error.localizedDescription)"
+                return
+            }
+            hold(todoID: todoID, fields: fields)
+            return
+        }
         do {
             if let replacement = try store.replacePendingCreateText(
                 todoID: todoID,
@@ -515,7 +538,7 @@ final class MobileSyncController: ObservableObject {
         if fields.count == 1, let text = fields["text"] as? String {
             sent = submitText(todoID: todoID, text: text)
         } else {
-            sent = submit(statusText: statusText) {
+            sent = submitFields(todoID: todoID, fields: fields, statusText: statusText) {
                 try self.store.makeScalarPatchMutation(
                     todoID: todoID,
                     fields: fields
@@ -550,7 +573,11 @@ final class MobileSyncController: ObservableObject {
 
     func setCompleted(todoID: String, completed: Bool) {
         let before = store.todos.first { $0.id == todoID }
-        let sent = submit(statusText: completed ? "Completing todo…" : "Reopening todo…") {
+        let sent = submitFields(
+            todoID: todoID,
+            fields: ["completed": completed],
+            statusText: completed ? "Completing todo…" : "Reopening todo…"
+        ) {
             try self.store.makeCompletionMutation(
                 todoID: todoID,
                 completed: completed
@@ -637,7 +664,7 @@ final class MobileSyncController: ObservableObject {
         }) { target in
             target.deleteTodo(todoID: todoID, undoName: undoName)
         }
-        sendRestores()
+        sendQueuedChanges()
     }
 
     // MARK: Undo
@@ -656,7 +683,7 @@ final class MobileSyncController: ObservableObject {
         )
         let textOnly = Set(inverse.keys) == ["text"]
         registerUndo(name: name, waitMessage: { [weak self] in
-            self?.waitMessage(todoIDs: [todoID], textOnly: textOnly)
+            self?.waitMessage(todoIDs: [todoID], textOnly: textOnly, fieldsOnly: true)
         }) { target in
             target.updateTodo(
                 todoID: todoID, fields: inverse, statusText: "Undoing…", undoName: name
@@ -722,12 +749,18 @@ final class MobileSyncController: ObservableObject {
     }
 
     /// Why an undo touching these todos has to wait, or nil if it can run.
-    private func waitMessage(todoIDs: Set<String>, textOnly: Bool) -> String? {
+    /// Changing fields of a todo coming back from an undone delete needn't
+    /// wait (the change is held until the Mac has it); moving it must.
+    private func waitMessage(
+        todoIDs: Set<String>,
+        textOnly: Bool,
+        fieldsOnly: Bool = false
+    ) -> String? {
         for id in todoIDs {
             guard store.todos.contains(where: { $0.id == id }) else {
                 return "Can’t undo: that todo is no longer on the board"
             }
-            if store.hasRestoreIntent(todoID: id) {
+            if !fieldsOnly, store.hasRestoreIntent(todoID: id) {
                 return "Can’t undo yet: waiting for your Mac to bring the todo back"
             }
             if textOnly, store.hasPendingCreate(todoID: id) { continue }
@@ -767,9 +800,15 @@ final class MobileSyncController: ObservableObject {
         undoManager.setActionName(name)
     }
 
-    /// Send the resurrects undone deletes are ready for.
-    func sendRestores() {
-        let records = store.advanceRestores()
+    /// Send the resurrects undone deletes are ready for, and the changes
+    /// held for todos the Mac now has. A refusal found on the way is also
+    /// shown as a toast.
+    func sendQueuedChanges() {
+        let errorBefore = store.lastError
+        let records = store.advanceRestores() + store.releaseHeldEdits()
+        if let error = store.lastError, error != errorBefore {
+            notice?(error)
+        }
         guard !records.isEmpty else { return }
         Task {
             guard let engine else {
@@ -795,6 +834,37 @@ final class MobileSyncController: ObservableObject {
         submit(statusText: "Retrying against the latest Mac value…") {
             try self.store.retryConflict(conflictID: conflictID)
         }
+    }
+
+    /// Queue a change to some of a todo's fields: sent now, or, while the
+    /// Mac hasn't added the todo (or brought it back) yet, shown at once and
+    /// held on the phone until it has. Returns whether it was taken.
+    @discardableResult
+    private func submitFields(
+        todoID: String,
+        fields: [String: Any],
+        statusText: String,
+        makeRecord: @escaping @MainActor () throws -> CKRecord
+    ) -> Bool {
+        if store.holdsEdits(todoID: todoID) {
+            return hold(todoID: todoID, fields: fields)
+        }
+        return submit(statusText: statusText, makeRecord: makeRecord)
+    }
+
+    @discardableResult
+    private func hold(todoID: String, fields: [String: Any]) -> Bool {
+        guard !fields.isEmpty else { return true }
+        do {
+            try store.holdEdit(todoID: todoID, fields: fields)
+        } catch {
+            status = "Edit could not be queued: \(error.localizedDescription)"
+            return false
+        }
+        status = "Saved — goes to your Mac once it has the todo"
+        // The Mac may have it by now: send at once if so.
+        sendQueuedChanges()
+        return true
     }
 
     /// Queue one change and send it. Returns whether it was queued.

@@ -1238,5 +1238,154 @@ class FieldLevelConflictTests(unittest.TestCase):
         self.assertEqual(deleted["reason"], "stale_revision")
 
 
+class HeldPhoneEditTests(unittest.TestCase):
+    """Changes the phone made to a todo before the Mac had it: one it added,
+    or one it brought back with shake to undo (Agenda todo 2634).
+
+    The phone holds them until the Mac has confirmed the create or
+    resurrect, then sends one merged, sequenced scalar edit against the
+    revision the Mac confirmed (ios HeldEditTests builds these mutations).
+    Whatever order the rest arrives in, the Mac ends where the phone shows,
+    with no conflicts.
+    """
+
+    setUp = SyncRecoveryScratchTests.setUp
+    tearDown = SyncRecoveryScratchTests.tearDown
+    apply = SyncRecoveryScratchTests.apply
+    seed_structure_todos = SyncRecoveryScratchTests.seed_structure_todos
+
+    START = {"in_progress": True, "flagged": False, "awaiting_review": False}
+    COMPLETE = {
+        "completed": True, "in_progress": False, "flagged": False,
+        "awaiting_review": False,
+    }
+
+    def mutation(self, mutation_id, entity_id, operation, base, payload=None, sequence=None):
+        return MutationProposal(
+            schema_version=2,
+            mutation_id=mutation_id,
+            device_id="phone",
+            entity_id=entity_id,
+            operation=operation,
+            base_revision=base,
+            proposed_payload=json.dumps(payload, sort_keys=True)
+            if payload is not None else None,
+            entity_kind=EntityKind.TODO,
+            device_sequence=sequence,
+        )
+
+    def create(self, mutation_id="create", entity_id="new-todo"):
+        return self.mutation(
+            mutation_id, entity_id, MutationOperation.CREATE, 0,
+            {"project_stable_id": "project-1", "text": "New"},
+        )
+
+    def edit(self, mutation_id, entity_id, base, payload, sequence):
+        return self.mutation(
+            mutation_id, entity_id, MutationOperation.SCALAR_EDIT, base, payload, sequence
+        )
+
+    def row(self, stable_id):
+        return self.conn.execute(
+            "SELECT text, completed, in_progress, flagged, awaiting_review, "
+            "sync_revision FROM todos WHERE stable_uuid = ?",
+            (stable_id,),
+        ).fetchone()
+
+    def conflicts(self):
+        return self.conn.execute("SELECT COUNT(*) FROM sync_conflicts").fetchone()[0]
+
+    def test_an_edit_ahead_of_its_create_is_refused(self):
+        """Why the phone holds: CloudKit may deliver an edit before the
+        create, and the Mac refuses an edit to a todo it doesn't have."""
+        early = self.apply(self.edit("early", "new-todo", 0, self.START, 1))
+        self.assertEqual(early["outcome"], "conflict")
+        self.assertEqual(early["reason"], "entity_missing")
+
+    def test_new_todo_started_and_completed_before_the_mac_added_it(self):
+        created = self.apply(self.create())
+        self.assertEqual(created["outcome"], "accept")
+        self.assertEqual(created["canonical_revision"], 0)
+        # Start then complete, held and merged into one edit.
+        held = self.apply(self.edit("held", "new-todo", 0, self.COMPLETE, 1))
+        self.assertEqual(held["outcome"], "accept")
+        row = self.row("new-todo")
+        self.assertEqual(
+            (row["completed"], row["in_progress"], row["flagged"]), (1, 0, 0)
+        )
+        self.assertEqual(self.conflicts(), 0)
+
+    def test_released_edit_and_a_later_one_land_in_either_order(self):
+        for first_released in (True, False):
+            with self.subTest(first_released=first_released):
+                self.tearDown()
+                self.setUp()
+                self.apply(self.create())
+                released = self.edit("released", "new-todo", 0, self.START, 1)
+                later = self.edit("later", "new-todo", 0, self.COMPLETE, 2)
+                for mutation in (
+                    (released, later) if first_released else (later, released)
+                ):
+                    outcome = self.apply(mutation)["outcome"]
+                    self.assertIn(outcome, ("accept", "idempotent"))
+                row = self.row("new-todo")
+                self.assertEqual((row["completed"], row["in_progress"]), (1, 0))
+                self.assertEqual(self.conflicts(), 0)
+
+    def test_an_edit_ahead_of_its_resurrect_is_refused(self):
+        revision = self.row("todo-1")["sync_revision"]
+        self.apply(self.mutation("delete", "todo-1", MutationOperation.DELETE, revision))
+        early = self.apply(self.edit("early", "todo-1", revision + 1, self.START, 1))
+        self.assertEqual(early["outcome"], "conflict")
+        self.assertEqual(early["reason"], "entity_deleted")
+
+    def test_restored_tree_with_held_edits_in_every_allowed_order(self):
+        """Delete a todo with a sub-item, undo, start the todo and complete
+        the sub-item before the Mac has them back. The phone sends the root's
+        resurrect; once it's back, the sub-item's resurrect and the root's
+        held edit (either order); once the sub-item is back, its edit."""
+        self.seed_structure_todos()
+        root_revision = self.row("todo-1")["sync_revision"]
+        child_revision = self.row("todo-3")["sync_revision"]
+
+        def plan():
+            return {
+                "delete": self.mutation(
+                    "delete", "todo-1", MutationOperation.DELETE, root_revision
+                ),
+                "root back": self.mutation(
+                    "root-back", "todo-1", MutationOperation.RESURRECT, root_revision + 1
+                ),
+                "child back": self.mutation(
+                    "child-back", "todo-3", MutationOperation.RESURRECT, child_revision + 1
+                ),
+                "root edit": self.edit(
+                    "root-edit", "todo-1", root_revision + 2, self.START, 1
+                ),
+                "child edit": self.edit(
+                    "child-edit", "todo-3", child_revision + 2, self.COMPLETE, 2
+                ),
+            }
+
+        orders = [
+            ["child back", "root edit", "child edit"],
+            ["root edit", "child back", "child edit"],
+            ["child back", "child edit", "root edit"],
+        ]
+        for order in orders:
+            with self.subTest(order=order):
+                self.tearDown()
+                self.setUp()
+                self.seed_structure_todos()
+                mutations = plan()
+                for name in ["delete", "root back", *order]:
+                    result = self.apply(mutations[name])
+                    self.assertEqual(result["outcome"], "accept", (name, result))
+                root, child = self.row("todo-1"), self.row("todo-3")
+                self.assertEqual((root["in_progress"], root["completed"]), (1, 0))
+                self.assertEqual((child["completed"], child["in_progress"]), (1, 0))
+                self.assertEqual(self.conflicts(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

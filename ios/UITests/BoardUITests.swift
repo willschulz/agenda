@@ -45,6 +45,31 @@ final class BoardUITests: XCTestCase {
         XCTAssertTrue(waitForLabel(check, "Start working"))
     }
 
+    func testNewTodoStartsAndCompletesWithoutWaiting() {
+        // Added with no Mac to answer (as if it were asleep or away): it
+        // can be started and finished at once, and keeps its clock.
+        let field = app.textFields["add-todo-Agenda"]
+        field.tap()
+        field.typeText("Buy stamps\n")
+        XCTAssertTrue(app.staticTexts["Buy stamps"].waitForExistence(timeout: 3))
+        let check = app.buttons.matching(
+            NSPredicate(format: "identifier MATCHES 'check-[0-9a-f]{8}-.*'")
+        ).firstMatch
+        XCTAssertTrue(check.waitForExistence(timeout: 3))
+        XCTAssertEqual(check.label, "Start working")
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Complete"))
+        shot("new-todo-started")
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Reopen"))
+        shot("new-todo-completed")
+        XCTAssertFalse(app.staticTexts["New todo — waiting for your Mac to add it"].exists)
+        XCTAssertFalse(app.staticTexts["Waiting for your Mac to confirm the last change"].exists)
+        XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.exists)
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Start working"))
+    }
+
     func testOlderMacStillTakesOneChangeAtATime() {
         app.terminate()
         app.launchArguments += ["-AgendaPreviewOldMac", "YES"]

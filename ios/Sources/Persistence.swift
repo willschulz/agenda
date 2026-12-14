@@ -176,9 +176,11 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     private var syncIssues = AgendaSyncIssueTracker()
     @Published private(set) var pendingTodoIDs = Set<String>()
     @Published private(set) var pendingCreateTodoIDs = Set<String>()
-    /// Todos that can't take another edit until the Mac answers: new ones
-    /// it hasn't added yet, ones in a pending move or delete, and, with a Mac
-    /// that can't chain edits, any todo with a change still pending.
+    /// Todos that can't take another edit until the Mac answers: ones in a
+    /// pending move or delete and, with a Mac that can't chain edits, any
+    /// todo with a change still pending (a new todo included). A new todo,
+    /// or one coming back from an undone delete, takes edits at once: they
+    /// wait on the phone until the Mac has the todo (`holdEdit`).
     @Published private(set) var statusLockedTodoIDs = Set<String>()
     /// The Mac accepts sequenced edits that build on this phone's own
     /// unconfirmed ones, so a todo can take several changes in a row.
@@ -220,9 +222,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     private var tombstoneRevisions: [String: Int] = [:]
     static let pendingStallInterval: TimeInterval = 120
 
-    init(inMemory: Bool = false) {
+    /// `storeURL` is for tests that reopen a store, as a relaunch does.
+    init(inMemory: Bool = false, storeURL: URL? = nil) {
         do {
-            let configuration = ModelConfiguration(
+            let configuration = storeURL.map {
+                ModelConfiguration("AgendaOffline", url: $0, cloudKitDatabase: .none)
+            } ?? ModelConfiguration(
                 "AgendaOffline",
                 isStoredInMemoryOnly: inMemory,
                 cloudKitDatabase: .none
@@ -930,6 +935,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             key: "pending-records",
             value: try JSONEncoder().encode(archived)
         )
+        try dropHeldText(todoID: prior.entityID)
         try context.save()
         reloadPublishedValues()
         return (newRecord, oldRecord.recordID)
@@ -1047,7 +1053,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             entityID: todoID,
             operation: .scalarEdit,
             baseRevision: try todoRevision(todoID),
-            proposedPayload: canonicalJSON([
+            proposedPayload: canonicalJSON(Self.todoUpdateFields(values))
+        )
+    }
+
+    /// Every field the details sheet saves.
+    static func todoUpdateFields(_ values: AgendaTodoEditValues) -> [String: Any] {
+        [
                 "text": values.text.trimmingCharacters(
                     in: .whitespacesAndNewlines
                 ),
@@ -1064,8 +1076,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     values.owner.split(whereSeparator: \.isWhitespace)
                         .joined(separator: " ").prefix(60)
                 ),
-            ])
-        )
+        ]
     }
 
     func makeStructureMutation(
@@ -2181,12 +2192,14 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 $0.entityKind == .todo && $0.operation == .create
             }.map(\.entityID)
         )
-        // Todos held by something other than their own scalar edits: a
-        // create, a delete, or a move. Those still wait for the Mac.
-        var nextHeldTodoIDs = nextPendingCreateTodoIDs
+        // Todos held by a delete or a move: those still wait for the Mac.
+        // A create or an undone delete doesn't: edits to the todo wait on
+        // the phone until the Mac has it (`holdEdit`).
+        var nextHeldTodoIDs = Set<String>()
         for mutation in pending
         where (mutation.entityKind == .todo || mutation.entityKind == nil)
-            && mutation.operation != .scalarEdit {
+            && mutation.operation == .delete
+            && !restoring.contains(mutation.entityID) {
             nextHeldTodoIDs.insert(mutation.entityID)
         }
         // Oldest first, so the newest of a todo's chained edits shows.
@@ -2283,47 +2296,26 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                       let index = visibleTodos.firstIndex(where: {
                           $0.id == mutation.entityID
                       }) {
-                let current = visibleTodos[index]
-                let completed = payload["completed"] as? Bool
-                    ?? current.completed
-                let inProgress = completed
-                    ? false
-                    : (payload["in_progress"] as? Bool ?? current.inProgress)
-                let flagged = completed
-                    ? false
-                    : (payload["flagged"] as? Bool ?? current.flagged)
-                let awaitingReview = completed
-                    ? false
-                    : (payload["awaiting_review"] as? Bool
-                        ?? current.awaitingReview)
-                visibleTodos[index] = TodoViewValue(
-                    id: current.id,
-                    projectID: current.projectID,
-                    parentID: current.parentID,
-                    text: payload["text"] as? String ?? current.text,
-                    isBlocker: payload["is_blocker"] as? Bool
-                        ?? current.isBlocker,
-                    forLater: payload["for_later"] as? Bool
-                        ?? current.forLater,
-                    inProgress: inProgress,
-                    flagged: flagged,
-                    awaitingReview: awaitingReview,
-                    displayOrder: current.displayOrder,
-                    completed: completed,
-                    effort: payload.keys.contains("effort")
-                        ? payload["effort"] as? Int : current.effort,
-                    deadline: payload.keys.contains("deadline")
-                        ? payload["deadline"] as? String : current.deadline,
-                    completedAt: completed == current.completed
-                        ? current.completedAt : nil,
-                    notes: current.notes,
-                    owner: payload["owner"] as? String ?? current.owner,
-                    brief: current.brief
+                visibleTodos[index] = Self.applyingScalarFields(
+                    payload, to: visibleTodos[index]
                 )
             }
         }
+        // Edits waiting on the phone for the Mac to add the todo (or bring
+        // it back) show over everything else.
+        for edit in heldEdits() {
+            guard
+                let index = visibleTodos.firstIndex(where: { $0.id == edit.todoID }),
+                let raw = edit.payload.data(using: .utf8),
+                let payload = try? JSONSerialization.jsonObject(with: raw)
+                    as? [String: Any]
+            else { continue }
+            visibleTodos[index] = Self.applyingScalarFields(
+                payload, to: visibleTodos[index]
+            )
+            nextPendingTodoIDs.insert(edit.todoID)
+        }
         nextPendingTodoIDs.formUnion(restoring)
-        nextHeldTodoIDs.formUnion(restoring)
         if projects != nextProjects {
             projects = nextProjects
         }
@@ -2338,7 +2330,6 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         }
         let nextLocked = chainedEditsSupported
             ? nextHeldTodoIDs.intersection(nextPendingTodoIDs)
-                .union(nextPendingCreateTodoIDs)
             : nextPendingTodoIDs.union(nextPendingCreateTodoIDs)
         if statusLockedTodoIDs != nextLocked {
             statusLockedTodoIDs = nextLocked
@@ -2356,6 +2347,50 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             todos = visibleTodos
         }
         reloadConflicts()
+    }
+
+    /// The todo as it shows with these scalar fields applied (completing
+    /// clears in progress, flagged and needs review, as on the Mac).
+    static func applyingScalarFields(
+        _ payload: [String: Any],
+        to current: TodoViewValue
+    ) -> TodoViewValue {
+        let completed = payload["completed"] as? Bool
+            ?? current.completed
+        let inProgress = completed
+            ? false
+            : (payload["in_progress"] as? Bool ?? current.inProgress)
+        let flagged = completed
+            ? false
+            : (payload["flagged"] as? Bool ?? current.flagged)
+        let awaitingReview = completed
+            ? false
+            : (payload["awaiting_review"] as? Bool
+                ?? current.awaitingReview)
+        return TodoViewValue(
+            id: current.id,
+            projectID: current.projectID,
+            parentID: current.parentID,
+            text: payload["text"] as? String ?? current.text,
+            isBlocker: payload["is_blocker"] as? Bool
+                ?? current.isBlocker,
+            forLater: payload["for_later"] as? Bool
+                ?? current.forLater,
+            inProgress: inProgress,
+            flagged: flagged,
+            awaitingReview: awaitingReview,
+            displayOrder: current.displayOrder,
+            completed: completed,
+            effort: payload.keys.contains("effort")
+                ? payload["effort"] as? Int : current.effort,
+            deadline: payload.keys.contains("deadline")
+                ? payload["deadline"] as? String : current.deadline,
+            completedAt: completed == current.completed
+                ? current.completedAt : nil,
+            notes: current.notes,
+            owner: payload["owner"] as? String ?? current.owner,
+            brief: current.brief
+        )
     }
 
     private func reloadConflicts() {
@@ -2636,6 +2671,8 @@ extension MobileAgendaStore {
               intent.sentIDs.isEmpty
         else { return false }
         deleteMetadata(key: Self.restoreIntentPrefix + intent.rootID)
+        // The delete stands, so changes made since the undo go with it.
+        dropHeldEdits(todoIDs: intent.todoIDs)
         try? context.save()
         reloadPublishedValues()
         return true
@@ -2673,6 +2710,8 @@ extension MobileAgendaStore {
                 lastError = "Couldn't bring back "
                     + (text.map { "“\($0)”" } ?? "a deleted todo")
                     + ": the Mac said \(failed.reason.replacingOccurrences(of: "_", with: " "))."
+                    + (dropHeldEdits(todoIDs: intent.todoIDs)
+                        ? " The changes you made to it here weren't kept." : "")
                 for id in intent.sentIDs {
                     for mutationID in conflictedResurrectIDs(todoID: id) {
                         deleteMetadata(key: "conflict-proposal-\(mutationID)")
@@ -2821,6 +2860,192 @@ extension MobileAgendaStore {
     }
 }
 
+// MARK: Edits held until the Mac has the todo
+
+/// Changes to a todo the Mac hasn't added yet (a create still pending) or
+/// hasn't brought back yet (an undone delete). A scalar edit sent now could
+/// reach the Mac before the create or resurrect does (CloudKit doesn't keep
+/// order), and the Mac refuses an edit to a todo it doesn't have. So the
+/// phone shows the change at once and keeps it here, merged into one set of
+/// fields per todo and stored so it survives a relaunch, until the Mac has
+/// the todo; then one ordinary scalar edit goes out against the revision
+/// the Mac confirmed (`releaseHeldEdits`).
+struct AgendaHeldEdit: Codable, Equatable {
+    let todoID: String
+    /// Every held field, as a scalar-edit payload (canonical JSON).
+    var payload: String
+    let heldAt: Date
+}
+
+extension MobileAgendaStore {
+    static let heldEditPrefix = "held-edit-"
+
+    func heldEdits() -> [AgendaHeldEdit] {
+        let prefix = Self.heldEditPrefix
+        return ((try? context.fetch(FetchDescriptor<SyncMetadata>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        ))) ?? [])
+            .compactMap { try? JSONDecoder().decode(AgendaHeldEdit.self, from: $0.value) }
+            .sorted { $0.heldAt < $1.heldAt }
+    }
+
+    private func heldEdit(todoID: String) -> AgendaHeldEdit? {
+        metadataValue(key: Self.heldEditPrefix + todoID)
+            .flatMap { try? JSONDecoder().decode(AgendaHeldEdit.self, from: $0) }
+    }
+
+    /// Whether a change to this todo has to wait on the phone: the Mac
+    /// hasn't added it or brought it back yet, or earlier changes to it are
+    /// already waiting (so they all go out together, in order).
+    func holdsEdits(todoID: String) -> Bool {
+        if heldEdit(todoID: todoID) != nil { return true }
+        let pending = pendingMutations()
+        if pending.contains(where: {
+            $0.entityID == todoID && ($0.operation == .create || $0.operation == .resurrect)
+        }) {
+            return true
+        }
+        return restoreUnderway(todoID: todoID, pending: pending)
+    }
+
+    /// Coming back from an undone delete and not live on the Mac yet: the
+    /// delete is still queued (it reaches the Mac first and takes the
+    /// subtree with it), or the Mac hasn't restored the todo.
+    private func restoreUnderway(
+        todoID: String,
+        pending: [AgendaMutationProposal]
+    ) -> Bool {
+        guard let intent = restoreIntents().first(where: { $0.todoIDs.contains(todoID) })
+        else { return false }
+        if !isLiveOnMac(todoID: todoID) { return true }
+        return pending.contains {
+            $0.operation == .delete
+                && ($0.entityID == intent.rootID || intent.todoIDs.contains($0.entityID))
+        }
+    }
+
+    /// Keep a change to a todo the Mac doesn't have yet. Shown at once;
+    /// sent by `releaseHeldEdits` once the Mac has the todo.
+    func holdEdit(todoID: String, fields: [String: Any]) throws {
+        var fields = fields
+        if let text = fields["text"] as? String {
+            fields["text"] = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let prior = heldEdit(todoID: todoID)
+        let merged = Self.mergedScalarFields([prior?.payload, try canonicalJSON(fields)])
+        let edit = AgendaHeldEdit(
+            todoID: todoID,
+            payload: try canonicalJSON(merged),
+            heldAt: prior?.heldAt ?? Date()
+        )
+        upsertMetadata(key: Self.heldEditPrefix + todoID, value: try JSONEncoder().encode(edit))
+        try context.save()
+        reloadPublishedValues()
+    }
+
+    /// Send each held change whose todo the Mac now has, as one scalar edit
+    /// against the confirmed revision (chained like any other edit). Drop
+    /// held changes to a todo nothing will bring back, saying so when the
+    /// Mac refused to add it. Returns the records to send.
+    func releaseHeldEdits() -> [CKRecord] {
+        let held = heldEdits()
+        guard !held.isEmpty else { return [] }
+        let pending = pendingMutations()
+        var records: [CKRecord] = []
+        for edit in held {
+            let id = edit.todoID
+            let key = Self.heldEditPrefix + id
+            // The create, the resurrect, or a delete the undo is waiting
+            // out hasn't been answered yet.
+            if pending.contains(where: {
+                $0.entityID == id
+                    && ($0.operation == .create || $0.operation == .resurrect
+                        || $0.operation == .delete)
+            }) {
+                continue
+            }
+            if restoreUnderway(todoID: id, pending: pending) { continue }
+            if isLiveOnMac(todoID: id) {
+                do {
+                    records.append(try prepareMutation(
+                        entityID: id,
+                        operation: .scalarEdit,
+                        baseRevision: try todoRevision(id),
+                        proposedPayload: edit.payload
+                    ))
+                    deleteMetadata(key: key)
+                } catch {
+                    lastError = "Could not send a change: \(error.localizedDescription)"
+                }
+                continue
+            }
+            // Nothing will bring this todo back: the Mac refused to add it,
+            // or it was deleted again.
+            if let refused = refusedCreate(todoID: id) {
+                lastError = "Your Mac couldn't add “\(refused.text)”, "
+                    + "so the changes you made to it here weren't kept."
+            }
+            deleteMetadata(key: key)
+        }
+        try? context.save()
+        reloadPublishedValues()
+        return records
+    }
+
+    /// Drop held changes for these todos (an undo taken back, or one the
+    /// Mac refused).
+    @discardableResult
+    func dropHeldEdits(todoIDs: [String]) -> Bool {
+        var dropped = false
+        for id in todoIDs where heldEdit(todoID: id) != nil {
+            deleteMetadata(key: Self.heldEditPrefix + id)
+            dropped = true
+        }
+        return dropped
+    }
+
+    /// A pending create replaced with new text: the held text is now in it.
+    func dropHeldText(todoID: String) throws {
+        guard
+            var edit = heldEdit(todoID: todoID),
+            let raw = edit.payload.data(using: .utf8),
+            var fields = try JSONSerialization.jsonObject(with: raw) as? [String: Any],
+            fields["text"] != nil
+        else { return }
+        fields["text"] = nil
+        if fields.isEmpty {
+            deleteMetadata(key: Self.heldEditPrefix + todoID)
+        } else {
+            edit.payload = try canonicalJSON(fields)
+            upsertMetadata(key: Self.heldEditPrefix + todoID, value: try JSONEncoder().encode(edit))
+        }
+    }
+
+    /// The Mac has this todo, not deleted.
+    private func isLiveOnMac(todoID: String) -> Bool {
+        guard let cached = cachedTodo(todoID) else { return false }
+        return cached.deletedAt == nil
+            && tombstoneRevision(kind: .todo, stableID: todoID) == nil
+    }
+
+    /// A create of this todo the Mac refused (still awaiting a decision).
+    private func refusedCreate(todoID: String) -> (text: String, mutationID: String)? {
+        let prefix = "conflict-proposal-"
+        return ((try? context.fetch(FetchDescriptor<SyncMetadata>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        ))) ?? [])
+            .compactMap { try? JSONDecoder().decode(AgendaMutationProposal.self, from: $0.value) }
+            .first { $0.operation == .create && $0.entityID == todoID }
+            .map { proposal in
+                let text = proposal.proposedPayload
+                    .flatMap { $0.data(using: .utf8) }
+                    .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["text"]
+                    as? String
+                return (text ?? "a new todo", proposal.mutationID)
+            }
+    }
+}
+
 #if DEBUG
 extension MobileAgendaStore {
     /// Sample boards only (`AgendaPreviewMacConfirms`): what a Mac would do
@@ -2834,6 +3059,7 @@ extension MobileAgendaStore {
         for mutation in pendingMutations() {
             clearPendingMutationMetadata(mutationID: mutation.mutationID)
         }
+        dropHeldEdits(todoIDs: heldEdits().map(\.todoID))
         try? context.save()
         reloadPublishedValues()
     }

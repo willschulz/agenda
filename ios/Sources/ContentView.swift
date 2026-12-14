@@ -231,7 +231,11 @@ struct ContentView: View {
     private func connectTutorial() {
         let center = TutorialCenter.shared
         let store = sync.store
-        center.isPending = { id in store.statusLockedTodoIDs.contains(id) }
+        // A new todo counts until the Mac has added it: the tour shows that
+        // happening, and moving it (Later…) needs it on the Mac.
+        center.isPending = { id in
+            store.statusLockedTodoIDs.contains(id) || store.pendingCreateTodoIDs.contains(id)
+        }
         center.syncNow = { [weak sync] in sync?.syncNow() }
         center.register(action: "closeSheets") {
             showingMeetings = false
