@@ -259,6 +259,187 @@ final class ShakeUndoTests: XCTestCase {
         )
     }
 
+    // MARK: Undoing a move, through the Mac's confirmation (Agenda todo 2634)
+
+    /// A real board's orders: the Mac puts a new top todo at the lowest
+    /// order minus 10, so a list can start below zero and have gaps.
+    private func movableStore() async throws -> MobileAgendaStore {
+        let store = MobileAgendaStore(inMemory: true)
+        let records = try (0..<4).map { try AgendaCloudRecord.project(project($0)) }
+            + [
+                try canonical("top", text: "Top", order: -10, revision: 3),
+                try canonical("sub", text: "Sub", parent: "top", order: 0, revision: 1),
+                try canonical("b", text: "B", order: 10, revision: 1),
+                try canonical("c", text: "C", order: 70, revision: 1),
+                try canonical("done", text: "Done", order: 30, completed: true, revision: 1),
+                try canonical("l1", text: "L1", order: 20, forLater: true, revision: 1),
+                try canonical("l2", text: "L2", order: 90, forLater: true, revision: 1),
+            ]
+        await store.applyFetchedCycle(cycle(records))
+        return store
+    }
+
+    func testUndoingMoveToLaterAfterTheMacConfirmedIsAMoveItAccepts() async throws {
+        let store = try await movableStore()
+        let before = projectTodos(store)
+        let plan = try AgendaStructurePlanner.plan(
+            todos: before, movedID: "top", intent: .root(forLater: true)
+        )
+        XCTAssertNil(AgendaStructurePlanner.contractViolation(plan.updates, todos: before))
+        let move = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: plan.updates, pendingTodoIDs: plan.pendingTodoIDs
+        ))
+        let inverse = AgendaUndo.inverseStructure(of: plan.updates, before: before)
+        XCTAssertTrue(store.pendingProjectIDs.contains("project-0"))
+        await confirm(store, move, revision: 5, structureRevision: 2)
+        XCTAssertFalse(store.pendingProjectIDs.contains("project-0"))
+        XCTAssertEqual(roots(store, later: true), ["l1", "l2", "top"])
+        XCTAssertEqual(store.todos.first { $0.id == "sub" }?.forLater, true)
+
+        // What the phone sent before the fix: the raw old orders.
+        let afterMove = projectTodos(store)
+        XCTAssertEqual(
+            AgendaStructurePlanner.contractViolation(inverse, todos: afterMove),
+            "display order must use non-negative 10s"
+        )
+
+        let back = try XCTUnwrap(AgendaUndo.moveBackUpdates(targets: inverse, todos: afterMove))
+        XCTAssertNil(AgendaStructurePlanner.contractViolation(back, todos: afterMove))
+        let undo = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: back, pendingTodoIDs: Set(back.map(\.stableID))
+        ))
+        XCTAssertEqual(roots(store, later: false), ["top", "b", "c"], "shows at once")
+        await confirm(store, undo, revision: 6, structureRevision: 3)
+        XCTAssertEqual(roots(store, later: false), ["top", "b", "c"])
+        XCTAssertEqual(roots(store, later: true), ["l1", "l2"])
+        let sub = try XCTUnwrap(store.todos.first { $0.id == "sub" })
+        XCTAssertEqual(sub.parentID, "top")
+        XCTAssertFalse(sub.forLater)
+
+        // Redo: back to Later, again as a move the Mac accepts.
+        let redoTargets = AgendaUndo.inverseStructure(of: back, before: afterMove)
+        let redo = try XCTUnwrap(
+            AgendaUndo.moveBackUpdates(targets: redoTargets, todos: projectTodos(store))
+        )
+        XCTAssertNil(AgendaStructurePlanner.contractViolation(redo, todos: projectTodos(store)))
+        XCTAssertEqual(
+            redo.filter { $0.parentStableID == nil && $0.forLater }
+                .sorted { $0.displayOrder < $1.displayOrder }.map(\.stableID),
+            ["l1", "l2", "top"]
+        )
+    }
+
+    func testUndoingMoveToMainListPutsItBackInLater() async throws {
+        let store = try await movableStore()
+        let before = projectTodos(store)
+        let plan = try AgendaStructurePlanner.plan(
+            todos: before, movedID: "l1", intent: .root(forLater: false)
+        )
+        let move = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: plan.updates, pendingTodoIDs: plan.pendingTodoIDs
+        ))
+        await confirm(store, move, revision: 5, structureRevision: 2)
+        XCTAssertEqual(roots(store, later: false), ["top", "b", "c", "l1"])
+
+        let inverse = AgendaUndo.inverseStructure(of: plan.updates, before: before)
+        let back = try XCTUnwrap(
+            AgendaUndo.moveBackUpdates(targets: inverse, todos: projectTodos(store))
+        )
+        XCTAssertNil(AgendaStructurePlanner.contractViolation(back, todos: projectTodos(store)))
+        let undo = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: back, pendingTodoIDs: Set(back.map(\.stableID))
+        ))
+        await confirm(store, undo, revision: 6, structureRevision: 3)
+        XCTAssertEqual(roots(store, later: true), ["l1", "l2"])
+        XCTAssertEqual(roots(store, later: false), ["top", "b", "c"])
+    }
+
+    func testUndoingADragReorderAfterTheMacConfirmed() async throws {
+        let store = try await movableStore()
+        let before = projectTodos(store)
+        let plan = try AgendaStructurePlanner.plan(
+            todos: before, movedID: "c", intent: .before("top")
+        )
+        let move = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: plan.updates, pendingTodoIDs: plan.pendingTodoIDs
+        ))
+        await confirm(store, move, revision: 5, structureRevision: 2)
+        XCTAssertEqual(roots(store, later: false), ["c", "top", "b"])
+
+        let inverse = AgendaUndo.inverseStructure(of: plan.updates, before: before)
+        let afterMove = projectTodos(store)
+        XCTAssertNotNil(AgendaStructurePlanner.contractViolation(inverse, todos: afterMove))
+        let back = try XCTUnwrap(AgendaUndo.moveBackUpdates(targets: inverse, todos: afterMove))
+        XCTAssertNil(AgendaStructurePlanner.contractViolation(back, todos: afterMove))
+        let undo = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: back, pendingTodoIDs: Set(back.map(\.stableID))
+        ))
+        await confirm(store, undo, revision: 6, structureRevision: 3)
+        XCTAssertEqual(roots(store, later: false), ["top", "b", "c"])
+    }
+
+    func testUndoingAnIndentAfterTheMacConfirmed() async throws {
+        let store = try await movableStore()
+        let before = projectTodos(store)
+        let plan = try AgendaStructurePlanner.plan(
+            todos: before, movedID: "b", intent: .childOf("top")
+        )
+        let move = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: plan.updates, pendingTodoIDs: plan.pendingTodoIDs
+        ))
+        await confirm(store, move, revision: 5, structureRevision: 2)
+        let inverse = AgendaUndo.inverseStructure(of: plan.updates, before: before)
+        let back = try XCTUnwrap(
+            AgendaUndo.moveBackUpdates(targets: inverse, todos: projectTodos(store))
+        )
+        XCTAssertNil(AgendaStructurePlanner.contractViolation(back, todos: projectTodos(store)))
+        let undo = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: back, pendingTodoIDs: Set(back.map(\.stableID))
+        ))
+        await confirm(store, undo, revision: 6, structureRevision: 3)
+        XCTAssertEqual(roots(store, later: false), ["top", "b", "c"])
+        XCTAssertEqual(store.todos.filter { $0.parentID == "top" }.map(\.id), ["sub"])
+    }
+
+    func testNothingToMoveBackWhenTheMacRefusedTheMove() async throws {
+        let store = try await movableStore()
+        let before = projectTodos(store)
+        let plan = try AgendaStructurePlanner.plan(
+            todos: before, movedID: "top", intent: .root(forLater: true)
+        )
+        let move = try mutation(store.makeStructureMutation(
+            projectID: "project-0", updates: plan.updates, pendingTodoIDs: plan.pendingTodoIDs
+        ))
+        await store.applyFetchedCycle(cycle([
+            try AgendaCloudRecord.result(
+                result(move, revision: 3, outcome: .conflict, reason: "stale_structure_revision")
+            ),
+        ]))
+        XCTAssertFalse(store.pendingProjectIDs.contains("project-0"))
+        XCTAssertEqual(roots(store, later: false), ["top", "b", "c"])
+        let inverse = AgendaUndo.inverseStructure(of: plan.updates, before: before)
+        XCTAssertNil(try AgendaUndo.moveBackUpdates(targets: inverse, todos: projectTodos(store)))
+        // The refused move reads plainly in Needs Review.
+        let conflict = try XCTUnwrap(store.conflicts.first)
+        XCTAssertEqual(
+            conflict.reasonSummary, "Move “Top” not made: this list changed on your Mac first"
+        )
+    }
+
+    func testARefusedMoveSaysWhatHappenedInPlainWords() {
+        let move = AgendaTodoConflict(
+            mutationID: "m", todoID: "p", projectID: "p", macValue: "", proposedValue: "",
+            isStructural: true, reason: "invalid_payload", subject: "Top"
+        )
+        XCTAssertEqual(move.reasonSummary, "Move “Top” not made: your Mac couldn’t fit it into this list")
+        XCTAssertTrue(move.nextStep.hasPrefix("Keep Mac leaves the list"))
+        let edit = AgendaTodoConflict(
+            mutationID: "m", todoID: "t", projectID: "p", macValue: "", proposedValue: "",
+            isStructural: false, reason: "something_new"
+        )
+        XCTAssertEqual(edit.reasonSummary, "Edit not made: your Mac couldn’t apply it")
+    }
+
     // MARK: Helpers
 
     /// "root" with sub-item "child", and "other", in one project.
@@ -273,6 +454,69 @@ final class ShakeUndoTests: XCTestCase {
         await store.applyFetchedCycle(cycle(records))
         XCTAssertEqual(visible(store), ["child", "other", "root"])
         return store
+    }
+
+    private func projectTodos(_ store: MobileAgendaStore) -> [TodoViewValue] {
+        store.todos.filter { $0.projectID == "project-0" }
+    }
+
+    /// Open roots of the main list or Later, in order.
+    private func roots(_ store: MobileAgendaStore, later: Bool) -> [String] {
+        projectTodos(store)
+            .filter { $0.parentID == nil && $0.forLater == later && !$0.completed }
+            .sorted { ($0.displayOrder, $0.id) < ($1.displayOrder, $1.id) }
+            .map(\.id)
+    }
+
+    /// The Mac accepts a structure edit as the phone shows it (sub-items
+    /// follow their root in and out of Later): its result, then the
+    /// project's canonical record with the new structure.
+    private func confirm(
+        _ store: MobileAgendaStore,
+        _ sent: AgendaMutationProposal,
+        revision: Int,
+        structureRevision: Int
+    ) async {
+        let shown = projectTodos(store)
+        let byID = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, $0) })
+        func rootLater(_ todo: TodoViewValue) -> Bool {
+            var current = todo
+            while let parent = current.parentID, let next = byID[parent] { current = next }
+            return current.forLater
+        }
+        var accepted = result(sent, revision: revision)
+        accepted = AgendaMutationResultRecord(
+            schemaVersion: 2, mutationID: accepted.mutationID,
+            mutationFingerprint: accepted.mutationFingerprint, deviceID: accepted.deviceID,
+            entityID: accepted.entityID, outcome: .accept, reason: "accepted",
+            canonicalRevision: revision, canonicalStructureRevision: structureRevision
+        )
+        do {
+            var payload = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: JSONEncoder().encode(project(0))) as? [String: Any]
+            )
+            payload["structure"] = shown.map { todo -> [String: Any] in
+                [
+                    "stable_id": todo.id,
+                    "parent_stable_id": todo.parentID ?? NSNull(),
+                    "display_order": todo.displayOrder,
+                    "for_later": rootLater(todo),
+                ]
+            }
+            let canonical = AgendaCanonicalRecordV2(
+                entityKind: .project, stableID: "project-0", revision: revision,
+                structureRevision: structureRevision,
+                payloadJSON: String(
+                    decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self
+                )
+            )
+            await store.applyFetchedCycle(cycle([
+                try AgendaCloudRecord.result(accepted),
+                try AgendaCloudRecord.canonical(canonical),
+            ]))
+        } catch {
+            XCTFail("confirm failed: \(error)")
+        }
     }
 
     private func visible(_ store: MobileAgendaStore) -> [String] {
@@ -326,14 +570,18 @@ final class ShakeUndoTests: XCTestCase {
         _ id: String,
         text: String,
         parent: String? = nil,
+        order: Int = 0,
+        forLater: Bool = false,
+        completed: Bool = false,
         revision: Int
     ) throws -> CKRecord {
         let value: [String: Any] = [
             "stable_id": id, "project_stable_id": "project-0",
             "parent_stable_id": parent ?? NSNull(), "text": text,
-            "is_blocker": false, "for_later": false, "in_progress": false,
-            "flagged": false, "awaiting_review": false, "display_order": 0,
-            "completed": false, "completed_at": NSNull(), "notes": [],
+            "is_blocker": false, "for_later": forLater, "in_progress": false,
+            "flagged": false, "awaiting_review": false, "display_order": order,
+            "completed": completed,
+            "completed_at": completed ? "2026-12-01T20:00:00+00:00" : NSNull(), "notes": [],
             "effort": NSNull(), "deadline": NSNull(),
             "created_at": "2026-12-01T19:00:00+00:00",
             "updated_at": "2026-12-01T19:00:00+00:00",

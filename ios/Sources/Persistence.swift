@@ -32,20 +32,44 @@ struct AgendaTodoConflict: Identifiable, Hashable {
     let reason: String
 
     var id: String { mutationID }
+    /// A refused delete (also structural).
+    var isDelete = false
+    /// The todo it was about, when one stands out ("Move “X” not made…").
+    var subject: String? = nil
 
+    /// What happened, in a line (the Needs Review list and the sheet).
     var reasonSummary: String {
+        let what = AgendaUndo.actionName(
+            isDelete ? "Delete" : isStructural ? "Move" : "Edit", subject
+        )
         switch reason {
         case "stale_structure_revision":
-            "The Mac structure changed before this move arrived."
+            return "\(what) not made: this list changed on your Mac first"
         case "stale_revision":
-            "The Mac project changed before this edit arrived."
+            return isStructural && !isDelete
+                ? "\(what) not made: this list changed on your Mac first"
+                : "\(what) not made: this todo changed on your Mac first"
         case "invalid_payload":
-            "The proposed structure could not be validated."
+            return isStructural && !isDelete
+                ? "\(what) not made: your Mac couldn’t fit it into this list"
+                : "\(what) not made: your Mac couldn’t apply it"
         case "entity_deleted":
-            "The Mac deleted this todo before the edit arrived."
+            return "\(what) not made: the todo was deleted on your Mac"
         default:
-            "The Mac could not apply this edit (\(reason))."
+            return "\(what) not made: your Mac couldn’t apply it"
         }
+    }
+
+    /// What the two choices do.
+    var nextStep: String {
+        if isDelete {
+            return "Keep Mac keeps the todo. Retry Mine asks your Mac to delete it again."
+        }
+        if isStructural {
+            return "Keep Mac leaves the list as your Mac has it. Retry Mine makes your move "
+                + "again, fitted into the list as it is now."
+        }
+        return "Keep Mac keeps your Mac’s version. Retry Mine sends your change again on top of it."
     }
 }
 
@@ -2430,7 +2454,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                         } ?? "Todo no longer exists on the Mac",
                         proposedValue: "Delete this todo and its descendants",
                         isStructural: true,
-                        reason: reason
+                        reason: reason,
+                        isDelete: true,
+                        subject: current?.text
                     )
                 }
                 guard
@@ -2443,7 +2469,20 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 })
                 let mac: String
                 let mine: String
+                var subject = current?.text
                 if proposal.operation == .structureEdit {
+                    // The one todo that changed place, if just one did.
+                    let moved = (payload["updates"] as? [[String: Any]] ?? []).compactMap {
+                        update -> String? in
+                        guard
+                            let id = update["stable_id"] as? String,
+                            let todo = todos.first(where: { $0.id == id }),
+                            todo.parentID != update["parent_stable_id"] as? String
+                                || todo.forLater != (update["for_later"] as? Bool ?? todo.forLater)
+                        else { return nil }
+                        return todo.text
+                    }
+                    subject = moved.count == 1 ? moved[0] : nil
                     let projectTodos = todos.filter {
                         $0.projectID == proposal.entityID && !$0.completed
                     }
@@ -2500,7 +2539,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     macValue: mac,
                     proposedValue: mine,
                     isStructural: proposal.operation == .structureEdit,
-                    reason: reason
+                    reason: reason,
+                    subject: subject
                 )
             }
         if conflicts != nextConflicts {

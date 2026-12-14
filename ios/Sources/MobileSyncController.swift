@@ -73,6 +73,10 @@ final class MobileSyncController: ObservableObject {
     let store: MobileAgendaStore
     private var engine: AgendaSyncEngine?
     private var storeObservation: AnyCancellable?
+    /// Undone moves held until the Mac confirms the move they take back,
+    /// by project.
+    private var deferredMoveBacks: [String: @MainActor () -> Void] = [:]
+    private var pendingProjectsObservation: AnyCancellable?
     private var pollTask: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
     private var typingInvalidationGate = AgendaTypingInvalidationGate()
@@ -97,6 +101,11 @@ final class MobileSyncController: ObservableObject {
         storeObservation = store.objectWillChange.sink { [weak self] _ in
             self?.requestUIInvalidation()
         }
+        pendingProjectsObservation = store.$pendingProjectIDs
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] pending in
+                MainActor.assumeIsolated { self?.runDeferredMoveBacks(pending: pending) }
+            }
     }
 
     func beginTyping(sessionID: String) {
@@ -691,6 +700,9 @@ final class MobileSyncController: ObservableObject {
         }
     }
 
+    /// Undo a move: put the todos back where they were. The Mac takes one
+    /// move per project at a time, so an undo made while the move is still
+    /// waiting for it is held and goes out the moment the Mac confirms.
     private func registerStructureUndo(
         projectID: String,
         inverse: [AgendaStructureUpdate],
@@ -699,37 +711,72 @@ final class MobileSyncController: ObservableObject {
     ) {
         guard !inverse.isEmpty else { return }
         let ids = Set(inverse.map(\.stableID))
+        let scope = pendingTodoIDs.union(ids)
         registerUndo(name: name, waitMessage: { [weak self] in
-            guard let self else { return nil }
-            if self.store.pendingProjectIDs.contains(projectID) {
-                return "Can’t undo yet: waiting for your Mac to confirm the move"
-            }
+            guard let self, !self.store.pendingProjectIDs.contains(projectID) else { return nil }
             return self.waitMessage(todoIDs: ids, textOnly: false)
         }) { target in
-            target.moveBack(
-                projectID: projectID,
-                updates: inverse,
-                pendingTodoIDs: pendingTodoIDs.union(ids),
-                name: name
-            )
+            guard target.store.pendingProjectIDs.contains(projectID) else {
+                target.moveBack(projectID: projectID, targets: inverse, pendingTodoIDs: scope, name: name)
+                return
+            }
+            target.deferredMoveBacks[projectID] = { [weak target] in
+                target?.moveBack(projectID: projectID, targets: inverse, pendingTodoIDs: scope, name: name)
+            }
+            target.notice?("Moving it back once your Mac confirms the move")
+            // Redo while it waits: the move stands, and undo is offered again.
+            target.registerUndo(name: name, waitMessage: { nil }) { target in
+                target.deferredMoveBacks[projectID] = nil
+                target.registerStructureUndo(
+                    projectID: projectID, inverse: inverse, pendingTodoIDs: pendingTodoIDs, name: name
+                )
+            }
+        }
+    }
+
+    /// Send the held undos whose project the Mac has now confirmed.
+    private func runDeferredMoveBacks(pending: Set<String>) {
+        for (projectID, run) in deferredMoveBacks where !pending.contains(projectID) {
+            deferredMoveBacks[projectID] = nil
+            run()
         }
     }
 
     private func moveBack(
         projectID: String,
-        updates: [AgendaStructureUpdate],
+        targets: [AgendaStructureUpdate],
         pendingTodoIDs: Set<String>,
         name: String
     ) {
         let before = store.todos.filter { $0.projectID == projectID }
+        let updates: [AgendaStructureUpdate]
+        do {
+            guard let made = try AgendaUndo.moveBackUpdates(targets: targets, todos: before) else {
+                notice?("Nothing to undo: it’s already where it was")
+                return
+            }
+            updates = made
+        } catch {
+            notice?("Can’t undo the move: this list has changed since")
+            return
+        }
+        // A last check against the Mac's own rules, so an undo it would
+        // refuse never goes out.
+        if AgendaStructurePlanner.contractViolation(updates, todos: before) != nil {
+            notice?("Can’t undo the move: this list has changed since")
+            return
+        }
         let sent = submit(statusText: "Undoing…") {
             try self.store.makeStructureMutation(
                 projectID: projectID,
                 updates: updates,
-                pendingTodoIDs: pendingTodoIDs
+                pendingTodoIDs: pendingTodoIDs.union(updates.map(\.stableID))
             )
         }
-        guard sent else { return }
+        guard sent else {
+            notice?("Can’t undo the move right now")
+            return
+        }
         registerStructureUndo(
             projectID: projectID,
             inverse: AgendaUndo.inverseStructure(of: updates, before: before),

@@ -117,10 +117,37 @@ final class ShakeUndoUITests: XCTestCase {
         let undo = undoButton()
         XCTAssertTrue(app.alerts.firstMatch.label.contains("Move"), app.alerts.firstMatch.label)
         undo.tap()
-        // The move is still waiting for the Mac, so the undo waits too.
-        XCTAssertTrue(app.staticTexts["Can’t undo yet: waiting for your Mac to confirm the move"]
+        // The move is still waiting for the Mac, so the undo is held for it.
+        XCTAssertTrue(app.staticTexts["Moving it back once your Mac confirms the move"]
             .waitForExistence(timeout: 3))
         shot("undo-move-waits")
+    }
+
+    func testAnUndoMadeBeforeTheMacConfirmsGoesOutWhenItDoes() {
+        // Agenda todo 2634: shaking a few seconds after Move to Later, before
+        // the Mac's answer arrived, used to send nothing at all.
+        app.terminate()
+        app.launchArguments += ["-AgendaPreviewMacConfirms", "YES"]
+        app.launch()
+        let parent = app.staticTexts["Harden broad CloudKit editing"]
+        XCTAssertTrue(parent.waitForExistence(timeout: 10))
+        parent.press(forDuration: 1.0)
+        let move = app.buttons["Move to Later"]
+        XCTAssertTrue(move.waitForExistence(timeout: 3))
+        move.tap()
+        // Parked: gone from the main list (the Later list is collapsed).
+        XCTAssertTrue(waitForAbsence(parent))
+        shake()
+        undoButton().tap()
+        XCTAssertTrue(app.staticTexts["Moving it back once your Mac confirms the move"]
+            .waitForExistence(timeout: 3))
+        // The stand-in Mac confirms the move after 8 s; the held undo goes
+        // out then, and the parent is back on the main list with its sub-items.
+        XCTAssertTrue(parent.waitForExistence(timeout: 15))
+        XCTAssertTrue(waitForLabel(app.buttons["later-agenda"], "Later, 2 todos"))
+        app.buttons["subitems-agenda-2"].tap()
+        XCTAssertTrue(app.staticTexts["Conflict and deletion safety"].waitForExistence(timeout: 3))
+        shot("undo-move-after-confirm")
     }
 
     func testShakeUndoesADetailsSheetEdit() {

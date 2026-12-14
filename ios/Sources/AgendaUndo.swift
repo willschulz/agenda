@@ -108,7 +108,11 @@ enum AgendaUndo {
         return "\(verb) “\(short)”"
     }
 
-    /// The structure updates that put these todos back where they were.
+    /// Where these todos were before a move: parent, Later state and order.
+    /// The orders are the raw ones the todos had then, which may be
+    /// negative or gapped (the Mac puts a new top todo at the lowest order
+    /// minus 10), so they are only for sorting: `moveBackUpdates` turns
+    /// them into an edit the Mac accepts.
     static func inverseStructure(
         of updates: [AgendaStructureUpdate],
         before todos: [TodoViewValue]
@@ -123,5 +127,37 @@ enum AgendaUndo {
                 forLater: old.forLater
             )
         }
+    }
+
+    /// The structure edit that puts todos back where `targets` says, as
+    /// the Mac accepts it: every sibling group it touches is renumbered
+    /// 0, 10, 20… in the old order, todos added since keep their place,
+    /// and sub-items follow their parent in and out of Later. Nil when the
+    /// board already looks that way (the move never happened, or was
+    /// already undone).
+    static func moveBackUpdates(
+        targets: [AgendaStructureUpdate],
+        todos: [TodoViewValue]
+    ) throws -> [AgendaStructureUpdate]? {
+        let open = Set(todos.filter { !$0.completed }.map(\.id))
+        let targets = targets.filter { open.contains($0.stableID) }
+        guard !targets.isEmpty else { return nil }
+        let wanted = try AgendaStructurePlanner.rebasedUpdates(todos: todos, proposed: targets)
+        // The same groups as they are now, numbered the same way.
+        let byID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let now = try AgendaStructurePlanner.rebasedUpdates(
+            todos: todos,
+            proposed: wanted.compactMap { update in
+                byID[update.stableID].map {
+                    AgendaStructureUpdate(
+                        stableID: $0.id,
+                        parentStableID: $0.parentID,
+                        displayOrder: $0.displayOrder,
+                        forLater: $0.forLater
+                    )
+                }
+            }
+        )
+        return Set(wanted) == Set(now) ? nil : wanted
     }
 }

@@ -306,6 +306,82 @@ enum AgendaStructurePlanner {
         }
     }
 
+    /// Why the Mac would refuse this structure edit, or nil if it accepts
+    /// it. The same checks as the Mac's `apply_project_structure_edit`
+    /// (todo_structure.py): each update is an open todo of the project,
+    /// orders are non-negative 10s, every sibling group the edit touches is
+    /// complete and numbered 0, 10, 20…, and Later follows the root.
+    static func contractViolation(
+        _ updates: [AgendaStructureUpdate],
+        todos: [TodoViewValue]
+    ) -> String? {
+        guard !updates.isEmpty else { return "no updates" }
+        let byID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let editable = Set(todos.filter { !$0.completed }.map(\.id))
+        var parent = byID.mapValues(\.parentID)
+        var order = byID.mapValues(\.displayOrder)
+        var later = byID.mapValues(\.forLater)
+        var updated = Set<String>()
+        for update in updates {
+            let id = update.stableID
+            guard editable.contains(id), let current = byID[id] else {
+                return "todo is missing or outside target project"
+            }
+            guard updated.insert(id).inserted else { return "duplicate todo update" }
+            if let newParent = update.parentStableID {
+                guard byID[newParent] != nil,
+                      editable.contains(newParent) || newParent == current.parentID
+                else { return "parent is missing or outside target project" }
+                if newParent == id { return "todo cannot parent itself" }
+            }
+            guard update.displayOrder >= 0, update.displayOrder % 10 == 0 else {
+                return "display order must use non-negative 10s"
+            }
+            parent[id] = update.parentStableID
+            order[id] = update.displayOrder
+            later[id] = update.forLater
+        }
+        for start in parent.keys {
+            var seen = Set<String>()
+            var current: String? = start
+            while let id = current {
+                guard seen.insert(id).inserted else { return "cycle" }
+                current = parent[id] ?? nil
+            }
+        }
+        func group(_ parent: String?, _ later: Bool) -> String {
+            parent.map { "c:" + $0 } ?? (later ? "r:later" : "r:main")
+        }
+        var touched = Set<String>()
+        for id in updated {
+            touched.insert(group(byID[id]?.parentID, byID[id]?.forLater ?? false))
+            touched.insert(group(parent[id] ?? nil, later[id] ?? false))
+        }
+        let required = editable.filter {
+            touched.contains(group(byID[$0]?.parentID, byID[$0]?.forLater ?? false))
+                || touched.contains(group(parent[$0] ?? nil, later[$0] ?? false))
+        }
+        guard required.isSubset(of: updated) else { return "affected sibling groups are incomplete" }
+        var groups: [String: [Int]] = [:]
+        for id in editable {
+            let key = group(parent[id] ?? nil, later[id] ?? false)
+            if touched.contains(key) { groups[key, default: []].append(order[id] ?? 0) }
+        }
+        for orders in groups.values where orders.sorted() != orders.indices.map({ $0 * 10 }) {
+            return "sibling order must be normalized"
+        }
+        func root(_ id: String) -> String {
+            var current = id
+            var seen = Set<String>()
+            while let next = parent[current] ?? nil, seen.insert(current).inserted { current = next }
+            return current
+        }
+        for id in updated where later[id] != later[root(id)] {
+            return "descendants must inherit the projected root for_later value"
+        }
+        return nil
+    }
+
     private static func validateAcyclic(_ states: [String: State]) throws {
         for start in states.keys {
             var seen = Set<String>()

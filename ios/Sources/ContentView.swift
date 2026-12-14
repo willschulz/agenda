@@ -825,9 +825,7 @@ struct AgendaConflictSheet: View {
                         dismiss()
                     }
                 } footer: {
-                    Text(
-                        "Retry Mine creates a new mutation against the latest Mac revision."
-                    )
+                    Text(conflict.nextStep)
                 }
             }
             .navigationTitle("Resolve Conflict")

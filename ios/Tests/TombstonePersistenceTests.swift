@@ -641,7 +641,7 @@ final class TombstonePersistenceTests: XCTestCase {
         XCTAssertEqual(conflict.projectID, "project-0")
         XCTAssertEqual(
             conflict.reasonSummary,
-            "The Mac deleted this todo before the edit arrived."
+            "Edit not made: the todo was deleted on your Mac"
         )
     }
 
