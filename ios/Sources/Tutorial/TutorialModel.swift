@@ -43,7 +43,7 @@ struct TutorialStep: Codable, Identifiable, Equatable {
     /// done: until then the card says it's waiting, and the ring holds
     /// still. It waits while the Mac hasn't added the todo yet, or while the
     /// todo can't take another change (MobileAgendaStore.statusLockedTodoIDs:
-    /// a pending move or delete, or any change on an older Mac).
+    /// a pending delete, or any change on an older Mac).
     let waitsForMac: String?
     /// Touches anywhere reach the app (gestures, "tap outside to close").
     let allowOutsideTouches: Bool?

@@ -211,7 +211,7 @@ struct ContentView: View {
     }
 
     /// The first change made while offline gets a brief note that it is
-    /// kept here; later ones only show their rows' clocks.
+    /// kept here; later ones only show their rows' cloud marks.
     private func noteOfflineChange(from old: Int, to new: Int) {
         guard new > old, sync.store.syncNotice == .offline, !toldOfflineSave else { return }
         toldOfflineSave = true
@@ -467,7 +467,7 @@ struct AgendaTopBar: View {
     private var offline: Bool { sync.store.syncNotice == .offline }
 
     /// Being offline is shown by this button alone, folded or not. Tapping
-    /// it says what that means; the rows' clocks show what is waiting.
+    /// it says what that means; the rows' cloud marks show what is waiting.
     private var offlineButton: some View {
         Button {
             AgendaHaptics.tap()
@@ -487,7 +487,7 @@ struct AgendaTopBar: View {
         }
     }
 
-    /// Offline is not trouble: changes wait, and the rows' clocks show them.
+    /// Offline is not trouble: changes wait, and the rows' cloud marks show them.
     private var syncTrouble: Bool {
         sync.store.lastError != nil
             || sync.store.syncNotice?.isProblem == true
@@ -519,6 +519,8 @@ struct AgendaTodoEditDraft: Identifiable {
     let todoID: String
     var values: AgendaTodoEditValues
     let statusEditingDisabled: Bool
+    /// A change to it is saved here and not yet on the Mac.
+    var pending = false
     var notes: [AgendaNote] = []
     /// Shown read-only atop the sheet; the phone never edits or sends it.
     var brief: String = ""
@@ -569,13 +571,23 @@ struct AgendaTodoEditSheet: View {
                             )
                     }
                 }
-                Section("Todo") {
+                Section {
                     AgendaTodoTextEditor(
                         initialText: draft.values.text,
                         buffer: textBuffer,
                         isValid: $textIsValid,
                         typingChanged: typingChanged
                     )
+                } header: {
+                    Text("Todo")
+                } footer: {
+                    if draft.pending {
+                        Label {
+                            Text("Saved on this iPhone; on its way to your Mac.")
+                        } icon: {
+                            AgendaPendingMark(size: 11)
+                        }
+                    }
                 }
                 if !draft.notes.isEmpty {
                     Section("Notes") {
@@ -656,8 +668,7 @@ struct AgendaTodoEditSheet: View {
                     if draft.statusEditingDisabled {
                         Text(
                             "Status fields become editable once your Mac "
-                                + "confirms this todo's pending add, move or "
-                                + "delete."
+                                + "has the last change to this todo."
                         )
                     } else if values.completed {
                         Text(
@@ -954,7 +965,7 @@ struct AgendaSyncBanner: View {
                     AgendaSyncProblemCard(
                         text: "\(stalled) change" + (stalled == 1 ? " has" : "s have")
                             + " not reached the Mac.",
-                        systemImage: "clock.badge.exclamationmark",
+                        systemImage: AgendaPendingMark.symbol,
                         action: ("Retry now", { sync.syncNow() })
                     )
                 }

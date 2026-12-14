@@ -117,10 +117,56 @@ final class ShakeUndoUITests: XCTestCase {
         let undo = undoButton()
         XCTAssertTrue(app.alerts.firstMatch.label.contains("Move"), app.alerts.firstMatch.label)
         undo.tap()
-        // The move is still waiting for the Mac, so the undo is held for it.
-        XCTAssertTrue(app.staticTexts["Moving it back once your Mac confirms the move"]
-            .waitForExistence(timeout: 3))
-        shot("undo-move-waits")
+        // The move is still waiting for the Mac; the undo shows at once
+        // anyway, held on the phone until the Mac has the move.
+        XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForLabel(app.buttons["later-agenda"], "Later, 2 todos"))
+        shot("undo-move-at-once")
+    }
+
+    /// The real-iPhone case (Agenda todo 2634): undo a move, then drag
+    /// another todo straight away. Neither waits for the Mac.
+    func testUndoAMoveThenDragAtOnce() {
+        app.terminate()
+        app.launchArguments += ["-AgendaPreviewMacConfirms", "YES"]
+        app.launch()
+        let notes = app.staticTexts["Write the release notes"]
+        let review = app.staticTexts["Review iOS board on physical iPhone"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 10))
+        notes.press(forDuration: 1.0)
+        let move = app.buttons["Move to Later"]
+        XCTAssertTrue(move.waitForExistence(timeout: 3))
+        move.tap()
+        XCTAssertTrue(waitForAbsence(notes))
+        shake()
+        undoButton().tap()
+        XCTAssertTrue(notes.waitForExistence(timeout: 3), "the undo shows at once")
+        // Drag it to the top straight away.
+        notes.press(forDuration: 0.6, thenDragTo: review, withVelocity: .slow,
+                    thenHoldForDuration: 0.6)
+        XCTAssertTrue(waitUntil { notes.frame.minY < review.frame.minY }, "the drag shows at once")
+        XCTAssertFalse(app.staticTexts["Wait for the current structure change to finish."].exists)
+        shot("undo-then-drag")
+        // The stand-in Mac confirms each change 8 s after it; the board stays.
+        _ = XCTWaiter.wait(for: [expectation(description: "Mac confirms")], timeout: 20)
+        XCTAssertTrue(notes.frame.minY < review.frame.minY)
+        XCTAssertEqual(app.buttons["later-agenda"].label, "Later, 2 todos")
+        shot("undo-then-drag-confirmed")
+    }
+
+    func testDragTwiceQuickly() {
+        let notes = app.staticTexts["Write the release notes"]
+        let review = app.staticTexts["Review iOS board on physical iPhone"]
+        let harden = app.staticTexts["Harden broad CloudKit editing"]
+        notes.press(forDuration: 0.6, thenDragTo: review, withVelocity: .slow,
+                    thenHoldForDuration: 0.6)
+        XCTAssertTrue(waitUntil { notes.frame.minY < review.frame.minY })
+        // No Mac answers in preview: the first move is still on its way.
+        harden.press(forDuration: 0.6, thenDragTo: notes, withVelocity: .slow,
+                     thenHoldForDuration: 0.6)
+        XCTAssertTrue(waitUntil { harden.frame.minY < notes.frame.minY }, "the second drag shows at once")
+        XCTAssertTrue(notes.frame.minY < review.frame.minY)
+        shot("drag-twice")
     }
 
     func testAnUndoMadeBeforeTheMacConfirmsGoesOutWhenItDoes() {
@@ -139,11 +185,11 @@ final class ShakeUndoUITests: XCTestCase {
         XCTAssertTrue(waitForAbsence(parent))
         shake()
         undoButton().tap()
-        XCTAssertTrue(app.staticTexts["Moving it back once your Mac confirms the move"]
-            .waitForExistence(timeout: 3))
-        // The stand-in Mac confirms the move after 8 s; the held undo goes
-        // out then, and the parent is back on the main list with its sub-items.
-        XCTAssertTrue(parent.waitForExistence(timeout: 15))
+        // Back at once; the undo goes out once the stand-in Mac has
+        // confirmed the move (8 s), and the parent stays, with its sub-items.
+        XCTAssertTrue(parent.waitForExistence(timeout: 3))
+        _ = XCTWaiter.wait(for: [expectation(description: "Mac confirms")], timeout: 20)
+        XCTAssertTrue(parent.exists)
         XCTAssertTrue(waitForLabel(app.buttons["later-agenda"], "Later, 2 todos"))
         app.buttons["subitems-agenda-2"].tap()
         XCTAssertTrue(app.staticTexts["Conflict and deletion safety"].waitForExistence(timeout: 3))
@@ -220,6 +266,14 @@ final class ShakeUndoUITests: XCTestCase {
         let undo = app.alerts.buttons["Undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "no undo alert after shaking")
         return undo
+    }
+
+    private func waitUntil(timeout: TimeInterval = 4, _ condition: @escaping () -> Bool) -> Bool {
+        let predicate = NSPredicate { _, _ in condition() }
+        return XCTWaiter().wait(
+            for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)],
+            timeout: timeout
+        ) == .completed
     }
 
     private func waitForAbsence(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {

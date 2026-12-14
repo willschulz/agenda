@@ -201,10 +201,10 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     @Published private(set) var pendingTodoIDs = Set<String>()
     @Published private(set) var pendingCreateTodoIDs = Set<String>()
     /// Todos that can't take another edit until the Mac answers: ones in a
-    /// pending move or delete and, with a Mac that can't chain edits, any
-    /// todo with a change still pending (a new todo included). A new todo,
-    /// or one coming back from an undone delete, takes edits at once: they
-    /// wait on the phone until the Mac has the todo (`holdEdit`).
+    /// pending delete and, with a Mac that can't chain edits, any todo with
+    /// a change still pending (a new todo included). A new todo, one coming
+    /// back from an undone delete, or one in a pending move takes edits at
+    /// once: they wait on the phone as long as they must (`holdEdit`).
     @Published private(set) var statusLockedTodoIDs = Set<String>()
     /// The Mac accepts sequenced edits that build on this phone's own
     /// unconfirmed ones, so a todo can take several changes in a row.
@@ -959,6 +959,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             key: "pending-records",
             value: try JSONEncoder().encode(archived)
         )
+        replaceStructureChangeAhead(prior.mutationID, with: replacement.mutationID)
         try dropHeldText(todoID: prior.entityID)
         try context.save()
         reloadPublishedValues()
@@ -1229,6 +1230,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             deviceSequence: deviceSequence
         )
         try cachePendingMutation(mutation, pendingTodoIDs: pendingTodoIDs)
+        noteStructureChangeAhead(mutation)
         return try AgendaCloudRecord.mutation(mutation)
     }
 
@@ -2121,45 +2123,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         )?.compactMap { cached -> TodoViewValue? in
             guard cached.deletedAt == nil || restoring.contains(cached.stableID)
             else { return nil }
-            if let value = try? JSONDecoder().decode(
-                AgendaTodoRecord.self,
-                from: cached.payload
-            ) {
-                return TodoViewValue(
-                    id: value.stableID,
-                    projectID: value.projectStableID,
-                    parentID: value.parentStableID,
-                    text: value.text,
-                    isBlocker: value.isBlocker,
-                    forLater: value.forLater,
-                    inProgress: value.inProgress,
-                    flagged: value.flagged,
-                    awaitingReview: value.awaitingReview,
-                    displayOrder: value.displayOrder,
-                    completed: value.completed,
-                    effort: value.effort,
-                    deadline: value.deadline,
-                    completedAt: value.completedAt,
-                    notes: value.notes,
-                    owner: value.owner,
-                    brief: value.brief
-                )
-            }
-            return TodoViewValue(
-                id: cached.stableID,
-                projectID: cached.projectStableID,
-                parentID: cached.parentStableID,
-                text: cached.text,
-                isBlocker: false,
-                forLater: false,
-                inProgress: false,
-                flagged: false,
-                awaitingReview: false,
-                displayOrder: cached.displayOrder,
-                completed: cached.completed,
-                effort: nil,
-                deadline: nil
-            )
+            return Self.viewValue(cached)
         } ?? []
 
         let pending = pendingMutations()
@@ -2216,9 +2180,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 $0.entityKind == .todo && $0.operation == .create
             }.map(\.entityID)
         )
-        // Todos held by a delete or a move: those still wait for the Mac.
-        // A create or an undone delete doesn't: edits to the todo wait on
-        // the phone until the Mac has it (`holdEdit`).
+        // Todos in a pending delete still wait for the Mac. A create, an
+        // undone delete or a move doesn't: edits to the todo wait on the
+        // phone as needed (`holdEdit`).
         var nextHeldTodoIDs = Set<String>()
         for mutation in pending
         where (mutation.entityKind == .todo || mutation.entityKind == nil)
@@ -2226,6 +2190,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             && !restoring.contains(mutation.entityID) {
             nextHeldTodoIDs.insert(mutation.entityID)
         }
+        // A new todo goes on top of the main list, as on the Mac: each
+        // newer one above the last.
+        var createOrder = Int.min / 2
         // Oldest first, so the newest of a todo's chained edits shows.
         for mutation in Self.inSequenceOrder(
             pending, observedAt: { observedAt[$0] }
@@ -2263,8 +2230,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     mutationID: mutation.mutationID,
                     fallback: updateIDs
                 )
+                // Shown pending, but not locked: their other changes go out
+                // as usual (a completion waits for the move: `holdsEdits`).
                 nextPendingTodoIDs.formUnion(scope)
-                nextHeldTodoIDs.formUnion(scope)
                 for update in updates {
                     guard
                         let stableID = update["stable_id"] as? String,
@@ -2274,25 +2242,11 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                         let displayOrder = update["display_order"] as? Int,
                         let forLater = update["for_later"] as? Bool
                     else { continue }
-                    let current = visibleTodos[index]
-                    visibleTodos[index] = TodoViewValue(
-                        id: current.id,
-                        projectID: current.projectID,
+                    visibleTodos[index] = Self.placing(
+                        visibleTodos[index],
                         parentID: update["parent_stable_id"] as? String,
-                        text: current.text,
-                        isBlocker: current.isBlocker,
-                        forLater: forLater,
-                        inProgress: current.inProgress,
-                        flagged: current.flagged,
-                        awaitingReview: current.awaitingReview,
                         displayOrder: displayOrder,
-                        completed: current.completed,
-                        effort: current.effort,
-                        deadline: current.deadline,
-                        completedAt: current.completedAt,
-                        notes: current.notes,
-                        owner: current.owner,
-                        brief: current.brief
+                        forLater: forLater
                     )
                 }
             } else if mutation.operation == .create,
@@ -2310,12 +2264,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                         inProgress: false,
                         flagged: false,
                         awaitingReview: false,
-                        displayOrder: Int.min,
+                        displayOrder: createOrder,
                         completed: false,
                         effort: nil,
                         deadline: nil
                     )
                 )
+                createOrder -= 10
             } else if mutation.operation == .scalarEdit,
                       let index = visibleTodos.firstIndex(where: {
                           $0.id == mutation.entityID
@@ -2338,6 +2293,30 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 payload, to: visibleTodos[index]
             )
             nextPendingTodoIDs.insert(edit.todoID)
+        }
+        // Moves waiting on the phone for earlier changes to this list.
+        for held in heldStructureEdits() {
+            nextPendingTodoIDs.formUnion(held.scopeIDs)
+            for update in held.updates {
+                guard let index = visibleTodos.firstIndex(where: { $0.id == update.stableID })
+                else { continue }
+                visibleTodos[index] = Self.placing(
+                    visibleTodos[index],
+                    parentID: update.parentStableID,
+                    displayOrder: update.displayOrder,
+                    forLater: update.forLater
+                )
+            }
+        }
+        // Deletes waiting on the phone: gone from the board at once.
+        for held in heldDeletes() where !restoring.contains(held.todoID) {
+            let suppressed = Set(Self.subtree(
+                rootID: held.todoID,
+                links: visibleTodos.map { ($0.id, $0.parentID) }
+            ))
+            nextPendingTodoIDs.formUnion(suppressed)
+            nextHeldTodoIDs.formUnion(suppressed)
+            visibleTodos.removeAll { suppressed.contains($0.id) }
         }
         nextPendingTodoIDs.formUnion(restoring)
         if projects != nextProjects {
@@ -2371,6 +2350,77 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             todos = visibleTodos
         }
         reloadConflicts()
+    }
+
+    /// A cached todo as the board shows it (before any pending change).
+    static func viewValue(_ cached: CachedTodo) -> TodoViewValue {
+        if let value = try? JSONDecoder().decode(
+            AgendaTodoRecord.self,
+            from: cached.payload
+        ) {
+            return TodoViewValue(
+                id: value.stableID,
+                projectID: value.projectStableID,
+                parentID: value.parentStableID,
+                text: value.text,
+                isBlocker: value.isBlocker,
+                forLater: value.forLater,
+                inProgress: value.inProgress,
+                flagged: value.flagged,
+                awaitingReview: value.awaitingReview,
+                displayOrder: value.displayOrder,
+                completed: value.completed,
+                effort: value.effort,
+                deadline: value.deadline,
+                completedAt: value.completedAt,
+                notes: value.notes,
+                owner: value.owner,
+                brief: value.brief
+            )
+        }
+        return TodoViewValue(
+            id: cached.stableID,
+            projectID: cached.projectStableID,
+            parentID: cached.parentStableID,
+            text: cached.text,
+            isBlocker: false,
+            forLater: false,
+            inProgress: false,
+            flagged: false,
+            awaitingReview: false,
+            displayOrder: cached.displayOrder,
+            completed: cached.completed,
+            effort: nil,
+            deadline: nil
+        )
+    }
+
+    /// The todo at a new place in its list.
+    static func placing(
+        _ current: TodoViewValue,
+        parentID: String?,
+        displayOrder: Int,
+        forLater: Bool
+    ) -> TodoViewValue {
+        TodoViewValue(
+            id: current.id,
+            projectID: current.projectID,
+            parentID: parentID,
+            text: current.text,
+            isBlocker: current.isBlocker,
+            forLater: forLater,
+            inProgress: current.inProgress,
+            flagged: current.flagged,
+            awaitingReview: current.awaitingReview,
+            displayOrder: displayOrder,
+            completed: current.completed,
+            effort: current.effort,
+            deadline: current.deadline,
+            completedAt: current.completedAt,
+            notes: current.notes,
+            owner: current.owner,
+            brief: current.brief
+        )
     }
 
     /// The todo as it shows with these scalar fields applied (completing
@@ -2660,7 +2710,8 @@ extension MobileAgendaStore {
     /// Whether a delete of this todo is waiting for the Mac or the Mac has
     /// deleted it (so an undo has something to bring back).
     func canRestore(todoID: String) -> Bool {
-        pendingDelete(todoID: todoID) != nil
+        heldDelete(todoID: todoID) != nil
+            || pendingDelete(todoID: todoID) != nil
             || (tombstoneRevision(kind: .todo, stableID: todoID) != nil
                 && cachedTodo(todoID) != nil)
     }
@@ -2670,6 +2721,14 @@ extension MobileAgendaStore {
     /// them. Returns false if there is nothing to bring back.
     @discardableResult
     func requestRestore(todoID: String) throws -> Bool {
+        // A delete still waiting on the phone: nothing went out, so it
+        // simply isn't made.
+        if heldDelete(todoID: todoID) != nil {
+            deleteMetadata(key: Self.heldDeletePrefix + todoID)
+            try context.save()
+            reloadPublishedValues()
+            return true
+        }
         guard !hasRestoreIntent(todoID: todoID) else { return true }
         let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
         var intent: AgendaRestoreIntent
@@ -2964,6 +3023,15 @@ extension MobileAgendaStore {
         }
     }
 
+    /// The same, for a change of these fields: a completion (or a Later
+    /// change) of a todo in a move still waiting for the Mac also waits,
+    /// since the Mac checks a move against the open todos it lists.
+    func holdsEdits(todoID: String, fields: [String: Any]) -> Bool {
+        if holdsEdits(todoID: todoID) { return true }
+        guard !Self.structuralScalarKeys.isDisjoint(with: fields.keys) else { return false }
+        return pendingStructureListing(todoID: todoID, pending: pendingMutations())
+    }
+
     /// Keep a change to a todo the Mac doesn't have yet. Shown at once;
     /// sent by `releaseHeldEdits` once the Mac has the todo.
     func holdEdit(todoID: String, fields: [String: Any]) throws {
@@ -3005,6 +3073,13 @@ extension MobileAgendaStore {
                 continue
             }
             if restoreUnderway(todoID: id, pending: pending) { continue }
+            // A completion waits for the move it's part of; a todo about to
+            // be deleted takes no more changes.
+            if Self.changesStructuralFields(edit.payload),
+               pendingStructureListing(todoID: id, pending: pending) {
+                continue
+            }
+            if heldDeleteSubtreeIDs().contains(id) { continue }
             if isLiveOnMac(todoID: id) {
                 do {
                     records.append(try prepareMutation(
@@ -3086,6 +3161,553 @@ extension MobileAgendaStore {
     }
 }
 
+// MARK: Moves and deletes held until the Mac can take them
+
+/// Moves made while an earlier change to the same list is still on its way
+/// to the Mac. The Mac takes a move only against the list as it stands
+/// (its structure revision), and an add, a delete or another move changes
+/// that, so a move sent now would be refused. The phone shows the move at
+/// once and keeps it here, stored so it survives a relaunch: every later
+/// move to the list merges in, the newest place of each todo winning, into
+/// one final arrangement. Once the earlier changes are confirmed it goes
+/// out as one move, fitted to the list as the Mac has it
+/// (`releaseHeldStructureEdits`).
+struct AgendaHeldStructureEdit: Codable, Equatable {
+    let projectID: String
+    /// Where each todo of every sibling group the moves touched goes, as
+    /// the phone shows it (orders 0, 10, 20… within each group).
+    var updates: [AgendaStructureUpdate]
+    /// The moved todos and their sub-items: shown pending, and must still
+    /// be open for the move to go out.
+    var scopeIDs: [String]
+    /// The list's revisions on the phone when the first of these moves was
+    /// made, and this phone's changes that reach the Mac before it, each
+    /// moving the revisions on by one when the Mac takes it. A move sent
+    /// against anything else, because the Mac's list also changed, is
+    /// refused as stale like any move would be, and goes to Needs Review.
+    let baseRevision: Int
+    let baseStructureRevision: Int
+    var aheadMutationIDs: [String]
+    let heldAt: Date
+}
+
+/// A delete that has to wait: the Mac hasn't added the todo yet (or
+/// brought it back), changes to it or a sub-item are still on their way
+/// (a delete sent now would be refused, or would make them fail), or a move
+/// in its list is. The todo leaves the board at once; the delete goes out
+/// once nothing is ahead of it. Shake to undo takes it back for free, since
+/// nothing was sent.
+struct AgendaHeldDelete: Codable, Equatable {
+    let todoID: String
+    let projectID: String
+    let heldAt: Date
+}
+
+extension MobileAgendaStore {
+    static let heldStructurePrefix = "held-structure-"
+    static let heldDeletePrefix = "held-delete-"
+    /// Scalar fields that decide which todos a move must list.
+    static let structuralScalarKeys: Set<String> = ["completed", "for_later"]
+
+    func heldStructureEdits() -> [AgendaHeldStructureEdit] {
+        let prefix = Self.heldStructurePrefix
+        return ((try? context.fetch(FetchDescriptor<SyncMetadata>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        ))) ?? [])
+            .compactMap { try? JSONDecoder().decode(AgendaHeldStructureEdit.self, from: $0.value) }
+            .sorted { $0.heldAt < $1.heldAt }
+    }
+
+    func heldStructureEdit(projectID: String) -> AgendaHeldStructureEdit? {
+        metadataValue(key: Self.heldStructurePrefix + projectID)
+            .flatMap { try? JSONDecoder().decode(AgendaHeldStructureEdit.self, from: $0) }
+    }
+
+    func heldDeletes() -> [AgendaHeldDelete] {
+        let prefix = Self.heldDeletePrefix
+        return ((try? context.fetch(FetchDescriptor<SyncMetadata>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        ))) ?? [])
+            .compactMap { try? JSONDecoder().decode(AgendaHeldDelete.self, from: $0.value) }
+            .sorted { $0.heldAt < $1.heldAt }
+    }
+
+    func heldDelete(todoID: String) -> AgendaHeldDelete? {
+        metadataValue(key: Self.heldDeletePrefix + todoID)
+            .flatMap { try? JSONDecoder().decode(AgendaHeldDelete.self, from: $0) }
+    }
+
+    // MARK: Moves
+
+    /// Whether a move in this list has to wait on the phone: a move of it
+    /// is held already, or an earlier change that alters the list (a move,
+    /// an add, a delete, a todo coming back, a completion or Later change)
+    /// hasn't been confirmed by the Mac.
+    func structureMustWait(projectID: String) -> Bool {
+        heldStructureEdit(projectID: projectID) != nil
+            || structureBlocked(projectID: projectID, pending: pendingMutations())
+    }
+
+    /// Keep a move (complete updates for the sibling groups it touches,
+    /// planned against the board as the phone shows it). Merged into the
+    /// list's held move, if any. Shown at once.
+    func holdStructureEdit(
+        projectID: String,
+        updates: [AgendaStructureUpdate],
+        scopeIDs: Set<String>
+    ) throws {
+        var held: AgendaHeldStructureEdit
+        if let prior = heldStructureEdit(projectID: projectID) {
+            held = prior
+            held.updates = Self.mergedStructure(prior.updates, updates)
+            held.scopeIDs = Array(Set(prior.scopeIDs).union(scopeIDs)).sorted()
+        } else {
+            let revisions = try projectRevisions(projectID)
+            let ahead = pendingMutations()
+                .filter { changesStructureRevision($0, projectID: projectID) }
+                .filter { !alreadyCounted($0, projectID: projectID) }
+            held = AgendaHeldStructureEdit(
+                projectID: projectID,
+                updates: Self.mergedStructure([], updates),
+                scopeIDs: scopeIDs.sorted(),
+                baseRevision: revisions.scalar,
+                baseStructureRevision: revisions.structure,
+                aheadMutationIDs: ahead.map(\.mutationID),
+                heldAt: Date()
+            )
+        }
+        try saveHeldStructure(held)
+        try context.save()
+        reloadPublishedValues()
+    }
+
+    /// The newer place of each todo wins. Each move lists every todo of the
+    /// sibling groups it touches, so the result is a complete arrangement
+    /// of every group any of them touched.
+    static func mergedStructure(
+        _ older: [AgendaStructureUpdate],
+        _ newer: [AgendaStructureUpdate]
+    ) -> [AgendaStructureUpdate] {
+        var byID: [String: AgendaStructureUpdate] = [:]
+        for update in older + newer { byID[update.stableID] = update }
+        return byID.values.sorted {
+            ($0.parentStableID ?? "", $0.forLater ? 1 : 0, $0.displayOrder, $0.stableID)
+                < ($1.parentStableID ?? "", $1.forLater ? 1 : 0, $1.displayOrder, $1.stableID)
+        }
+    }
+
+    /// Send each held move the Mac can now take, as one move fitted to the
+    /// list as the Mac last confirmed it. A held move whose earlier move
+    /// was refused joins that refusal in Needs Review. Returns the records
+    /// to send.
+    func releaseHeldStructureEdits() -> [CKRecord] {
+        var records: [CKRecord] = []
+        for held in heldStructureEdits() {
+            let key = Self.heldStructurePrefix + held.projectID
+            let pending = pendingMutations()
+            if structureBlocked(projectID: held.projectID, pending: pending) { continue }
+            // The earlier move in this list was refused: what came after it
+            // was built on it, so it waits with it for a decision.
+            if let refused = held.aheadMutationIDs.first(where: { refusedMove($0) != nil }),
+               let conflict = refusedMove(refused) {
+                foldIntoConflict(held, conflict: conflict)
+                deleteMetadata(key: key)
+                lastError = "Your Mac didn’t take a move in this list, so the moves after it "
+                    + "wait with it in Needs Review."
+                continue
+            }
+            // Each of this phone's changes the Mac took moved the list on by one.
+            let taken = held.aheadMutationIDs.filter(macTook).count
+            let base = (held.baseRevision + taken, held.baseStructureRevision + taken)
+            guard let revisions = try? projectRevisions(held.projectID) else {
+                deleteMetadata(key: key)
+                continue
+            }
+            // The Mac's answer hasn't fully arrived yet.
+            if revisions.scalar < base.0 || revisions.structure < base.1 { continue }
+            let canonical = canonicalTodoValues(projectID: held.projectID)
+            let open = Set(canonical.filter { !$0.completed }.map(\.id))
+            let proposed = held.updates.filter { open.contains($0.stableID) }
+            let required = Set(held.scopeIDs).intersection(open)
+            do {
+                guard !proposed.isEmpty else {
+                    deleteMetadata(key: key)
+                    continue
+                }
+                let updates = try AgendaStructurePlanner.rebasedUpdates(
+                    todos: canonical, proposed: proposed, requiredIDs: required
+                )
+                if Self.sameArrangement(updates, todos: canonical) {
+                    // The list already looks this way (moved and moved back).
+                    deleteMetadata(key: key)
+                    continue
+                }
+                if AgendaStructurePlanner.contractViolation(updates, todos: canonical) != nil {
+                    throw AgendaStructurePlannerError.missingTodo
+                }
+                deleteMetadata(key: key)
+                records.append(try prepareMutation(
+                    entityID: held.projectID,
+                    operation: .structureEdit,
+                    baseRevision: base.0,
+                    baseStructureRevision: base.1,
+                    proposedPayload: try structurePayload(updates),
+                    entityKind: .project,
+                    pendingTodoIDs: required.union(updates.map(\.stableID))
+                ))
+            } catch {
+                deleteMetadata(key: key)
+                lastError = "Couldn’t make your move: the list changed on your Mac in a way "
+                    + "it no longer fits."
+            }
+        }
+        try? context.save()
+        reloadPublishedValues()
+        return records
+    }
+
+    /// Whether these updates leave every todo where it already is (in
+    /// order, numbering aside).
+    static func sameArrangement(
+        _ updates: [AgendaStructureUpdate],
+        todos: [TodoViewValue]
+    ) -> Bool {
+        let byID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let current = updates.compactMap { update in
+            byID[update.stableID].map {
+                AgendaStructureUpdate(
+                    stableID: $0.id,
+                    parentStableID: $0.parentID,
+                    displayOrder: $0.displayOrder,
+                    forLater: $0.forLater
+                )
+            }
+        }
+        guard
+            current.count == updates.count,
+            let now = try? AgendaStructurePlanner.rebasedUpdates(todos: todos, proposed: current)
+        else { return false }
+        return Set(now) == Set(updates)
+    }
+
+    /// The project's todos as the Mac last confirmed them (no pending
+    /// change applied).
+    func canonicalTodoValues(projectID: String) -> [TodoViewValue] {
+        let project = projectID
+        return ((try? context.fetch(FetchDescriptor<CachedTodo>(
+            predicate: #Predicate { $0.projectStableID == project }
+        ))) ?? [])
+            .filter { $0.deletedAt == nil }
+            .map(Self.viewValue)
+    }
+
+    /// Something not yet confirmed changes this list: a move of it, an add,
+    /// a delete or restore of one of its todos, a completion or Later
+    /// change, or a todo still coming back from an undone delete.
+    private func structureBlocked(projectID: String, pending: [AgendaMutationProposal]) -> Bool {
+        for mutation in pending {
+            if mutation.entityKind == .project {
+                if mutation.entityID == projectID, mutation.operation == .structureEdit { return true }
+                continue
+            }
+            guard mutation.entityKind == .todo || mutation.entityKind == nil,
+                  self.projectID(ofTodo: mutation.entityID, pending: pending) == projectID
+            else { continue }
+            switch mutation.operation {
+            case .create, .delete, .resurrect:
+                return true
+            case .scalarEdit:
+                if changesStructure(payload: mutation.proposedPayload, todoID: mutation.entityID) {
+                    return true
+                }
+            default:
+                continue
+            }
+        }
+        // (Not changes to a todo about to be deleted: they go with it.)
+        let deleting = heldDeleteSubtreeIDs()
+        for edit in heldEdits()
+        where !deleting.contains(edit.todoID)
+            && self.projectID(ofTodo: edit.todoID, pending: pending) == projectID
+            && changesStructure(payload: edit.payload, todoID: edit.todoID) {
+            return true
+        }
+        for intent in restoreIntents()
+        where intent.todoIDs.contains(where: {
+            self.projectID(ofTodo: $0, pending: pending) == projectID
+        }) {
+            return true
+        }
+        return false
+    }
+
+    /// Whether these scalar fields complete or reopen the todo, or move it
+    /// in or out of Later, compared with what the Mac last confirmed.
+    private func changesStructure(payload: String?, todoID: String) -> Bool {
+        guard
+            let raw = payload?.data(using: .utf8),
+            let fields = try? JSONSerialization.jsonObject(with: raw) as? [String: Any]
+        else { return false }
+        let confirmed = cachedTodo(todoID).map(Self.viewValue)
+        if let completed = fields["completed"] as? Bool, completed != confirmed?.completed {
+            return true
+        }
+        if let later = fields["for_later"] as? Bool, later != confirmed?.forLater {
+            return true
+        }
+        return false
+    }
+
+    static func changesStructuralFields(_ payload: String) -> Bool {
+        guard
+            let raw = payload.data(using: .utf8),
+            let fields = try? JSONSerialization.jsonObject(with: raw) as? [String: Any]
+        else { return false }
+        return !structuralScalarKeys.isDisjoint(with: fields.keys)
+    }
+
+    /// A move of this todo's list, sent and unconfirmed, lists the todo.
+    private func pendingStructureListing(
+        todoID: String,
+        pending: [AgendaMutationProposal]
+    ) -> Bool {
+        guard let projectID = projectID(ofTodo: todoID, pending: pending) else { return false }
+        return pending.contains { mutation in
+            guard
+                mutation.entityKind == .project,
+                mutation.entityID == projectID,
+                mutation.operation == .structureEdit,
+                let raw = mutation.proposedPayload?.data(using: .utf8),
+                let object = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+                let updates = object["updates"] as? [[String: Any]]
+            else { return false }
+            return updates.contains { $0["stable_id"] as? String == todoID }
+        }
+    }
+
+    /// The project a todo belongs to, a new one's included.
+    func projectID(ofTodo todoID: String, pending: [AgendaMutationProposal]? = nil) -> String? {
+        if let cached = cachedTodo(todoID) { return cached.projectStableID }
+        return (pending ?? pendingMutations())
+            .first { $0.entityID == todoID && $0.operation == .create }
+            .flatMap { $0.proposedPayload?.data(using: .utf8) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["project_stable_id"]
+            as? String
+    }
+
+    /// Whether the Mac moves the list's revisions on when it takes this.
+    private func changesStructureRevision(
+        _ mutation: AgendaMutationProposal,
+        projectID: String
+    ) -> Bool {
+        switch mutation.operation {
+        case .structureEdit:
+            return mutation.entityKind == .project && mutation.entityID == projectID
+        case .create, .delete:
+            return (mutation.entityKind == .todo || mutation.entityKind == nil)
+                && self.projectID(ofTodo: mutation.entityID) == projectID
+        default:
+            return false
+        }
+    }
+
+    /// Already in the phone's copy of the list's revisions: the Mac's
+    /// answer arrived before its result did.
+    private func alreadyCounted(_ mutation: AgendaMutationProposal, projectID: String) -> Bool {
+        switch mutation.operation {
+        case .structureEdit:
+            let revisions = try? projectRevisions(projectID)
+            return (revisions?.structure ?? 0) > (mutation.baseStructureRevision ?? 0)
+        case .create:
+            return isLiveOnMac(todoID: mutation.entityID)
+        case .delete:
+            return tombstoneRevision(kind: .todo, stableID: mutation.entityID) != nil
+        default:
+            return false
+        }
+    }
+
+    /// A change that moves this list's revisions was queued while a move of
+    /// it is held: the held move goes out after it, at the revisions after it.
+    func noteStructureChangeAhead(_ mutation: AgendaMutationProposal) {
+        let projectID: String?
+        if mutation.entityKind == .project {
+            projectID = mutation.entityID
+        } else {
+            projectID = self.projectID(ofTodo: mutation.entityID)
+        }
+        guard
+            let projectID,
+            changesStructureRevision(mutation, projectID: projectID),
+            var held = heldStructureEdit(projectID: projectID),
+            !held.aheadMutationIDs.contains(mutation.mutationID)
+        else { return }
+        held.aheadMutationIDs.append(mutation.mutationID)
+        try? saveHeldStructure(held)
+    }
+
+    /// A pending create was replaced before it went out.
+    func replaceStructureChangeAhead(_ old: String, with new: String) {
+        for var held in heldStructureEdits() where held.aheadMutationIDs.contains(old) {
+            held.aheadMutationIDs = held.aheadMutationIDs.map { $0 == old ? new : $0 }
+            try? saveHeldStructure(held)
+        }
+    }
+
+    /// The Mac took this change (no answer at all only happens with the
+    /// sample board's stand-in Mac, which moves no revisions).
+    private func macTook(_ mutationID: String) -> Bool {
+        guard
+            let data = metadataValue(key: "mutation-result-\(mutationID)"),
+            let result = try? JSONDecoder().decode(AgendaMutationResultRecord.self, from: data)
+        else { return false }
+        return result.outcome == .accept || result.outcome == .idempotent
+    }
+
+    /// The refused move this one, if any.
+    private func refusedMove(_ mutationID: String) -> AgendaMutationProposal? {
+        guard
+            let data = metadataValue(key: "conflict-proposal-\(mutationID)"),
+            let proposal = try? JSONDecoder().decode(AgendaMutationProposal.self, from: data),
+            proposal.operation == .structureEdit
+        else { return nil }
+        return proposal
+    }
+
+    /// Add a held move to the refused one it was built on: Retry Mine makes
+    /// them all, fitted to the list as it is; Keep Mac drops them all.
+    private func foldIntoConflict(_ held: AgendaHeldStructureEdit, conflict: AgendaMutationProposal) {
+        var earlier: [AgendaStructureUpdate] = []
+        if let raw = conflict.proposedPayload?.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+           let rawUpdates = object["updates"],
+           let data = try? JSONSerialization.data(withJSONObject: rawUpdates) {
+            earlier = (try? JSONDecoder().decode([AgendaStructureUpdate].self, from: data)) ?? []
+        }
+        guard let payload = try? structurePayload(Self.mergedStructure(earlier, held.updates))
+        else { return }
+        let merged = AgendaMutationProposal(
+            schemaVersion: conflict.schemaVersion,
+            mutationID: conflict.mutationID,
+            deviceID: conflict.deviceID,
+            entityID: conflict.entityID,
+            operation: conflict.operation,
+            baseRevision: conflict.baseRevision,
+            baseStructureRevision: conflict.baseStructureRevision,
+            proposedPayload: payload,
+            entityKind: conflict.entityKind,
+            deviceSequence: conflict.deviceSequence
+        )
+        if let data = try? JSONEncoder().encode(merged) {
+            upsertMetadata(key: "conflict-proposal-\(conflict.mutationID)", value: data)
+        }
+        let scope = structurePendingScope(mutationID: conflict.mutationID, fallback: [])
+            .union(held.scopeIDs)
+        if let data = try? JSONEncoder().encode(scope.sorted()) {
+            upsertMetadata(key: "pending-structure-scope-\(conflict.mutationID)", value: data)
+        }
+    }
+
+    private func saveHeldStructure(_ held: AgendaHeldStructureEdit) throws {
+        upsertMetadata(
+            key: Self.heldStructurePrefix + held.projectID,
+            value: try JSONEncoder().encode(held)
+        )
+    }
+
+    // MARK: Deletes
+
+    /// Whether deleting this todo now could be refused or break other
+    /// changes: the Mac doesn't have it (or a sub-item) yet, a change to
+    /// one of them is on its way, or a move of its list is.
+    func deleteMustWait(todoID: String) -> Bool {
+        let pending = pendingMutations()
+        guard let projectID = projectID(ofTodo: todoID, pending: pending) else { return true }
+        let subtree = Set(macSubtree(rootID: todoID))
+        if hasRestoreIntent(todoID: todoID) { return true }
+        if subtree.contains(where: { id in
+            hasRestoreIntent(todoID: id) || pending.contains { $0.entityID == id }
+        }) {
+            return true
+        }
+        if !isLiveOnMac(todoID: todoID) { return true }
+        if heldStructureEdit(projectID: projectID) != nil { return true }
+        return pending.contains {
+            $0.entityKind == .project && $0.entityID == projectID && $0.operation == .structureEdit
+        }
+    }
+
+    /// Delete this todo once nothing is ahead of it. Gone from the board
+    /// at once.
+    func holdDelete(todoID: String) throws {
+        guard let projectID = projectID(ofTodo: todoID) else { throw CocoaError(.fileNoSuchFile) }
+        let held = AgendaHeldDelete(todoID: todoID, projectID: projectID, heldAt: Date())
+        upsertMetadata(key: Self.heldDeletePrefix + todoID, value: try JSONEncoder().encode(held))
+        try context.save()
+        reloadPublishedValues()
+    }
+
+    /// Send each held delete nothing is ahead of any more, against the
+    /// revision the Mac confirmed. A todo the Mac never added (it refused
+    /// the create) or already deleted needs none. Returns the records.
+    func releaseHeldDeletes() -> [CKRecord] {
+        var records: [CKRecord] = []
+        for held in heldDeletes() {
+            let key = Self.heldDeletePrefix + held.todoID
+            let subtree = macSubtree(rootID: held.todoID)
+            if hasRestoreIntent(todoID: held.todoID) || isWaitingForTheMac(held.todoID) {
+                continue
+            }
+            if isLiveOnMac(todoID: held.todoID) {
+                if deleteMustWait(todoID: held.todoID) { continue }
+                do {
+                    records.append(try prepareMutation(
+                        entityID: held.todoID,
+                        operation: .delete,
+                        baseRevision: try todoRevision(held.todoID),
+                        proposedPayload: nil
+                    ))
+                } catch {
+                    lastError = "Could not send a delete: \(error.localizedDescription)"
+                    continue
+                }
+            }
+            // Sent, or nothing left to delete: changes held for the todo
+            // and its sub-items go with it.
+            deleteMetadata(key: key)
+            dropHeldEdits(todoIDs: subtree)
+        }
+        try? context.save()
+        reloadPublishedValues()
+        return records
+    }
+
+    /// The todo's create or resurrect is still on its way.
+    private func isWaitingForTheMac(_ todoID: String) -> Bool {
+        pendingMutations().contains {
+            $0.entityID == todoID && ($0.operation == .create || $0.operation == .resurrect)
+        }
+    }
+
+    /// The todo and its sub-items as the Mac has them (what its delete takes).
+    private func macSubtree(rootID: String) -> [String] {
+        let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        return Self.subtree(
+            rootID: rootID,
+            links: cached.filter { $0.deletedAt == nil }.map { ($0.stableID, $0.parentStableID) }
+        )
+    }
+
+    /// Todos in a held delete: their own changes wait with it.
+    func heldDeleteSubtreeIDs() -> Set<String> {
+        let deletes = heldDeletes()
+        guard !deletes.isEmpty else { return [] }
+        let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        let links = cached.map { ($0.stableID, $0.parentStableID) }
+        return Set(deletes.flatMap { Self.subtree(rootID: $0.todoID, links: links) })
+    }
+}
+
 #if DEBUG
 extension MobileAgendaStore {
     /// Sample boards only (`AgendaPreviewMacConfirms`): what a Mac would do
@@ -3096,10 +3718,24 @@ extension MobileAgendaStore {
         _ = await applyFetchedCycle(
             AgendaCloudFetchCycle(records: records, physicalDeletions: [], zoneDeleted: false)
         )
+        let now = ISO8601DateFormatter().string(from: Date())
         for mutation in pendingMutations() {
+            if mutation.operation == .delete {
+                // As the Mac would: the todo and its sub-items are gone.
+                let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+                let ids = Set(Self.subtree(
+                    rootID: mutation.entityID,
+                    links: cached.filter { $0.deletedAt == nil }.map { ($0.stableID, $0.parentStableID) }
+                ))
+                for todo in cached where ids.contains(todo.stableID) { todo.deletedAt = now }
+            }
             clearPendingMutationMetadata(mutationID: mutation.mutationID)
         }
         dropHeldEdits(todoIDs: heldEdits().map(\.todoID))
+        // The board as shown is now the Mac's, held moves included.
+        for held in heldStructureEdits() {
+            deleteMetadata(key: Self.heldStructurePrefix + held.projectID)
+        }
         try? context.save()
         reloadPublishedValues()
     }

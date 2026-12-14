@@ -1387,5 +1387,234 @@ class HeldPhoneEditTests(unittest.TestCase):
                 self.assertEqual(self.conflicts(), 0)
 
 
+
+class QueuedPhoneMoveTests(unittest.TestCase):
+    """Moves the phone made while an earlier change to the same list was on
+    its way to the Mac (Agenda todo 2634).
+
+    The phone holds such a move, merging later ones into it, and sends one
+    move once the earlier change is confirmed: fitted to the list as the Mac
+    confirmed it, against the revisions that change left (ios
+    QueuedStructureTests builds these mutations). The Mac ends where the
+    phone shows with no conflicts; if the Mac's own list changed meanwhile,
+    the held move is refused as stale like any other, and the Mac's change
+    stays.
+    """
+
+    setUp_base = SyncRecoveryScratchTests.setUp
+    tearDown = SyncRecoveryScratchTests.tearDown
+    apply = SyncRecoveryScratchTests.apply
+
+    def setUp(self):
+        self.setUp_base()
+        now = "2026-08-09T20:00:00+00:00"
+        rows = [
+            ("todo-2", None, 10, 0),
+            ("todo-3", None, 20, 0),
+            ("todo-sub", "todo-1", 0, 0),
+            ("todo-later", None, 0, 1),
+        ]
+        for stable_id, parent, order, later in rows:
+            parent_id = (
+                self.conn.execute(
+                    "SELECT id FROM todos WHERE stable_uuid = ?", (parent,)
+                ).fetchone()[0]
+                if parent
+                else None
+            )
+            self.conn.execute(
+                """
+                INSERT INTO todos (
+                    project_id, parent_id, text, display_order, for_later,
+                    created_at, updated_at, stable_uuid
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (parent_id, stable_id, order, later, now, now, stable_id),
+            )
+
+    @staticmethod
+    def update(stable_id, order, *, parent=None, later=False):
+        return {
+            "stable_id": stable_id,
+            "parent_stable_id": parent,
+            "display_order": order,
+            "for_later": later,
+        }
+
+    def move(self, mutation_id, updates, base, device="phone"):
+        return MutationProposal(
+            schema_version=2,
+            mutation_id=mutation_id,
+            device_id=device,
+            entity_id="project-1",
+            entity_kind=EntityKind.PROJECT,
+            operation=MutationOperation.STRUCTURE_EDIT,
+            base_revision=base,
+            base_structure_revision=base,
+            proposed_payload=json.dumps({"updates": updates}, sort_keys=True),
+        )
+
+    def todo_mutation(self, mutation_id, entity_id, operation, payload=None):
+        return MutationProposal(
+            schema_version=2,
+            mutation_id=mutation_id,
+            device_id="phone",
+            entity_id=entity_id,
+            operation=operation,
+            base_revision=0,
+            proposed_payload=json.dumps(payload, sort_keys=True) if payload else None,
+            entity_kind=EntityKind.TODO,
+        )
+
+    def board(self):
+        return [
+            tuple(row)
+            for row in self.conn.execute(
+                """
+                SELECT t.stable_uuid, p.stable_uuid, t.display_order, t.for_later
+                FROM todos t LEFT JOIN todos p ON p.id = t.parent_id
+                WHERE t.sync_deleted_at IS NULL
+                ORDER BY p.stable_uuid IS NOT NULL, p.stable_uuid, t.for_later,
+                    t.display_order
+                """
+            )
+        ]
+
+    def conflicts(self):
+        return self.conn.execute("SELECT COUNT(*) FROM sync_conflicts").fetchone()[0]
+
+    def first_move(self):
+        """The first move: todo-3 to the top of the main list."""
+        return self.move("first", [
+            self.update("todo-3", 0),
+            self.update("todo-1", 10),
+            self.update("todo-2", 20),
+        ], 0)
+
+    def test_a_held_move_goes_out_after_the_first_with_no_conflict(self):
+        first = self.apply(self.first_move())
+        self.assertEqual(first["outcome"], "accept")
+        # Then todo-2 to Later, made while the first was on its way.
+        held = self.apply(self.move("held", [
+            self.update("todo-3", 0),
+            self.update("todo-1", 10),
+            self.update("todo-later", 0, later=True),
+            self.update("todo-2", 10, later=True),
+        ], 1))
+        self.assertEqual(held["outcome"], "accept", held)
+        self.assertEqual(self.board(), [
+            ("todo-3", None, 0, 0), ("todo-1", None, 10, 0),
+            ("todo-later", None, 0, 1), ("todo-2", None, 10, 1),
+            ("todo-sub", "todo-1", 0, 0),
+        ])
+        self.assertEqual(self.conflicts(), 0)
+
+    def test_the_same_move_sent_without_waiting_would_be_refused(self):
+        """Why the phone holds it: sent against the list it saw, it reaches
+        the Mac after the first and is stale."""
+        self.apply(self.first_move())
+        early = self.apply(self.move("early", [
+            self.update("todo-1", 0),
+            self.update("todo-3", 10),
+            self.update("todo-later", 0, later=True),
+            self.update("todo-2", 10, later=True),
+        ], 0))
+        self.assertEqual(early["outcome"], "conflict")
+
+    def test_undo_then_drag_goes_out_as_one_move(self):
+        """Move todo-1 (with its sub-item) to Later; undo; drag todo-3 to the
+        top. The undo and the drag merge into one held move."""
+        self.apply(self.move("to-later", [
+            self.update("todo-2", 0),
+            self.update("todo-3", 10),
+            self.update("todo-later", 0, later=True),
+            self.update("todo-1", 10, later=True),
+        ], 0))
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT for_later FROM todos WHERE stable_uuid = 'todo-sub'"
+            ).fetchone()[0],
+            1,
+        )
+        held = self.apply(self.move("undo-and-drag", [
+            self.update("todo-3", 0),
+            self.update("todo-1", 10),
+            self.update("todo-2", 20),
+            self.update("todo-later", 0, later=True),
+        ], 1))
+        self.assertEqual(held["outcome"], "accept", held)
+        self.assertEqual(self.board(), [
+            ("todo-3", None, 0, 0), ("todo-1", None, 10, 0), ("todo-2", None, 20, 0),
+            ("todo-later", None, 0, 1), ("todo-sub", "todo-1", 0, 0),
+        ])
+        self.assertEqual(self.conflicts(), 0)
+
+    def test_a_new_todo_moved_before_the_mac_added_it(self):
+        created = self.apply(self.todo_mutation(
+            "create", "new-todo", MutationOperation.CREATE,
+            {"project_stable_id": "project-1", "text": "New"},
+        ))
+        self.assertEqual(created["outcome"], "accept")
+        moved = self.apply(self.move("held", [
+            self.update("todo-1", 0),
+            self.update("todo-2", 10),
+            self.update("todo-3", 20),
+            self.update("todo-later", 0, later=True),
+            self.update("new-todo", 10, later=True),
+        ], 1))
+        self.assertEqual(moved["outcome"], "accept", moved)
+        self.assertIn(("new-todo", None, 10, 1), self.board())
+        self.assertEqual(self.conflicts(), 0)
+
+    def test_a_new_todo_deleted_before_the_mac_added_it(self):
+        self.apply(self.todo_mutation(
+            "create", "new-todo", MutationOperation.CREATE,
+            {"project_stable_id": "project-1", "text": "New"},
+        ))
+        deleted = self.apply(
+            self.todo_mutation("delete", "new-todo", MutationOperation.DELETE)
+        )
+        self.assertEqual(deleted["outcome"], "accept", deleted)
+        self.assertNotIn("new-todo", [row[0] for row in self.board()])
+        self.assertEqual(self.conflicts(), 0)
+
+    def test_a_mac_move_after_the_first_makes_the_held_move_a_conflict(self):
+        self.apply(self.first_move())
+        # On the Mac (another writer): todo-2 under todo-1.
+        mac = self.apply(self.move("mac", [
+            self.update("todo-3", 0),
+            self.update("todo-1", 10),
+            self.update("todo-sub", 0, parent="todo-1"),
+            self.update("todo-2", 10, parent="todo-1"),
+        ], 1, device="mac"))
+        self.assertEqual(mac["outcome"], "accept", mac)
+        # The held move goes out at the revisions after the first.
+        held = self.apply(self.move("held", [
+            self.update("todo-3", 0),
+            self.update("todo-1", 10),
+            self.update("todo-later", 0, later=True),
+            self.update("todo-2", 10, later=True),
+        ], 1))
+        self.assertEqual(held["outcome"], "conflict")
+        self.assertIn(("todo-2", "todo-1", 10, 0), self.board(), "the Mac's change stays")
+        self.assertEqual(self.conflicts(), 1)
+
+    def test_a_mac_move_before_the_first_refuses_it_and_the_phone_sends_no_more(self):
+        mac = self.apply(self.move("mac", [
+            self.update("todo-2", 0),
+            self.update("todo-1", 10),
+            self.update("todo-3", 20),
+        ], 0, device="mac"))
+        self.assertEqual(mac["outcome"], "accept")
+        first = self.apply(self.first_move())
+        self.assertEqual(first["outcome"], "conflict")
+        self.assertEqual(first["reason"], "stale_revision")
+        # The held move joins the refused one in Needs Review on the phone.
+        self.assertEqual(
+            [row[0] for row in self.board() if row[1] is None and not row[3]],
+            ["todo-2", "todo-1", "todo-3"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

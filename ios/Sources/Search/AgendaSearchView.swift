@@ -170,7 +170,11 @@ struct AgendaSearchView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(results) { result in
                             Button { open(result) } label: {
-                                AgendaSearchResultRow(result: result, tokens: tokens)
+                                AgendaSearchResultRow(
+                                    result: result,
+                                    tokens: tokens,
+                                    pending: sync.store.pendingTodoIDs.contains(result.todo.id)
+                                )
                             }
                             .buttonStyle(AgendaSearchRowButtonStyle())
                             .accessibilityIdentifier("search-result-\(result.id)")
@@ -221,6 +225,7 @@ struct AgendaSearchView: View {
             todoID: todo.id,
             values: AgendaTodoEditValues(todo: todo),
             statusEditingDisabled: sync.store.statusLockedTodoIDs.contains(todo.id),
+            pending: sync.store.pendingTodoIDs.contains(todo.id),
             notes: todo.notes,
             brief: todo.brief
         )
@@ -242,6 +247,8 @@ struct AgendaSearchResultRow: View {
     @Environment(\.agendaPointsEnabled) private var pointsEnabled
     let result: AgendaSearchResult
     let tokens: [String]
+    /// A change to it is saved here and not yet on the Mac.
+    var pending = false
 
     private var todo: TodoViewValue { result.todo }
 
@@ -284,6 +291,10 @@ struct AgendaSearchResultRow: View {
                 }
             }
             Spacer(minLength: 4)
+            if pending {
+                AgendaPendingMark(size: 11)
+                    .padding(.top, 3)
+            }
             if pointsEnabled, let effort = todo.effort {
                 Text("\(effort)")
                     .font(.system(size: 11, weight: .medium).monospacedDigit())

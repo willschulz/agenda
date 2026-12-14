@@ -97,7 +97,7 @@ enum AgendaRowTint {
 /// Everything a row needs to act on its todo, decided by the card.
 struct AgendaTodoRowContext {
     let projectPending: Bool
-    /// A change to it is still waiting for the Mac (shows the clock).
+    /// A change to it is still waiting for the Mac (shows the cloud mark).
     let pending: Bool
     let pendingCreate: Bool
     /// It can't take another edit yet: see MobileAgendaStore.statusLockedTodoIDs.
@@ -125,9 +125,8 @@ struct AgendaTodoRowView: View {
 
     private var todo: TodoViewValue { node.todo }
     private var canChangeStatus: Bool { !context.locked }
-    private var canMove: Bool {
-        !context.projectPending && !context.pending && !todo.completed
-    }
+    /// Moves never wait: one the Mac can't take yet is held on the phone.
+    private var canMove: Bool { !todo.completed }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -235,15 +234,22 @@ struct AgendaTodoRowView: View {
         }
     }
 
-    /// A todo held by a pending move or delete (or any pending change,
-    /// a new todo's included, with a Mac too old to chain edits) waits for
-    /// the Mac.
+    /// With a Mac too old to chain edits, a todo with a pending change (a
+    /// new todo's included) takes its next status change once the Mac
+    /// has the last one.
     private func explainPending() {
         board.showToast(
             context.pendingCreate
                 ? "New todo — waiting for your Mac to add it"
                 : "Waiting for your Mac to confirm the last change"
         )
+    }
+
+    /// Why the status actions are dimmed (the menu's section title).
+    private var lockedReason: String {
+        context.pendingCreate
+            ? "Status changes: once your Mac has this todo"
+            : "Status changes: once your Mac has the last one"
     }
 
     private func setCompleted(_ completed: Bool) {
@@ -292,10 +298,7 @@ struct AgendaTodoRowView: View {
                 .accessibilityLabel("Notes")
             }
             if context.pending {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(scale.font(10, weight: .semibold))
-                    .foregroundStyle(AgendaPalette.accent)
-                    .accessibilityLabel("Waiting for the Mac")
+                AgendaPendingMark(size: scale.s(11))
             }
         }
     }
@@ -310,9 +313,23 @@ struct AgendaTodoRowView: View {
 
     @ViewBuilder private var menu: some View {
         if !canChangeStatus {
-            Text(context.pendingCreate
-                ? "Waiting for your Mac to add this todo"
-                : "Waiting for your Mac to confirm the last change")
+            // Shown, dimmed, with why: only a Mac too old to chain edits
+            // makes a todo wait for its last change to be confirmed.
+            Section(lockedReason) {
+                Button(
+                    todo.completed ? "Reopen" : "Complete",
+                    systemImage: todo.completed ? "arrow.uturn.backward.circle" : "checkmark.circle"
+                ) {}
+                .disabled(true)
+                if !todo.completed {
+                    Button("Working", systemImage: "play.fill") {}
+                        .disabled(true)
+                }
+                if !canEditText, !todo.completed {
+                    Button("Edit Text", systemImage: "pencil") {}
+                        .disabled(true)
+                }
+            }
         }
         if canChangeStatus {
             Section {
@@ -420,11 +437,10 @@ struct AgendaTodoRowView: View {
                 UIPasteboard.general.string = todo.text
             }
         }
-        if !context.pending, !context.projectPending {
-            Section {
-                Button("Delete…", systemImage: "trash", role: .destructive) {
-                    requestDelete()
-                }
+        // A delete the Mac can't take yet is held on the phone.
+        Section {
+            Button("Delete…", systemImage: "trash", role: .destructive) {
+                requestDelete()
             }
         }
     }
@@ -455,11 +471,9 @@ struct AgendaTodoRowView: View {
     @discardableResult
     private func move(_ movedID: String, intent: AgendaStructureDropIntent) -> Bool {
         guard
-            !context.projectPending,
             let moved = sync.store.todos.first(where: { $0.id == movedID }),
             moved.projectID == todo.projectID,
-            !moved.completed,
-            !sync.store.pendingTodoIDs.contains(movedID)
+            !moved.completed
         else {
             board.showToast("Todos move within their own project")
             return false
@@ -486,6 +500,7 @@ struct AgendaTodoRowView: View {
             todoID: todo.id,
             values: AgendaTodoEditValues(todo: todo),
             statusEditingDisabled: context.locked,
+            pending: context.pending,
             notes: todo.notes,
             brief: todo.brief
         )
@@ -684,6 +699,23 @@ struct AgendaSubItemToggle: View {
             (expanded ? "Hide" : "Show") + " \(node.children.count) sub-items"
         )
         .accessibilityIdentifier("subitems-\(node.todo.id)")
+    }
+}
+
+/// A change saved on this iPhone that isn't on the Mac yet: a cloud with
+/// an up arrow, as for a recording on its way, in the quiet text colour.
+/// (Not a clock: the deadline chip has that, and the old clock with an
+/// arrow read as "history".)
+struct AgendaPendingMark: View {
+    static let symbol = "icloud.and.arrow.up"
+    static let label = "Waiting for the Mac"
+    var size: CGFloat = 11
+
+    var body: some View {
+        Image(systemName: Self.symbol)
+            .font(.system(size: size, weight: .medium))
+            .foregroundStyle(AgendaPalette.muted)
+            .accessibilityLabel(Self.label)
     }
 }
 

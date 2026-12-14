@@ -76,7 +76,7 @@
           "onStart": "dismissKeyboard",
           "anchor": "board.row.{made:todo1}",
           "title": "Your Mac adds it",
-          "body": "Your phone sends each change to your Mac through your own iCloud, and the Mac puts it on the board. Until then the row shows a small clock.",
+          "body": "Your phone sends each change to your Mac through your own iCloud, and the Mac puts it on the board. Until then the row shows a small cloud with an arrow.",
           "ring": "steady",
           "completeOn": "macConfirmed",
           "param": "{made:todo1}"
@@ -98,7 +98,7 @@
           "padding": 5,
           "waitsForMac": "{made:todo1}",
           "title": "Finish it",
-          "body": "Tap again when it's done. No need to wait for your Mac: the clock stays until it has every change, even if it's asleep right now.",
+          "body": "Tap again when it's done. No need to wait for your Mac: the cloud stays until it has every change, even if it's asleep right now.",
           "doThis": "Tap the circle again",
           "completeOn": "todoCompleted",
           "param": "{made:todo1}"

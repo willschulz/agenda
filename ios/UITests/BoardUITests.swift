@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 
 /// Drives the board in a simulator with the sample board (Debug builds only).
@@ -82,6 +83,155 @@ final class BoardUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Waiting for your Mac to confirm the last change"]
             .waitForExistence(timeout: 2))
         XCTAssertEqual(check.label, "Complete")
+    }
+
+    // MARK: The long-press menu while a change waits for the Mac
+
+    /// A new todo the Mac hasn't added: every action is offered and works.
+    func testMenuOnANewTodoOffersEverythingAndItWorks() {
+        addTodo("Buy stamps")
+        menu(on: "Buy stamps")
+        for name in ["Complete", "Move to Later", "Edit Text", "Details…", "Delete…"] {
+            XCTAssertTrue(item(name).exists, "\(name) missing")
+            XCTAssertTrue(item(name).isEnabled, "\(name) dimmed")
+        }
+        shot("menu-new-todo")
+        item("Move to Later").tap()
+        XCTAssertTrue(waitForAbsence(app.staticTexts["Buy stamps"]))
+        XCTAssertTrue(waitForLabel(app.buttons["later-agenda"], "Later, 3 todos"))
+
+        addTodo("Buy envelopes")
+        delete("Buy envelopes")
+        XCTAssertTrue(waitForAbsence(app.staticTexts["Buy envelopes"]))
+    }
+
+    /// A todo brought back with shake to undo, not yet back on the Mac.
+    func testMenuOnARestoredTodoOffersEverythingAndItWorks() {
+        delete("Write the release notes")
+        XCTAssertTrue(waitForAbsence(app.staticTexts["Write the release notes"]))
+        shake()
+        let undo = app.alerts.buttons["Undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        let back = app.staticTexts["Write the release notes"].waitForExistence(timeout: 10)
+        if !back { shot("restored-missing") }
+        XCTAssertTrue(back)
+        menu(on: "Write the release notes")
+        for name in ["Complete", "Move Up", "Move to Later", "Details…", "Delete…"] {
+            XCTAssertTrue(item(name).exists, "\(name) missing")
+            XCTAssertTrue(item(name).isEnabled, "\(name) dimmed")
+        }
+        shot("menu-restored-todo")
+        item("Move to Later").tap()
+        XCTAssertTrue(waitForLabel(app.buttons["later-agenda"], "Later, 3 todos"))
+    }
+
+    /// Moved, the move still on its way: everything is offered.
+    func testMenuWhileAMoveIsPending() {
+        menu(on: "Write the release notes")
+        item("Move Up").tap()
+        XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.waitForExistence(timeout: 3))
+        menu(on: "Write the release notes")
+        for name in ["Complete", "Move Up", "Move Down", "Indent", "Move to Later", "Delete…"] {
+            XCTAssertTrue(item(name).exists, "\(name) missing")
+            XCTAssertTrue(item(name).isEnabled, "\(name) dimmed")
+        }
+        shot("menu-pending-move")
+        item("Complete").tap()
+        XCTAssertTrue(waitForLabel(app.buttons["check-agenda-6"], "Reopen"))
+    }
+
+    /// An older Mac takes one change to a todo at a time: the status
+    /// actions show, dimmed, under why. Moving and deleting still work.
+    func testOlderMacMenuDimsStatusAndSaysWhy() {
+        app.terminate()
+        app.launchArguments += ["-AgendaPreviewOldMac", "YES"]
+        app.launch()
+        let check = app.buttons["check-agenda-6"]
+        XCTAssertTrue(check.waitForExistence(timeout: 10))
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Complete"))
+        menu(on: "Write the release notes")
+        XCTAssertTrue(app.staticTexts["Status changes: once your Mac has the last one"].exists)
+        XCTAssertTrue(item("Complete").exists)
+        XCTAssertFalse(item("Complete").isEnabled)
+        XCTAssertTrue(item("Move to Later").isEnabled)
+        XCTAssertTrue(item("Delete…").isEnabled)
+        shot("menu-older-mac")
+        item("Move to Later").tap()
+        XCTAssertTrue(waitForLabel(app.buttons["later-agenda"], "Later, 3 todos"))
+    }
+
+    /// Screenshots of the pending mark and the menus in dark mode.
+    func testPendingStatesInDarkMode() {
+        app.terminate()
+        app.launchArguments += ["-AgendaAppearance", "dark"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
+        app.buttons["check-agenda-6"].tap()
+        addTodo("Buy stamps")
+        XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.waitForExistence(timeout: 3))
+        shot("pending-rows-dark")
+        menu(on: "Buy stamps")
+        shot("menu-new-todo-dark")
+        item("Move Down").tap()
+        menu(on: "Write the release notes")
+        shot("menu-pending-move-dark")
+        item("Details…").tap()
+        XCTAssertTrue(app.navigationBars["Todo Details"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Saved on this iPhone; on its way to your Mac."].exists)
+        shot("details-pending-dark")
+    }
+
+    func testPendingStatesInLightMode() {
+        app.buttons["check-agenda-6"].tap()
+        addTodo("Buy stamps")
+        XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.waitForExistence(timeout: 3))
+        shot("pending-rows-light")
+        // The menu also puts the keyboard away.
+        menu(on: "Buy stamps")
+        item("Move Down").tap()
+        menu(on: "Write the release notes")
+        item("Details…").tap()
+        XCTAssertTrue(app.navigationBars["Todo Details"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Saved on this iPhone; on its way to your Mac."].exists)
+        shot("details-pending-light")
+    }
+
+    /// An item of the open long-press menu.
+    private func item(_ name: String) -> XCUIElement {
+        app.collectionViews.buttons[name].firstMatch
+    }
+
+    private func addTodo(_ text: String) {
+        let field = app.textFields["add-todo-Agenda"]
+        field.tap()
+        field.typeText(text + "\n")
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 3))
+    }
+
+    private func menu(on text: String) {
+        app.staticTexts[text].press(forDuration: 1.0)
+        XCTAssertTrue(item("Details…").waitForExistence(timeout: 3))
+    }
+
+    private func delete(_ text: String) {
+        app.staticTexts[text].press(forDuration: 1.0)
+        let delete = app.buttons["Delete…"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 3))
+        delete.tap()
+        let confirm = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 3))
+        confirm.tap()
+    }
+
+    /// What Device › Shake does in the Simulator.
+    private func shake() {
+        typealias NotifyPost = @convention(c) (UnsafePointer<CChar>) -> UInt32
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "notify_post") else {
+            return XCTFail("notify_post unavailable")
+        }
+        _ = unsafeBitCast(symbol, to: NotifyPost.self)("com.apple.UIKit.SimulatorShake")
     }
 
     func testDetailsStayEditableWhileAChangeIsPending() {

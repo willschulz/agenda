@@ -306,12 +306,10 @@ struct AgendaLaterToggle: View {
         .buttonStyle(.plain)
         .dropDestination(for: String.self) { values, _ in
             guard
-                !projectPending,
                 let movedID = values.first,
                 let moved = sync.store.todos.first(where: { $0.id == movedID }),
                 moved.projectID == projectID,
-                !moved.completed,
-                !sync.store.pendingTodoIDs.contains(movedID)
+                !moved.completed
             else { return false }
             AgendaHaptics.tap()
             sync.moveTodo(projectID: projectID, todoID: movedID, intent: .root(forLater: true))
