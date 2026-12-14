@@ -2,6 +2,7 @@ import AgendaSyncCore
 import CloudKit
 import Combine
 import Foundation
+import Network
 #if DEBUG
 import os
 
@@ -70,6 +71,9 @@ final class MobileSyncController: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
     private var typingInvalidationGate = AgendaTypingInvalidationGate()
+    private var pathMonitor: NWPathMonitor?
+    /// The last network state seen, so only a change acts.
+    private var networkReachable = true
 #if DEBUG
     private var previewSeeded = false
 #endif
@@ -124,6 +128,7 @@ final class MobileSyncController: ObservableObject {
             if !previewSeeded {
                 previewSeeded = true
                 Task { await AgendaPreviewData.seed(store) }
+                AgendaPreviewData.playSyncIssue(self)
             }
             return
         }
@@ -139,20 +144,24 @@ final class MobileSyncController: ObservableObject {
         let engine = AgendaSyncEngine(store: store)
         self.engine = engine
         startPolling()
+        startWatchingNetwork()
         startTask = Task {
             do {
                 await engine.start()
                 let account = try await engine.accountStatus()
-                guard account == .available else {
-                    status = "iCloud unavailable — offline data remains available"
+                if let issue = AgendaSyncIssue.forAccountStatus(account) {
+                    store.noteSyncIssue(
+                        issue,
+                        detail: "iCloud account status \(account.rawValue)"
+                    )
+                    status = Self.statusText(for: issue)
                     return
                 }
                 try await runSyncCycle(engine: engine)
                 print("AgendaMobile: CloudKit fetch completed")
                 try await runConfiguredTestEditIfNeeded(engine: engine)
             } catch {
-                status = "Offline — cached Agenda data remains available"
-                print("AgendaMobile: sync failed: \(error)")
+                noteFailure(error)
             }
         }
     }
@@ -171,6 +180,7 @@ final class MobileSyncController: ObservableObject {
             try await runSyncCycle(engine: engine)
             return true
         } catch {
+            noteFailure(error)
             return false
         }
     }
@@ -185,7 +195,7 @@ final class MobileSyncController: ObservableObject {
             do {
                 try await runSyncCycle(engine: engine)
             } catch {
-                status = "Offline — cached Agenda data remains available"
+                noteFailure(error)
             }
         }
     }
@@ -201,7 +211,7 @@ final class MobileSyncController: ObservableObject {
                 do {
                     try await self.runSyncCycle(engine: engine)
                 } catch {
-                    self.status = "Offline — cached Agenda data remains available"
+                    self.noteFailure(error)
                 }
             }
         }
@@ -341,9 +351,72 @@ final class MobileSyncController: ObservableObject {
         print("AgendaMobile: sync paused: \(reason)")
     }
 
+    /// A sync step failed: say why, quietly when it's only the network.
+    /// Real failures keep the status line; data problems reach `lastError`
+    /// through the store, as before.
+    private func noteFailure(_ error: Error) {
+        let issue = AgendaSyncIssue.classify(error)
+        store.noteSyncIssue(issue, detail: String(describing: error))
+        guard issue != .cancelled else { return }
+        status = Self.statusText(for: issue)
+    }
+
+    static func statusText(for issue: AgendaSyncIssue) -> String {
+        switch issue {
+        case .offline, .cancelled:
+            return "Offline — cached Agenda data remains available"
+        case .serviceUnavailable:
+            return "iCloud is busy — cached Agenda data remains available"
+        case .notSignedIn:
+            return "Not signed in to iCloud — cached Agenda data remains available"
+        case .accountNeedsAttention:
+            return "iCloud needs attention in Settings — cached Agenda data remains available"
+        case .storageFull:
+            return "iCloud storage is full — cached Agenda data remains available"
+        case .failed:
+            return "Sync check failed — cached Agenda data remains available"
+        }
+    }
+
+    /// Watch for the network going and coming back. Going offline shows
+    /// the quiet offline state at once; coming back checks iCloud right
+    /// away (rather than at the next 30-second poll), which clears it.
+    private func startWatchingNetwork() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let reachable = path.status == .satisfied
+            Task { @MainActor in
+                self?.networkPathChanged(reachable: reachable)
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "AgendaMobile.network"))
+        pathMonitor = monitor
+    }
+
+    func networkPathChanged(reachable: Bool) {
+        guard reachable != networkReachable else { return }
+        networkReachable = reachable
+        guard reachable else {
+            store.noteSyncIssue(.offline, detail: "No network connection")
+            status = Self.statusText(for: .offline)
+            return
+        }
+#if DEBUG
+        if AgendaPreviewData.isEnabled {
+            // No iCloud in preview: coming back online stands in for the
+            // check that would succeed.
+            markSynced()
+            return
+        }
+#endif
+        syncNow()
+    }
+
     private func markSynced() {
         let now = Date()
         store.clearSyncError()
+        store.clearSyncIssue()
         lastSuccessfulSyncAt = now
         let time = now.formatted(date: .omitted, time: .shortened)
         if store.pendingMutationCount > 0 {
@@ -538,6 +611,10 @@ final class MobileSyncController: ObservableObject {
                 try await engine.sendNow()
                 status = "Sent — waiting for Mac confirmation"
             } catch {
+                store.noteSyncIssue(
+                    AgendaSyncIssue.classify(error),
+                    detail: String(describing: error)
+                )
                 status = "Saved offline — will retry automatically"
             }
         }
@@ -564,6 +641,10 @@ final class MobileSyncController: ObservableObject {
                 try await engine.sendNow()
                 status = "Sent — waiting for Mac confirmation"
             } catch {
+                store.noteSyncIssue(
+                    AgendaSyncIssue.classify(error),
+                    detail: String(describing: error)
+                )
                 status = "Saved offline — will retry automatically"
             }
         }

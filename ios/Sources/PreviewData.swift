@@ -70,6 +70,47 @@ enum AgendaPreviewData {
         }
     }
 
+    /// `-AgendaPreviewSyncIssue <kind>`: play a sync condition the
+    /// simulator can't produce (it has no Airplane Mode or iCloud here).
+    /// Kinds: offline, serviceDown, notSignedIn, accountNeedsAttention,
+    /// storageFull, failed. With offline, `-AgendaPreviewReconnectAfter N`
+    /// brings the network back after N seconds.
+    @MainActor
+    static func playSyncIssue(_ sync: MobileSyncController) {
+        let defaults = UserDefaults.standard
+        guard isEnabled, let kind = defaults.string(forKey: "AgendaPreviewSyncIssue") else {
+            return
+        }
+        let store = sync.store
+        switch kind {
+        case "offline":
+            sync.networkPathChanged(reachable: false)
+            let after = defaults.double(forKey: "AgendaPreviewReconnectAfter")
+            if after > 0 {
+                Task {
+                    try? await Task.sleep(for: .seconds(after))
+                    sync.networkPathChanged(reachable: true)
+                }
+            }
+        case "serviceDown":
+            store.noteSyncIssue(
+                .serviceUnavailable,
+                detail: "preview",
+                now: Date().addingTimeInterval(-AgendaSyncIssueTracker.serviceOutageNoticeAfter)
+            )
+        case "notSignedIn":
+            store.noteSyncIssue(.notSignedIn, detail: "preview")
+        case "accountNeedsAttention":
+            store.noteSyncIssue(.accountNeedsAttention, detail: "preview")
+        case "storageFull":
+            store.noteSyncIssue(.storageFull, detail: "preview")
+        case "failed":
+            Task { await store.reportSyncError("CloudKit save failed: The record could not be saved.") }
+        default:
+            break
+        }
+    }
+
     /// `-AgendaPreviewBulk N`: N more projects of 12 todos each, spread
     /// over the rows, for checking the board at a real board's size.
     private static func bulk(_ count: Int) -> ([ProjectViewValue], [TodoViewValue]) {

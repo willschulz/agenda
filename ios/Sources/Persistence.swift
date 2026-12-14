@@ -169,6 +169,11 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     @Published private(set) var projects: [ProjectViewValue] = []
     @Published private(set) var todos: [TodoViewValue] = []
     @Published private(set) var lastError: String?
+    /// The sync condition worth showing (offline, signed out, iCloud full
+    /// or down for a while), kept apart from `lastError`, which is for real
+    /// failures. Offline is shown quietly; see `AgendaSyncNotice`.
+    @Published private(set) var syncNotice: AgendaSyncNotice?
+    private var syncIssues = AgendaSyncIssueTracker()
     @Published private(set) var pendingTodoIDs = Set<String>()
     @Published private(set) var pendingCreateTodoIDs = Set<String>()
     /// Todos that can't take another edit until the Mac answers: new ones
@@ -766,6 +771,41 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     func clearSyncError() {
         if lastError != nil {
             lastError = nil
+        }
+    }
+
+    func reportSyncIssue(_ issue: AgendaSyncIssue, detail: String) async {
+        noteSyncIssue(issue, detail: detail)
+    }
+
+    /// Record why a sync step didn't go through. Expected conditions set
+    /// `syncNotice`; real failures (`.failed`) and cancellations leave it
+    /// alone (real save failures reach `lastError` through
+    /// `reportSyncError`). The system text goes to the log, not the screen.
+    func noteSyncIssue(
+        _ issue: AgendaSyncIssue,
+        detail: String?,
+        now: Date = Date()
+    ) {
+        // `now` is when the failure happened; the notice is judged against
+        // the current time.
+        if let detail {
+            print("AgendaMobile: sync \(issue): \(detail)")
+        }
+        syncIssues.report(issue, at: now)
+        refreshSyncNotice()
+    }
+
+    /// A sync check went through: whatever condition there was is over.
+    func clearSyncIssue() {
+        syncIssues.clear()
+        refreshSyncNotice()
+    }
+
+    func refreshSyncNotice(now: Date = Date()) {
+        let next = syncIssues.notice(at: now)
+        if syncNotice != next {
+            syncNotice = next
         }
     }
 

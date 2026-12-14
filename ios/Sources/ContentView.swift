@@ -420,13 +420,19 @@ struct AgendaTopBar: View {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { expanded = false }
     }
 
+    private var offline: Bool { sync.store.syncNotice == .offline }
+
+    /// Offline is not trouble: changes wait, and the rows' clocks show them.
     private var syncTrouble: Bool {
-        sync.store.lastError != nil || sync.store.stalledPendingMutationCount > 0
+        sync.store.lastError != nil
+            || sync.store.syncNotice?.isProblem == true
+            || (!offline && sync.store.stalledPendingMutationCount > 0)
     }
 
     /// The "…" shows sync trouble or unsent changes while the buttons are away.
     private var collapsedIcon: String {
         if syncTrouble { return "exclamationmark.icloud" }
+        if offline && sync.store.pendingMutationCount > 0 { return "icloud.slash" }
         if sync.store.pendingMutationCount > 0 { return "arrow.triangle.2.circlepath.icloud" }
         return "ellipsis"
     }
@@ -832,6 +838,8 @@ struct AgendaSyncBanner: View {
     let status: String
     let error: String?
 
+    private var notice: AgendaSyncNotice? { sync.store.syncNotice }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if let held = sync.store.heldDeletionBatch {
@@ -853,8 +861,21 @@ struct AgendaSyncBanner: View {
                 Text(error)
                     .font(.caption2)
                     .foregroundStyle(.orange)
+            } else if let notice, notice.isProblem {
+                Text(notice.message)
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("agenda-sync-notice")
             }
-            if sync.store.stalledPendingMutationCount > 0 {
+            if notice == .offline, sync.store.pendingMutationCount > 0 {
+                // Offline is normal: the rows' clocks already mark what
+                // hasn't reached the Mac. One quiet line says why.
+                Label(AgendaSyncNotice.offline.message, systemImage: "icloud.slash")
+                    .font(.caption2)
+                    .foregroundStyle(AgendaPalette.muted)
+                    .labelStyle(AgendaQuietNoticeLabelStyle())
+                    .accessibilityIdentifier("agenda-offline-notice")
+            } else if sync.store.stalledPendingMutationCount > 0 {
                 HStack(spacing: 8) {
                     Text(
                         "\(sync.store.stalledPendingMutationCount) change"
@@ -882,6 +903,17 @@ struct AgendaSyncBanner: View {
                 )
             }
         }
+    }
+}
+
+/// Icon and text read as one line (the icon is decoration).
+private struct AgendaQuietNoticeLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.accessibilityHidden(true)
+            configuration.title
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

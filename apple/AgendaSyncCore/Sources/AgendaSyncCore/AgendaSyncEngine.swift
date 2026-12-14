@@ -31,6 +31,11 @@ public protocol AgendaCloudSyncStore: Sendable {
     func accountChanged() async
     func accountAvailable(accountMarker: String?) async
     func reportSyncError(_ message: String) async
+    /// A save failed for a reason that isn't a data problem: offline,
+    /// iCloud busy, signed out, or out of storage. The engine keeps the
+    /// change pending either way; this only says what to show. `detail` is
+    /// the system's description, for logs rather than the screen.
+    func reportSyncIssue(_ issue: AgendaSyncIssue, detail: String) async
 }
 
 @available(macOS 14.0, iOS 17.0, *)
@@ -313,16 +318,18 @@ public final actor AgendaSyncEngine: CKSyncEngineDelegate {
                             "CloudKit conflict for \(failure.record.recordID.recordName); no local data was overwritten."
                         )
                     }
-                case .networkFailure, .networkUnavailable, .zoneBusy,
-                     .serviceUnavailable, .notAuthenticated,
-                     .operationCancelled:
-                    await store.reportSyncError(
-                        "CloudKit temporarily unavailable: \(failure.error.localizedDescription)"
-                    )
                 default:
-                    await store.reportSyncError(
-                        "CloudKit save failed: \(failure.error.localizedDescription)"
-                    )
+                    let issue = AgendaSyncIssue.classify(failure.error)
+                    if issue == .failed {
+                        await store.reportSyncError(
+                            "CloudKit save failed: \(failure.error.localizedDescription)"
+                        )
+                    } else {
+                        await store.reportSyncIssue(
+                            issue,
+                            detail: failure.error.localizedDescription
+                        )
+                    }
                 }
             }
 

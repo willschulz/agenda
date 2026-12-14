@@ -370,6 +370,12 @@ actor MacAgendaCloudStore: AgendaCloudSyncStore {
         NSLog("Agenda CloudKit: %@", message)
     }
 
+    /// The Mac shows no sync status on screen; offline and account
+    /// conditions are logged, and the change stays queued.
+    func reportSyncIssue(_ issue: AgendaSyncIssue, detail: String) async {
+        NSLog("Agenda CloudKit: save deferred (%@): %@", "\(issue)", detail)
+    }
+
     private func pendingArchive() throws -> [String: Data] {
         guard FileManager.default.fileExists(atPath: pendingURL.path) else {
             return [:]
