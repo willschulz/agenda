@@ -131,7 +131,7 @@ struct AgendaProjectSheet: View {
     private static let firstCompletedID = "project-first-completed"
 
     private func completedRow(_ todo: TodoViewValue) -> some View {
-        let pending = sync.store.pendingTodoIDs.contains(todo.id)
+        let pending = sync.store.statusLockedTodoIDs.contains(todo.id)
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Button {
                 AgendaHaptics.tap()

@@ -97,8 +97,11 @@ enum AgendaRowTint {
 /// Everything a row needs to act on its todo, decided by the card.
 struct AgendaTodoRowContext {
     let projectPending: Bool
+    /// A change to it is still waiting for the Mac (shows the clock).
     let pending: Bool
     let pendingCreate: Bool
+    /// It can't take another edit yet: see MobileAgendaStore.statusLockedTodoIDs.
+    let locked: Bool
     /// Sibling neighbours, for Move Up / Move Down / Indent.
     let previousSiblingID: String?
     let nextSiblingID: String?
@@ -121,7 +124,7 @@ struct AgendaTodoRowView: View {
     @State private var dropTargeted = false
 
     private var todo: TodoViewValue { node.todo }
-    private var canChangeStatus: Bool { !context.pending && !context.pendingCreate }
+    private var canChangeStatus: Bool { !context.locked }
     private var canMove: Bool {
         !context.projectPending && !context.pending && !todo.completed
     }
@@ -232,8 +235,8 @@ struct AgendaTodoRowView: View {
         }
     }
 
-    /// A todo takes one change at a time: the next waits until the Mac has
-    /// confirmed the last (two in flight would conflict there).
+    /// A todo held by a pending create, move or delete (or any pending
+    /// change, with a Mac too old to chain edits) waits for the Mac.
     private func explainPending() {
         board.showToast(
             context.pendingCreate
@@ -299,7 +302,7 @@ struct AgendaTodoRowView: View {
     // MARK: Text
 
     private var canEditText: Bool {
-        !todo.completed && (!context.pending || context.pendingCreate)
+        !todo.completed && (!context.locked || context.pendingCreate)
     }
 
     // MARK: Menu
@@ -481,7 +484,7 @@ struct AgendaTodoRowView: View {
         board.editDraft = AgendaTodoEditDraft(
             todoID: todo.id,
             values: AgendaTodoEditValues(todo: todo),
-            statusEditingDisabled: context.pendingCreate || context.pending,
+            statusEditingDisabled: context.locked,
             notes: todo.notes,
             brief: todo.brief
         )

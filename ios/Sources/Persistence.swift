@@ -171,6 +171,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     @Published private(set) var lastError: String?
     @Published private(set) var pendingTodoIDs = Set<String>()
     @Published private(set) var pendingCreateTodoIDs = Set<String>()
+    /// Todos that can't take another edit until the Mac answers: new ones
+    /// it hasn't added yet, ones in a pending move or delete, and, with a Mac
+    /// that can't chain edits, any todo with a change still pending.
+    @Published private(set) var statusLockedTodoIDs = Set<String>()
+    /// The Mac accepts sequenced edits that build on this phone's own
+    /// unconfirmed ones, so a todo can take several changes in a row.
+    @Published private(set) var chainedEditsSupported = false
     @Published private(set) var pendingProjectIDs = Set<String>()
     @Published private(set) var pendingMutationCount = 0
     @Published private(set) var stalledPendingMutationCount = 0
@@ -262,10 +269,15 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         }
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         upsertMetadata(key: key, value: data)
+        let wasChained = chainedEditsSupported
         publishBoardOrder(snapshot)
         reconcilePendingSettings(snapshot: snapshot)
         reconcilePendingDays(snapshot: snapshot)
         try? context.save()
+        if chainedEditsSupported != wasChained {
+            // Which todos wait for the Mac depends on it.
+            reloadPublishedValues()
+        }
     }
 
     private func publishBoardOrder(_ snapshot: AgendaBoardOrderSnapshot) {
@@ -283,6 +295,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if runningTodoIDs != running { runningTodoIDs = running }
         let touched = Set(snapshot.touchedTodoIDs ?? [])
         if touchedTodoIDs != touched { touchedTodoIDs = touched }
+        let chained = snapshot.chainedScalarEdits == true
+        if chainedEditsSupported != chained { chainedEditsSupported = chained }
     }
 
     private func reloadBoardOrder() {
@@ -627,6 +641,40 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             } catch {
                 lastError = "An unreadable mutation result was quarantined."
             }
+        }
+        collapseChainedConflicts()
+    }
+
+    /// A todo's chained edits each carry everything before them, so when
+    /// several conflict, only the newest needs a decision. Earlier ones are
+    /// dropped once a later edit to the same todo is pending or in conflict.
+    private func collapseChainedConflicts() {
+        let prefix = "conflict-proposal-"
+        let conflicted = ((try? context.fetch(FetchDescriptor<SyncMetadata>())) ?? [])
+            .filter { $0.key.hasPrefix(prefix) }
+            .compactMap {
+                try? JSONDecoder().decode(AgendaMutationProposal.self, from: $0.value)
+            }
+        let chained = (conflicted + pendingMutations()).filter {
+            $0.operation == .scalarEdit
+                && ($0.entityKind == .todo || $0.entityKind == nil)
+                && $0.deviceSequence != nil
+        }
+        var newest: [String: Int] = [:]
+        for mutation in chained {
+            newest[mutation.entityID] = max(
+                newest[mutation.entityID] ?? .min, mutation.deviceSequence ?? .min
+            )
+        }
+        for conflict in conflicted {
+            guard
+                conflict.operation == .scalarEdit,
+                let sequence = conflict.deviceSequence,
+                let latest = newest[conflict.entityID],
+                sequence < latest
+            else { continue }
+            deleteMetadata(key: "conflict-proposal-\(conflict.mutationID)")
+            deleteMetadata(key: "mutation-conflict-\(conflict.mutationID)")
         }
     }
 
@@ -1080,6 +1128,19 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         entityKind: AgendaContractEntityKind = .todo,
         pendingTodoIDs: Set<String> = []
     ) throws -> CKRecord {
+        var proposedPayload = proposedPayload
+        var deviceSequence: Int?
+        if chainedEditsSupported,
+           operation == .scalarEdit,
+           entityKind == .todo {
+            // Carry every change still waiting for this todo, so whichever
+            // edit the Mac applies last leaves the todo as the phone shows it.
+            proposedPayload = try chainedScalarPayload(
+                todoID: entityID,
+                newest: proposedPayload
+            )
+            deviceSequence = nextDeviceSequence()
+        }
         let mutation = AgendaMutationProposal(
             schemaVersion: agendaContractSchemaVersion,
             mutationID: UUID().uuidString.lowercased(),
@@ -1089,7 +1150,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             baseRevision: baseRevision,
             baseStructureRevision: baseStructureRevision,
             proposedPayload: proposedPayload,
-            entityKind: entityKind
+            entityKind: entityKind,
+            deviceSequence: deviceSequence
         )
         try cachePendingMutation(mutation, pendingTodoIDs: pendingTodoIDs)
         return try AgendaCloudRecord.mutation(mutation)
@@ -1118,6 +1180,84 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             try? context.save()
         }
         return value
+    }
+
+    /// The next number in this phone's edit sequence (stored, so it keeps
+    /// rising across launches; the Mac orders a todo's edits by it).
+    private func nextDeviceSequence() -> Int {
+        var value = 0
+        if let data = metadataValue(key: "device-sequence"),
+           let stored = try? JSONDecoder().decode(Int.self, from: data) {
+            value = stored
+        }
+        value += 1
+        if let data = try? JSONEncoder().encode(value) {
+            upsertMetadata(key: "device-sequence", value: data)
+        }
+        return value
+    }
+
+    /// This todo's unconfirmed scalar edits, oldest first.
+    private func pendingScalarEdits(todoID: String) -> [AgendaMutationProposal] {
+        Self.inSequenceOrder(
+            pendingMutations().filter {
+                $0.entityID == todoID
+                    && $0.operation == .scalarEdit
+                    && ($0.entityKind == .todo || $0.entityKind == nil)
+            },
+            observedAt: { [self] in
+                metadataValue(key: "pending-mutation-observed-at-\($0)")
+                    .flatMap { try? JSONDecoder().decode(Date.self, from: $0) }
+            }
+        )
+    }
+
+    /// Mutations in the order they were made: by device sequence, then by
+    /// when they were first queued (unsequenced ones predate sequences).
+    static func inSequenceOrder(
+        _ mutations: [AgendaMutationProposal],
+        observedAt: (String) -> Date?
+    ) -> [AgendaMutationProposal] {
+        mutations.sorted { lhs, rhs in
+            let left = lhs.deviceSequence ?? Int.min
+            let right = rhs.deviceSequence ?? Int.min
+            if left != right { return left < right }
+            return (observedAt(lhs.mutationID) ?? .distantPast)
+                < (observedAt(rhs.mutationID) ?? .distantPast)
+        }
+    }
+
+    /// The fields of every unconfirmed edit to this todo, oldest first, with
+    /// the newest change on top: what the phone now shows for the todo.
+    private func chainedScalarPayload(
+        todoID: String,
+        newest: String?
+    ) throws -> String? {
+        let earlier = pendingScalarEdits(todoID: todoID).map(\.proposedPayload)
+        guard !earlier.isEmpty else { return newest }
+        return try canonicalJSON(
+            Self.mergedScalarFields(earlier + [newest])
+        )
+    }
+
+    /// Later fields win. Completing clears in progress, flagged and needs
+    /// review, as the Mac does, so a merged edit never asks for both.
+    static func mergedScalarFields(_ payloads: [String?]) -> [String: Any] {
+        var merged: [String: Any] = [:]
+        for payload in payloads {
+            guard
+                let raw = payload?.data(using: .utf8),
+                let fields = try? JSONSerialization.jsonObject(with: raw)
+                    as? [String: Any]
+            else { continue }
+            merged.merge(fields) { _, newer in newer }
+        }
+        if merged["completed"] as? Bool == true {
+            merged["in_progress"] = false
+            merged["flagged"] = false
+            merged["awaiting_review"] = false
+        }
+        return merged
     }
 
     private func canonicalJSON(_ value: Any) throws -> String {
@@ -1998,7 +2138,18 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 $0.entityKind == .todo && $0.operation == .create
             }.map(\.entityID)
         )
-        for mutation in pending {
+        // Todos held by something other than their own scalar edits: a
+        // create, a delete, or a move. Those still wait for the Mac.
+        var nextHeldTodoIDs = nextPendingCreateTodoIDs
+        for mutation in pending
+        where (mutation.entityKind == .todo || mutation.entityKind == nil)
+            && mutation.operation != .scalarEdit {
+            nextHeldTodoIDs.insert(mutation.entityID)
+        }
+        // Oldest first, so the newest of a todo's chained edits shows.
+        for mutation in Self.inSequenceOrder(
+            pending, observedAt: { observedAt[$0] }
+        ) {
             if mutation.entityKind == .day || mutation.entityKind == .setting { continue }
             if mutation.operation == .delete {
                 var suppressed = Set([mutation.entityID])
@@ -2013,6 +2164,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     }
                 }
                 nextPendingTodoIDs.formUnion(suppressed)
+                nextHeldTodoIDs.formUnion(suppressed)
                 visibleTodos.removeAll { suppressed.contains($0.id) }
                 continue
             }
@@ -2026,12 +2178,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 let updateIDs = Set(updates.compactMap {
                     $0["stable_id"] as? String
                 })
-                nextPendingTodoIDs.formUnion(
-                    structurePendingScope(
-                        mutationID: mutation.mutationID,
-                        fallback: updateIDs
-                    )
+                let scope = structurePendingScope(
+                    mutationID: mutation.mutationID,
+                    fallback: updateIDs
                 )
+                nextPendingTodoIDs.formUnion(scope)
+                nextHeldTodoIDs.formUnion(scope)
                 for update in updates {
                     guard
                         let stableID = update["stable_id"] as? String,
@@ -2137,6 +2289,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         }
         if pendingCreateTodoIDs != nextPendingCreateTodoIDs {
             pendingCreateTodoIDs = nextPendingCreateTodoIDs
+        }
+        let nextLocked = chainedEditsSupported
+            ? nextHeldTodoIDs.intersection(nextPendingTodoIDs)
+                .union(nextPendingCreateTodoIDs)
+            : nextPendingTodoIDs.union(nextPendingCreateTodoIDs)
+        if statusLockedTodoIDs != nextLocked {
+            statusLockedTodoIDs = nextLocked
         }
         if pendingMutationCount != pendingSummary.count {
             pendingMutationCount = pendingSummary.count

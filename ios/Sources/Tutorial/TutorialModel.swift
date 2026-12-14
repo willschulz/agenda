@@ -39,9 +39,11 @@ struct TutorialStep: Codable, Identifiable, Equatable {
     let param: String?
     /// Saves the event's value (a new todo's id) as `{made:<remember>}`.
     let remember: String?
-    /// A todo (template) that must be confirmed by the Mac before the step
-    /// can be done: until then the card says it's waiting, and the ring
-    /// holds still. The phone sends one change per todo at a time.
+    /// A todo (template) the Mac must answer for before the step can be
+    /// done: until then the card says it's waiting, and the ring holds
+    /// still. It waits only while the todo can't take another change
+    /// (MobileAgendaStore.statusLockedTodoIDs): a new todo the Mac hasn't
+    /// added, a pending move or delete, or any change on an older Mac.
     let waitsForMac: String?
     /// Touches anywhere reach the app (gestures, "tap outside to close").
     let allowOutsideTouches: Bool?

@@ -37,7 +37,11 @@ enum AgendaPreviewData {
                 ),
                 // Worked on, not finished; paper-1 is in progress, so it
                 // shows as in progress rather than touched.
-                touchedTodoIDs: ["paper-1", "paper-4", "site-3"]
+                touchedTodoIDs: ["paper-1", "paper-4", "site-3"],
+                // A current Mac: a todo takes several changes in a row.
+                // `-AgendaPreviewOldMac YES` plays one from before that.
+                chainedScalarEdits: UserDefaults.standard.bool(forKey: "AgendaPreviewOldMac")
+                    ? nil : true
             ))
             AgendaUsagePreviewData.seed(store)
         } catch {

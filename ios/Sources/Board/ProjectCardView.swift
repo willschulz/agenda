@@ -231,6 +231,7 @@ struct AgendaTodoTree: View {
                     projectPending: projectPending,
                     pending: sync.store.pendingTodoIDs.contains(node.id),
                     pendingCreate: sync.store.pendingCreateTodoIDs.contains(node.id),
+                    locked: sync.store.statusLockedTodoIDs.contains(node.id),
                     previousSiblingID: index.flatMap {
                         $0 > 0 ? openSiblings[$0 - 1] : nil
                     },

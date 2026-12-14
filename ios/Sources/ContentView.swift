@@ -197,9 +197,7 @@ struct ContentView: View {
     private func connectTutorial() {
         let center = TutorialCenter.shared
         let store = sync.store
-        center.isPending = { id in
-            store.pendingTodoIDs.contains(id) || store.pendingCreateTodoIDs.contains(id)
-        }
+        center.isPending = { id in store.statusLockedTodoIDs.contains(id) }
         center.syncNow = { [weak sync] in sync?.syncNow() }
         center.register(action: "closeSheets") {
             showingMeetings = false
@@ -585,8 +583,9 @@ struct AgendaTodoEditSheet: View {
                 } footer: {
                     if draft.statusEditingDisabled {
                         Text(
-                            "Status fields become editable after the pending "
-                                + "offline create is confirmed by the Mac."
+                            "Status fields become editable once your Mac "
+                                + "confirms this todo's pending add, move or "
+                                + "delete."
                         )
                     } else if values.completed {
                         Text(

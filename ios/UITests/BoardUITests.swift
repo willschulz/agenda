@@ -29,15 +29,48 @@ final class BoardUITests: XCTestCase {
     }
 
     func testCheckCyclesOpenInProgressComplete() {
+        // No Mac answers in preview (as if it were asleep): each tap still
+        // takes, and the row keeps its clock until the Mac has them all.
         let check = app.buttons["check-agenda-6"]
         XCTAssertEqual(check.label, "Start working")
         check.tap()
         XCTAssertTrue(waitForLabel(check, "Complete"))
         shot("in-progress")
-        // The next change waits for the Mac (none in preview): the row explains.
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Reopen"))
+        shot("completed-while-mac-away")
+        XCTAssertFalse(app.staticTexts["Waiting for your Mac to confirm the last change"].exists)
+        XCTAssertTrue(app.images["Waiting for the Mac"].firstMatch.exists)
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Start working"))
+    }
+
+    func testOlderMacStillTakesOneChangeAtATime() {
+        app.terminate()
+        app.launchArguments += ["-AgendaPreviewOldMac", "YES"]
+        app.launch()
+        let check = app.buttons["check-agenda-6"]
+        XCTAssertTrue(check.waitForExistence(timeout: 10))
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Complete"))
         check.tap()
         XCTAssertTrue(app.staticTexts["Waiting for your Mac to confirm the last change"]
             .waitForExistence(timeout: 2))
+        XCTAssertEqual(check.label, "Complete")
+    }
+
+    func testDetailsStayEditableWhileAChangeIsPending() {
+        let check = app.buttons["check-agenda-6"]
+        check.tap()
+        XCTAssertTrue(waitForLabel(check, "Complete"))
+        app.staticTexts["Write the release notes"].press(forDuration: 1.0)
+        let details = app.buttons["Details…"]
+        XCTAssertTrue(details.waitForExistence(timeout: 3))
+        details.tap()
+        let flagged = app.switches["Flagged"]
+        XCTAssertTrue(flagged.waitForExistence(timeout: 3))
+        XCTAssertTrue(flagged.isEnabled)
+        shot("details-while-pending")
     }
 
     func testTapTextEditsInPlace() {

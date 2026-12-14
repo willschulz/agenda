@@ -84,7 +84,7 @@ final class TutorialCenter: ObservableObject {
     var cardFrame: CGRect = .zero
     /// The board's first project (id, name): where chapters add todos.
     var firstProject: (id: String, name: String)?
-    /// Whether a todo has a change the Mac hasn't confirmed yet.
+    /// Whether a todo must wait for the Mac before its next change.
     var isPending: (String) -> Bool = { _ in false }
     /// Asks iCloud for news now (used while a step waits for the Mac).
     var syncNow: () -> Void = {}

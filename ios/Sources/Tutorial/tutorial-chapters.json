@@ -98,7 +98,7 @@
           "padding": 5,
           "waitsForMac": "{made:todo1}",
           "title": "Finish it",
-          "body": "Tap again when it's done. A todo takes one change at a time, so the circle waits for your Mac between taps.",
+          "body": "Tap again when it's done. No need to wait for your Mac: the clock stays until it has every change, even if it's asleep right now.",
           "doThis": "Tap the circle again",
           "completeOn": "todoCompleted",
           "param": "{made:todo1}"

@@ -220,8 +220,7 @@ struct AgendaSearchView: View {
         editDraft = AgendaTodoEditDraft(
             todoID: todo.id,
             values: AgendaTodoEditValues(todo: todo),
-            statusEditingDisabled: sync.store.pendingTodoIDs.contains(todo.id)
-                || sync.store.pendingCreateTodoIDs.contains(todo.id),
+            statusEditingDisabled: sync.store.statusLockedTodoIDs.contains(todo.id),
             notes: todo.notes,
             brief: todo.brief
         )
