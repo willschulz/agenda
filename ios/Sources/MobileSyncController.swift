@@ -64,6 +64,11 @@ final class MobileSyncController: ObservableObject {
         }
     }
     @Published var draftText: [String: String] = [:]
+    /// The window's undo manager: shaking the phone offers "Undo …" for the
+    /// last change made here (the board sets it).
+    weak var undoManager: UndoManager?
+    /// Shows a short message on the board (the board sets it).
+    var notice: ((String) -> Void)?
 
     let store: MobileAgendaStore
     private var engine: AgendaSyncEngine?
@@ -233,6 +238,7 @@ final class MobileSyncController: ObservableObject {
         try await fetchBoardOrder()
         await fetchUsage()
         try await fetchPendingResults()
+        sendRestores()
         if let rejection {
             markPaused(reason: rejection.reason)
         } else {
@@ -444,6 +450,13 @@ final class MobileSyncController: ObservableObject {
     }
 
     func editTodo(todoID: String, text: String) {
+        updateTodo(todoID: todoID, fields: ["text": text], statusText: "Saving edit…")
+    }
+
+    /// A text edit. One to a todo whose create is still pending replaces
+    /// that create instead.
+    @discardableResult
+    private func submitText(todoID: String, text: String) -> Bool {
         do {
             if let replacement = try store.replacePendingCreateText(
                 todoID: todoID,
@@ -453,13 +466,13 @@ final class MobileSyncController: ObservableObject {
                     statusText: "Updating offline create…",
                     replacement: replacement
                 )
-                return
+                return true
             }
         } catch {
             status = "Edit could not be queued: \(error.localizedDescription)"
-            return
+            return false
         }
-        submit(statusText: "Saving edit…") {
+        return submit(statusText: "Saving edit…") {
             try self.store.makeEditTodoMutation(todoID: todoID, text: text)
         }
     }
@@ -493,18 +506,24 @@ final class MobileSyncController: ObservableObject {
     func updateTodo(
         todoID: String,
         fields: [String: Any],
-        statusText: String = "Saving todo…"
+        statusText: String = "Saving todo…",
+        undoName: String? = nil
     ) {
         guard !fields.isEmpty else { return }
+        let before = store.todos.first { $0.id == todoID }
+        let sent: Bool
         if fields.count == 1, let text = fields["text"] as? String {
-            editTodo(todoID: todoID, text: text)
-            return
+            sent = submitText(todoID: todoID, text: text)
+        } else {
+            sent = submit(statusText: statusText) {
+                try self.store.makeScalarPatchMutation(
+                    todoID: todoID,
+                    fields: fields
+                )
+            }
         }
-        submit(statusText: statusText) {
-            try self.store.makeScalarPatchMutation(
-                todoID: todoID,
-                fields: fields
-            )
+        if sent, let before {
+            registerFieldUndo(todoID: todoID, fields: fields, before: before, name: undoName)
         }
     }
 
@@ -530,10 +549,16 @@ final class MobileSyncController: ObservableObject {
     }
 
     func setCompleted(todoID: String, completed: Bool) {
-        submit(statusText: completed ? "Completing todo…" : "Reopening todo…") {
+        let before = store.todos.first { $0.id == todoID }
+        let sent = submit(statusText: completed ? "Completing todo…" : "Reopening todo…") {
             try self.store.makeCompletionMutation(
                 todoID: todoID,
                 completed: completed
+            )
+        }
+        if sent, let before {
+            registerFieldUndo(
+                todoID: todoID, fields: ["completed": completed], before: before, name: nil
             )
         }
     }
@@ -543,25 +568,221 @@ final class MobileSyncController: ObservableObject {
         todoID: String,
         intent: AgendaStructureDropIntent
     ) {
-        submit(statusText: "Saving structure…") {
-            let plan = try AgendaStructurePlanner.plan(
+        let before = store.todos.filter { $0.projectID == projectID }
+        var plan: AgendaStructurePlan?
+        let sent = submit(statusText: "Saving structure…") {
+            let made = try AgendaStructurePlanner.plan(
                 todos: self.store.todos.filter {
                     $0.projectID == projectID
                 },
                 movedID: todoID,
                 intent: intent
             )
+            plan = made
             return try self.store.makeStructureMutation(
                 projectID: projectID,
-                updates: plan.updates,
-                pendingTodoIDs: plan.pendingTodoIDs
+                updates: made.updates,
+                pendingTodoIDs: made.pendingTodoIDs
+            )
+        }
+        guard sent, let plan else { return }
+        let text = before.first { $0.id == todoID }?.text
+        registerStructureUndo(
+            projectID: projectID,
+            inverse: AgendaUndo.inverseStructure(of: plan.updates, before: before),
+            pendingTodoIDs: plan.pendingTodoIDs,
+            name: AgendaUndo.actionName("Move", text)
+        )
+    }
+
+    func deleteTodo(todoID: String, undoName: String? = nil) {
+        let text = store.todos.first { $0.id == todoID }?.text
+        let name = undoName ?? AgendaUndo.actionName("Delete", text)
+        // Redoing a delete whose undo hasn't gone out: the delete stands.
+        if store.hasRestoreIntent(todoID: todoID) {
+            if store.cancelRestore(todoID: todoID) {
+                registerRestoreUndo(todoID: todoID, name: name)
+            } else {
+                notice?("Waiting for your Mac to bring it back first")
+            }
+            return
+        }
+        let sent = submit(statusText: "Deleting todo…") {
+            try self.store.makeDeleteTodoMutation(todoID: todoID)
+        }
+        if sent {
+            registerRestoreUndo(todoID: todoID, name: name)
+        }
+    }
+
+    /// Undo a delete: the todo and its sub-items show again at once and
+    /// come back on the Mac (same todo, notes and place) once it has
+    /// deleted them.
+    func restoreTodo(todoID: String, undoName: String) {
+        do {
+            guard try store.requestRestore(todoID: todoID) else {
+                notice?("Nothing to bring back: your Mac kept that todo")
+                return
+            }
+        } catch {
+            status = "Undo could not be queued: \(error.localizedDescription)"
+            return
+        }
+        status = "Bringing the todo back…"
+        registerUndo(name: undoName, waitMessage: { [weak self] in
+            guard let self else { return nil }
+            return self.store.restoreIntents().contains(where: {
+                $0.rootID == todoID && !$0.sentIDs.isEmpty
+            }) ? "Waiting for your Mac to bring it back first" : nil
+        }) { target in
+            target.deleteTodo(todoID: todoID, undoName: undoName)
+        }
+        sendRestores()
+    }
+
+    // MARK: Undo
+
+    private func registerFieldUndo(
+        todoID: String,
+        fields: [String: Any],
+        before: TodoViewValue,
+        name: String?
+    ) {
+        guard !AgendaUndo.changesNothing(fields, on: before) else { return }
+        let inverse = AgendaUndo.inverseFields(of: fields, before: before)
+        guard !inverse.isEmpty else { return }
+        let name = name ?? AgendaUndo.actionName(
+            AgendaUndo.verb(for: fields, before: before), before.text
+        )
+        let textOnly = Set(inverse.keys) == ["text"]
+        registerUndo(name: name, waitMessage: { [weak self] in
+            self?.waitMessage(todoIDs: [todoID], textOnly: textOnly)
+        }) { target in
+            target.updateTodo(
+                todoID: todoID, fields: inverse, statusText: "Undoing…", undoName: name
             )
         }
     }
 
-    func deleteTodo(todoID: String) {
-        submit(statusText: "Deleting todo…") {
-            try self.store.makeDeleteTodoMutation(todoID: todoID)
+    private func registerStructureUndo(
+        projectID: String,
+        inverse: [AgendaStructureUpdate],
+        pendingTodoIDs: Set<String>,
+        name: String
+    ) {
+        guard !inverse.isEmpty else { return }
+        let ids = Set(inverse.map(\.stableID))
+        registerUndo(name: name, waitMessage: { [weak self] in
+            guard let self else { return nil }
+            if self.store.pendingProjectIDs.contains(projectID) {
+                return "Can’t undo yet: waiting for your Mac to confirm the move"
+            }
+            return self.waitMessage(todoIDs: ids, textOnly: false)
+        }) { target in
+            target.moveBack(
+                projectID: projectID,
+                updates: inverse,
+                pendingTodoIDs: pendingTodoIDs.union(ids),
+                name: name
+            )
+        }
+    }
+
+    private func moveBack(
+        projectID: String,
+        updates: [AgendaStructureUpdate],
+        pendingTodoIDs: Set<String>,
+        name: String
+    ) {
+        let before = store.todos.filter { $0.projectID == projectID }
+        let sent = submit(statusText: "Undoing…") {
+            try self.store.makeStructureMutation(
+                projectID: projectID,
+                updates: updates,
+                pendingTodoIDs: pendingTodoIDs
+            )
+        }
+        guard sent else { return }
+        registerStructureUndo(
+            projectID: projectID,
+            inverse: AgendaUndo.inverseStructure(of: updates, before: before),
+            pendingTodoIDs: pendingTodoIDs,
+            name: name
+        )
+    }
+
+    private func registerRestoreUndo(todoID: String, name: String) {
+        registerUndo(name: name, waitMessage: { [weak self] in
+            guard let self else { return nil }
+            return self.store.canRestore(todoID: todoID)
+                ? nil : "Can’t undo: that todo is back or no longer deleted"
+        }) { target in
+            target.restoreTodo(todoID: todoID, undoName: name)
+        }
+    }
+
+    /// Why an undo touching these todos has to wait, or nil if it can run.
+    private func waitMessage(todoIDs: Set<String>, textOnly: Bool) -> String? {
+        for id in todoIDs {
+            guard store.todos.contains(where: { $0.id == id }) else {
+                return "Can’t undo: that todo is no longer on the board"
+            }
+            if store.hasRestoreIntent(todoID: id) {
+                return "Can’t undo yet: waiting for your Mac to bring the todo back"
+            }
+            if textOnly, store.hasPendingCreate(todoID: id) { continue }
+            if store.statusLockedTodoIDs.contains(id) {
+                return store.hasPendingCreate(todoID: id)
+                    ? "Can’t undo yet: waiting for your Mac to add the todo"
+                    : "Can’t undo yet: waiting for your Mac to confirm the last change"
+            }
+        }
+        return nil
+    }
+
+    /// Register one undoable change. An undo that has to wait for the Mac
+    /// says so and stays available, to shake again in a moment.
+    private func registerUndo(
+        name: String,
+        waitMessage: @escaping @MainActor () -> String?,
+        action: @escaping @MainActor (MobileSyncController) -> Void
+    ) {
+        guard let undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { target in
+            MainActor.assumeIsolated {
+                if let message = waitMessage() {
+                    target.notice?(message)
+                    // An undo goes back on the undo stack once this one
+                    // ends; a redo that can't run yet is dropped.
+                    if target.undoManager?.isUndoing == true {
+                        DispatchQueue.main.async {
+                            target.registerUndo(name: name, waitMessage: waitMessage, action: action)
+                        }
+                    }
+                    return
+                }
+                action(target)
+            }
+        }
+        undoManager.setActionName(name)
+    }
+
+    /// Send the resurrects undone deletes are ready for.
+    func sendRestores() {
+        let records = store.advanceRestores()
+        guard !records.isEmpty else { return }
+        Task {
+            guard let engine else {
+                status = "Saved offline — will send when iCloud reconnects"
+                return
+            }
+            do {
+                try await engine.stage(records)
+                try await engine.sendNow()
+                status = "Sent — waiting for Mac confirmation"
+            } catch {
+                status = "Saved offline — will retry automatically"
+            }
         }
     }
 
@@ -576,10 +797,12 @@ final class MobileSyncController: ObservableObject {
         }
     }
 
+    /// Queue one change and send it. Returns whether it was queued.
+    @discardableResult
     private func submit(
         statusText: String,
         makeRecord: @escaping @MainActor () throws -> CKRecord
-    ) {
+    ) -> Bool {
         status = statusText
         let record: CKRecord
         do {
@@ -588,7 +811,7 @@ final class MobileSyncController: ObservableObject {
             record = try makeRecord()
         } catch {
             status = "Edit could not be queued: \(error.localizedDescription)"
-            return
+            return false
         }
 #if DEBUG
         if AgendaPreviewData.macConfirms {
@@ -618,6 +841,7 @@ final class MobileSyncController: ObservableObject {
                 status = "Saved offline — will retry automatically"
             }
         }
+        return true
     }
 
     private func submitReplacement(

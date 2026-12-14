@@ -29,6 +29,8 @@ struct ContentView: View {
     @State private var showingUsage = false
     @State private var showingSettings = false
     @ObservedObject private var tutorial = TutorialPresence.shared
+    /// The window's: shaking the phone undoes the last change made here.
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         let presentation = AgendaBoardPresentation(
@@ -47,6 +49,7 @@ struct ContentView: View {
         ZStack {
             AgendaPalette.background.ignoresSafeArea()
             AgendaTapAwayEndsEditing().frame(width: 0, height: 0)
+            AgendaShakeToUndoAnchor().frame(width: 0, height: 0)
             if sync.store.projects.isEmpty {
                 waitingForMac
             } else {
@@ -181,6 +184,8 @@ struct ContentView: View {
         }
         #endif
         .onAppear(perform: connectTutorial)
+        .onAppear(perform: connectUndo)
+        .onChange(of: undoManager) { _, _ in connectUndo() }
         .environmentObject(board)
         .tint(AgendaPalette.accent)
         .environment(\.agendaPointsEnabled, sync.store.pointsEnabled)
@@ -190,6 +195,14 @@ struct ContentView: View {
     private static func firstProjectKey(_ presentation: AgendaBoardPresentation) -> String {
         guard let first = presentation.sections.lazy.compactMap(\.projects.first).first else { return "" }
         return first.project.id + "\n" + first.project.name
+    }
+
+    /// Shake to undo: the controller registers each change with the
+    /// window's undo manager and explains an undo that has to wait.
+    private func connectUndo() {
+        sync.undoManager = undoManager
+        let board = board
+        sync.notice = { board.showToast($0) }
     }
 
     /// What Learn Agenda needs from the board: whether a todo waits for the

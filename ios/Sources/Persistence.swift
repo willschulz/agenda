@@ -2079,10 +2079,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 structureRevision: cached.structureRevision
             )
         } ?? []
+        // An undone delete shows its todos again while the Mac catches up.
+        let restoring = restoringTodoIDs()
         var visibleTodos: [TodoViewValue] = (
             try? context.fetch(todoDescriptor)
         )?.compactMap { cached -> TodoViewValue? in
-            guard cached.deletedAt == nil else { return nil }
+            guard cached.deletedAt == nil || restoring.contains(cached.stableID)
+            else { return nil }
             if let value = try? JSONDecoder().decode(
                 AgendaTodoRecord.self,
                 from: cached.payload
@@ -2192,6 +2195,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         ) {
             if mutation.entityKind == .day || mutation.entityKind == .setting { continue }
             if mutation.operation == .delete {
+                if restoring.contains(mutation.entityID) { continue }
                 var suppressed = Set([mutation.entityID])
                 var changed = true
                 while changed {
@@ -2318,6 +2322,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 )
             }
         }
+        nextPendingTodoIDs.formUnion(restoring)
+        nextHeldTodoIDs.formUnion(restoring)
         if projects != nextProjects {
             projects = nextProjects
         }
@@ -2534,6 +2540,286 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     }
 }
 
+// MARK: Undoing a delete
+
+/// A deleted todo the person asked to have back (shake to undo). Stored, so
+/// it survives a relaunch while the Mac is away.
+///
+/// The phone never cancels a delete it has already queued: the mutation may
+/// be in CloudKit (or on its way) and the Mac would apply it anyway. Instead
+/// the todo keeps showing, and once the Mac has deleted it (its tombstones
+/// have arrived) the phone sends one `resurrect` per todo, parents first. The
+/// Mac restores each from its tombstone with the same identity, text,
+/// status, notes, parent and position.
+struct AgendaRestoreIntent: Codable, Equatable {
+    let rootID: String
+    /// The delete being undone, while the phone still knows it.
+    let deleteMutationID: String?
+    /// The root and every descendant found so far, parents first.
+    var todoIDs: [String]
+    /// When the Mac deleted the subtree (its tombstones share it).
+    var deletedAt: String?
+    /// Todos a resurrect has been queued for. Once any has, the undo can't
+    /// be taken back by deleting again until the Mac has answered.
+    var sentIDs: [String] = []
+    let requestedAt: Date
+}
+
+extension MobileAgendaStore {
+    static let restoreIntentPrefix = "restore-intent-"
+
+    /// Todos coming back from an undone delete: shown, waiting for the Mac.
+    func restoreIntents() -> [AgendaRestoreIntent] {
+        let prefix = Self.restoreIntentPrefix
+        return ((try? context.fetch(FetchDescriptor<SyncMetadata>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        ))) ?? [])
+            .compactMap { try? JSONDecoder().decode(AgendaRestoreIntent.self, from: $0.value) }
+            .sorted { $0.requestedAt < $1.requestedAt }
+    }
+
+    func hasRestoreIntent(todoID: String) -> Bool {
+        restoreIntents().contains { $0.todoIDs.contains(todoID) }
+    }
+
+    /// Whether a delete of this todo is waiting for the Mac or the Mac has
+    /// deleted it (so an undo has something to bring back).
+    func canRestore(todoID: String) -> Bool {
+        pendingDelete(todoID: todoID) != nil
+            || (tombstoneRevision(kind: .todo, stableID: todoID) != nil
+                && cachedTodo(todoID) != nil)
+    }
+
+    /// Bring a deleted todo and its subtree back. Shows them at once; the
+    /// resurrects go out (from `advanceRestores`) once the Mac has deleted
+    /// them. Returns false if there is nothing to bring back.
+    @discardableResult
+    func requestRestore(todoID: String) throws -> Bool {
+        guard !hasRestoreIntent(todoID: todoID) else { return true }
+        let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        var intent: AgendaRestoreIntent
+        if let delete = pendingDelete(todoID: todoID) {
+            // Still queued: the subtree the Mac will delete is the live one.
+            intent = AgendaRestoreIntent(
+                rootID: todoID,
+                deleteMutationID: delete.mutationID,
+                todoIDs: Self.subtree(
+                    rootID: todoID,
+                    links: cached.filter { $0.deletedAt == nil }
+                        .map { ($0.stableID, $0.parentStableID) }
+                ),
+                requestedAt: Date()
+            )
+        } else if tombstoneRevision(kind: .todo, stableID: todoID) != nil {
+            intent = AgendaRestoreIntent(
+                rootID: todoID,
+                deleteMutationID: nil,
+                todoIDs: [todoID],
+                requestedAt: Date()
+            )
+            discoverTombstonedSubtree(&intent)
+        } else {
+            return false
+        }
+        try saveRestoreIntent(intent)
+        try context.save()
+        reloadPublishedValues()
+        return true
+    }
+
+    /// Take back an undo whose resurrects haven't gone out (redo the
+    /// delete): the queued delete, or the Mac's, simply stands. Returns
+    /// false once a resurrect has been queued.
+    @discardableResult
+    func cancelRestore(todoID: String) -> Bool {
+        guard let intent = restoreIntents().first(where: { $0.rootID == todoID }),
+              intent.sentIDs.isEmpty
+        else { return false }
+        deleteMetadata(key: Self.restoreIntentPrefix + intent.rootID)
+        try? context.save()
+        reloadPublishedValues()
+        return true
+    }
+
+    /// Queue the resurrects each undone delete is ready for, and finish or
+    /// drop intents the Mac has answered. Returns the records to send.
+    func advanceRestores() -> [CKRecord] {
+        let intents = restoreIntents()
+        guard !intents.isEmpty else { return [] }
+        var records: [CKRecord] = []
+        let pending = pendingMutations()
+        for var intent in intents {
+            let key = Self.restoreIntentPrefix + intent.rootID
+            // The delete hasn't reached the Mac (or its tombstones haven't
+            // come back): wait.
+            if pending.contains(where: {
+                $0.operation == .delete && $0.entityID == intent.rootID
+            }) {
+                continue
+            }
+            // The Mac refused the delete, so the todo was never deleted:
+            // nothing to bring back, and no conflict to ask about.
+            if let deleteID = intent.deleteMutationID,
+               metadataValue(key: "conflict-proposal-\(deleteID)") != nil {
+                deleteMetadata(key: "conflict-proposal-\(deleteID)")
+                deleteMetadata(key: "mutation-conflict-\(deleteID)")
+                deleteMetadata(key: "pending-structure-scope-\(deleteID)")
+                deleteMetadata(key: key)
+                continue
+            }
+            discoverTombstonedSubtree(&intent)
+            if let failed = failedResurrect(intent) {
+                let text = cachedTodo(failed.entityID).map(\.text)
+                lastError = "Couldn't bring back "
+                    + (text.map { "“\($0)”" } ?? "a deleted todo")
+                    + ": the Mac said \(failed.reason.replacingOccurrences(of: "_", with: " "))."
+                for id in intent.sentIDs {
+                    for mutationID in conflictedResurrectIDs(todoID: id) {
+                        deleteMetadata(key: "conflict-proposal-\(mutationID)")
+                        deleteMetadata(key: "mutation-conflict-\(mutationID)")
+                    }
+                }
+                deleteMetadata(key: key)
+                continue
+            }
+            var waiting = false
+            for id in intent.todoIDs {
+                guard let revision = tombstoneRevision(kind: .todo, stableID: id) else {
+                    continue // live again (or never deleted)
+                }
+                waiting = true
+                if pending.contains(where: {
+                    $0.operation == .resurrect && $0.entityID == id
+                }) {
+                    continue
+                }
+                // Parents first: the Mac restores a todo only under a live
+                // parent, and may read a batch of mutations in any order.
+                let parent = latestTombstone(todoID: id)?.parentStableID
+                if let parent, tombstoneRevision(kind: .todo, stableID: parent) != nil {
+                    continue
+                }
+                do {
+                    records.append(try prepareMutation(
+                        entityID: id,
+                        operation: .resurrect,
+                        baseRevision: revision,
+                        proposedPayload: nil
+                    ))
+                    if !intent.sentIDs.contains(id) { intent.sentIDs.append(id) }
+                } catch {
+                    lastError = "Could not queue the undo: \(error.localizedDescription)"
+                }
+            }
+            if waiting {
+                try? saveRestoreIntent(intent)
+            } else {
+                deleteMetadata(key: key)
+            }
+        }
+        try? context.save()
+        reloadPublishedValues()
+        return records
+    }
+
+    /// IDs the board shows although deleted or being deleted: every todo of
+    /// an undone delete until the Mac has it back.
+    func restoringTodoIDs() -> Set<String> {
+        Set(restoreIntents().flatMap(\.todoIDs))
+    }
+
+    /// `rootID` and its descendants, parents first.
+    static func subtree(rootID: String, links: [(id: String, parent: String?)]) -> [String] {
+        var children: [String: [String]] = [:]
+        for link in links {
+            if let parent = link.parent { children[parent, default: []].append(link.id) }
+        }
+        var ordered = [rootID]
+        var index = 0
+        while index < ordered.count {
+            for child in (children[ordered[index]] ?? []).sorted() where !ordered.contains(child) {
+                ordered.append(child)
+            }
+            index += 1
+        }
+        return ordered
+    }
+
+    private func pendingDelete(todoID: String) -> AgendaMutationProposal? {
+        pendingMutations().first { $0.operation == .delete && $0.entityID == todoID }
+    }
+
+    private func saveRestoreIntent(_ intent: AgendaRestoreIntent) throws {
+        upsertMetadata(
+            key: Self.restoreIntentPrefix + intent.rootID,
+            value: try JSONEncoder().encode(intent)
+        )
+    }
+
+    private func todoTombstones() -> [CachedTombstone] {
+        let kind = AgendaContractEntityKind.todo.rawValue
+        return (try? context.fetch(FetchDescriptor<CachedTombstone>(
+            predicate: #Predicate { $0.entityKind == kind }
+        ))) ?? []
+    }
+
+    private func latestTombstone(todoID: String) -> CachedTombstone? {
+        todoTombstones()
+            .filter { $0.stableID == todoID }
+            .max { $0.revision < $1.revision }
+    }
+
+    /// Add the todos the Mac deleted along with the root (they share its
+    /// tombstone time), including ones this phone never saw.
+    private func discoverTombstonedSubtree(_ intent: inout AgendaRestoreIntent) {
+        let tombstones = todoTombstones()
+        var latest: [String: CachedTombstone] = [:]
+        for tombstone in tombstones where (latest[tombstone.stableID]?.revision ?? .min) < tombstone.revision {
+            latest[tombstone.stableID] = tombstone
+        }
+        if intent.deletedAt == nil {
+            intent.deletedAt = latest[intent.rootID]?.deletedAt
+        }
+        guard let deletedAt = intent.deletedAt else { return }
+        let sameDelete = latest.values.filter { $0.deletedAt == deletedAt }
+        var known = Set(intent.todoIDs)
+        var changed = true
+        while changed {
+            changed = false
+            for tombstone in sameDelete
+            where !known.contains(tombstone.stableID)
+                && tombstone.parentStableID.map(known.contains) == true {
+                known.insert(tombstone.stableID)
+                intent.todoIDs.append(tombstone.stableID)
+                changed = true
+            }
+        }
+    }
+
+    private func conflictedResurrectIDs(todoID: String) -> [String] {
+        let prefix = "conflict-proposal-"
+        return ((try? context.fetch(FetchDescriptor<SyncMetadata>(
+            predicate: #Predicate { $0.key.starts(with: prefix) }
+        ))) ?? [])
+            .compactMap { try? JSONDecoder().decode(AgendaMutationProposal.self, from: $0.value) }
+            .filter { $0.operation == .resurrect && $0.entityID == todoID }
+            .map(\.mutationID)
+    }
+
+    /// A resurrect of this intent the Mac refused, with its reason.
+    private func failedResurrect(
+        _ intent: AgendaRestoreIntent
+    ) -> (entityID: String, reason: String)? {
+        for id in intent.sentIDs {
+            guard let mutationID = conflictedResurrectIDs(todoID: id).first else { continue }
+            let reason = metadataValue(key: "mutation-conflict-\(mutationID)")
+                .flatMap { try? JSONDecoder().decode(AgendaMutationResultRecord.self, from: $0) }?
+                .reason ?? "conflict"
+            return (id, reason)
+        }
+        return nil
+    }
+}
 
 #if DEBUG
 extension MobileAgendaStore {

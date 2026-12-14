@@ -904,6 +904,74 @@ class SyncRecoveryScratchTests(unittest.TestCase):
             2,
         )
 
+    def test_phone_undo_of_a_delete_restores_the_tree_parents_first(self):
+        """Shake to undo on the phone (Agenda todo 2634): after its delete,
+        the phone resurrects the todo, then its sub-items, each at its
+        tombstone revision. Everything comes back as it was."""
+        self.seed_structure_todos()
+        self.conn.execute(
+            "UPDATE todos SET notes = 'Kept notes', in_progress = 1, "
+            "flagged = 1, display_order = 30 WHERE stable_uuid = 'todo-1'"
+        )
+        before = {
+            row["stable_uuid"]: dict(row)
+            for row in self.conn.execute("SELECT * FROM todos")
+        }
+        root_revision = before["todo-1"]["sync_revision"]
+        child_revision = before["todo-3"]["sync_revision"]
+
+        def mutation(mutation_id, entity_id, operation, base_revision):
+            return MutationProposal(
+                schema_version=2,
+                mutation_id=mutation_id,
+                device_id="device-a",
+                entity_id=entity_id,
+                operation=operation,
+                base_revision=base_revision,
+                entity_kind=EntityKind.TODO,
+            )
+
+        deleted = self.apply(
+            mutation("delete", "todo-1", MutationOperation.DELETE, root_revision)
+        )
+        self.assertEqual(deleted["outcome"], "accept")
+        self.assertIsNone(self.conn.execute(
+            "SELECT 1 FROM todos WHERE stable_uuid IN ('todo-1', 'todo-3')"
+        ).fetchone())
+
+        # A sub-item can't come back before its parent.
+        early = self.apply(mutation(
+            "child-first", "todo-3", MutationOperation.RESURRECT, child_revision + 1
+        ))
+        self.assertEqual(early["outcome"], "conflict")
+
+        root = self.apply(mutation(
+            "root", "todo-1", MutationOperation.RESURRECT, root_revision + 1
+        ))
+        self.assertEqual(root["outcome"], "accept")
+        self.assertEqual(root["canonical_revision"], root_revision + 2)
+        child = self.apply(mutation(
+            "child", "todo-3", MutationOperation.RESURRECT, child_revision + 1
+        ))
+        self.assertEqual(child["outcome"], "accept")
+
+        after = {
+            row["stable_uuid"]: dict(row)
+            for row in self.conn.execute("SELECT * FROM todos")
+        }
+        for stable_id in ("todo-1", "todo-3"):
+            for column in (
+                "text", "notes", "in_progress", "flagged", "completed",
+                "display_order", "created_at",
+            ):
+                self.assertEqual(
+                    after[stable_id][column], before[stable_id][column], column
+                )
+        self.assertEqual(after["todo-3"]["parent_id"], after["todo-1"]["id"])
+        self.assertIsNone(self.conn.execute(
+            "SELECT 1 FROM sync_tombstones WHERE restored_at IS NULL"
+        ).fetchone())
+
 
 
 class SameDeviceChainTests(unittest.TestCase):
