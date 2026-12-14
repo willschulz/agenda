@@ -148,11 +148,11 @@
       "expected": {"outcome": "conflict", "reason": "future_revision", "next_revision": 4, "next_structure_revision": 0}
     },
     {
-      "name": "stale scalar edit covered by own earlier edits",
+      "name": "stale scalar edit across a clear gap",
       "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
       "mutation": {"schema_version": 2, "mutation_id": "m16", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}", "device_sequence": 7},
       "prior_mutation": "none",
-      "own_chain": "covers",
+      "stale_gap": "clear",
       "expected": {"outcome": "accept", "reason": "accepted", "next_revision": 4, "next_structure_revision": 0}
     },
     {
@@ -160,23 +160,31 @@
       "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
       "mutation": {"schema_version": 2, "mutation_id": "m17", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}", "device_sequence": 7},
       "prior_mutation": "none",
-      "own_chain": "superseded",
+      "stale_gap": "superseded",
       "expected": {"outcome": "idempotent", "reason": "superseded", "next_revision": 3, "next_structure_revision": 0}
     },
     {
-      "name": "stale scalar edit with no own chain",
+      "name": "stale scalar edit across a gap that set its fields",
       "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
       "mutation": {"schema_version": 2, "mutation_id": "m18", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}", "device_sequence": 7},
       "prior_mutation": "none",
-      "own_chain": "none",
+      "stale_gap": "none",
       "expected": {"outcome": "conflict", "reason": "stale_revision", "next_revision": 3, "next_structure_revision": 0}
     },
     {
-      "name": "own chain ignored without a device sequence",
+      "name": "clear gap accepts an edit without a device sequence",
       "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
       "mutation": {"schema_version": 2, "mutation_id": "m19", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}"},
       "prior_mutation": "none",
-      "own_chain": "covers",
+      "stale_gap": "clear",
+      "expected": {"outcome": "accept", "reason": "accepted", "next_revision": 4, "next_structure_revision": 0}
+    },
+    {
+      "name": "superseded needs a device sequence",
+      "canonical": {"schema_version": 2, "revision": 3, "structure_revision": 0, "deleted": false, "notes": {}},
+      "mutation": {"schema_version": 2, "mutation_id": "m20", "device_id": "phone", "entity_id": "todo-1", "operation": "scalar_edit", "base_revision": 1, "proposed_payload": "{\"completed\":true}"},
+      "prior_mutation": "none",
+      "stale_gap": "superseded",
       "expected": {"outcome": "conflict", "reason": "stale_revision", "next_revision": 3, "next_structure_revision": 0}
     }
   ],

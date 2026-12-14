@@ -11,7 +11,7 @@ final class SyncContractTests: XCTestCase {
                 canonical: fixture.canonical,
                 mutation: fixture.mutation,
                 priorMutation: fixture.priorMutation,
-                ownChain: fixture.ownChain ?? .none
+                staleGap: fixture.staleGap ?? .none
             )
             XCTAssertEqual(actual, fixture.expected, fixture.name)
         }
@@ -123,13 +123,13 @@ private struct MutationFixture: Decodable {
     let canonical: AgendaCanonicalContractState
     let mutation: AgendaMutationProposal
     let priorMutation: AgendaPriorMutation
-    let ownChain: AgendaOwnChain?
+    let staleGap: AgendaStaleGap?
     let expected: AgendaContractDecision
 
     enum CodingKeys: String, CodingKey {
         case name, canonical, mutation, expected
         case priorMutation = "prior_mutation"
-        case ownChain = "own_chain"
+        case staleGap = "stale_gap"
     }
 }
 

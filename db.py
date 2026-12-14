@@ -56,7 +56,8 @@ ROW_LABEL_MAX = 60
 #   5: meetings and meeting_projects (meeting_store.py)
 #   6: meetings: screen frames, video retention, transcript originals
 #   7: todos.brief (agent-written markdown pinned atop the todo dialog)
-SCHEMA_VERSION = 7
+#   8: sync_revision_fields (which fields each todo revision changed)
+SCHEMA_VERSION = 8
 PRE_MIGRATION_RETENTION = 5
 
 SCHEMA_SQL = f"""
@@ -417,6 +418,20 @@ def _migrate_add_sync_recovery(conn: sqlite3.Connection) -> None:
 def _migrate_add_sync_revision_triggers(conn: sqlite3.Connection) -> None:
     """Advance canonical revisions for ordinary Mac/API edits."""
     todo_cols = {r[1] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
+    # Which fields each todo revision changed, so a phone edit made on an
+    # older revision conflicts only when it sets a field changed since
+    # (sync_recovery.stale_gap). Revisions from before this table have no
+    # row, and edits across them stay conflicts.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sync_revision_fields (
+            entity_uuid TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            fields TEXT NOT NULL,
+            PRIMARY KEY (entity_uuid, revision)
+        )
+        """
+    )
     owner_clause = " OR\n            NEW.owner IS NOT OLD.owner" if "owner" in todo_cols else ""
     if "brief" in todo_cols:
         owner_clause += " OR\n            NEW.brief IS NOT OLD.brief"
@@ -458,11 +473,48 @@ def _migrate_add_sync_revision_triggers(conn: sqlite3.Connection) -> None:
             NEW.deadline IS NOT OLD.deadline{owner_clause}
         )
         BEGIN
+            INSERT OR REPLACE INTO sync_revision_fields (entity_uuid, revision, fields)
+            SELECT NEW.stable_uuid, OLD.sync_revision + 1, {changed}
+            WHERE NEW.stable_uuid IS NOT NULL;
             UPDATE todos
             SET sync_revision = OLD.sync_revision + 1
             WHERE id = NEW.id;
         END;
-    """.replace("{owner_clause}", owner_clause))
+
+        -- A sync mutation sets sync_revision itself, in the same UPDATE as
+        -- its fields. The bump above already recorded its own revision, so
+        -- its nested UPDATE (sync_revision only) is ignored here.
+        DROP TRIGGER IF EXISTS todos_sync_revision_fields_after_update;
+        CREATE TRIGGER todos_sync_revision_fields_after_update
+        AFTER UPDATE ON todos
+        WHEN NEW.sync_revision != OLD.sync_revision
+            AND NEW.stable_uuid IS NOT NULL
+        BEGIN
+            INSERT OR IGNORE INTO sync_revision_fields (entity_uuid, revision, fields)
+            VALUES (NEW.stable_uuid, NEW.sync_revision, {changed});
+        END;
+    """.replace("{owner_clause}", owner_clause).replace(
+        "{changed}", _changed_fields_sql(todo_cols)
+    ))
+
+
+# Todo columns whose changes advance sync_revision (see the trigger above).
+SYNC_TRACKED_TODO_FIELDS = (
+    "project_id", "parent_id", "text", "is_blocker", "for_later",
+    "in_progress", "flagged", "awaiting_review", "display_order",
+    "completed", "completed_at", "notes", "effort", "deadline",
+    "owner", "brief",
+)
+
+
+def _changed_fields_sql(todo_cols: set[str]) -> str:
+    """SQL for the comma-separated tracked columns that differ, OLD to NEW."""
+    parts = [
+        f"CASE WHEN NEW.{name} IS NOT OLD.{name} THEN '{name},' ELSE '' END"
+        for name in SYNC_TRACKED_TODO_FIELDS
+        if name in todo_cols
+    ]
+    return "rtrim(" + " || ".join(parts) + ", ',')"
 
 
 def _migrate_rekey_schema2_launch_revisions(

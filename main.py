@@ -1253,7 +1253,7 @@ def _sync_progress_fields(conn) -> dict[str, Any]:
             if db.todo_is_touched(dict(r))
         ]
     # This Mac accepts a phone's sequenced edits that build on the same
-    # phone's earlier unconfirmed ones (sync_recovery.own_chain), so the
+    # phone's earlier unconfirmed ones (sync_recovery.stale_gap), so the
     # phone may send another change to a todo without waiting.
     fields["chained_scalar_edits"] = True
     return fields

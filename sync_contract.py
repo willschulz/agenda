@@ -49,18 +49,21 @@ class PriorMutation(str, Enum):
     DIFFERENT = "different"
 
 
-class OwnChain(str, Enum):
-    """How a stale scalar edit relates to its own device's earlier edits.
+class StaleGap(str, Enum):
+    """What changed a todo between a stale scalar edit's base and now.
 
-    A phone may send several edits to one todo before the Mac confirms any.
-    Each carries the phone's increasing device_sequence and everything the
-    phone still has unconfirmed for that todo, all on the same base revision.
+    A phone may send several edits to one todo before the Mac confirms any,
+    each with a rising device_sequence and everything still unconfirmed for
+    that todo; and other changes (an agent's note, a move on the Mac) may
+    land meanwhile without touching what the phone set.
     """
 
-    # No device_sequence, or nothing on record that explains the gap.
+    # Something set a field this edit sets, or a revision can't be accounted
+    # for (no record of what it changed): a conflict.
     NONE = "none"
-    # Every revision after the base came from this device's earlier edits.
-    COVERS = "covers"
+    # Every revision since the base is this device's earlier edit or changed
+    # none of the fields this edit would change.
+    CLEAR = "clear"
     # This device already had a later edit to the entity accepted, and that
     # edit carried this one's fields: applying this one would roll it back.
     SUPERSEDED = "superseded"
@@ -165,7 +168,7 @@ def evaluate_mutation(
     mutation: MutationProposal,
     *,
     prior_mutation: PriorMutation = PriorMutation.NONE,
-    own_chain: OwnChain = OwnChain.NONE,
+    stale_gap: StaleGap = StaleGap.NONE,
 ) -> ContractDecision:
     """Evaluate one proposal without mutating canonical state."""
     if canonical.schema_version > SUPPORTED_SCHEMA_VERSION:
@@ -229,18 +232,18 @@ def evaluate_mutation(
         return _accept(canonical, increment_structure=False)
 
     if mutation.base_revision != canonical.revision:
-        if (
-            mutation.operation is MutationOperation.SCALAR_EDIT
-            and mutation.device_sequence is not None
-        ):
-            if own_chain is OwnChain.SUPERSEDED:
+        if mutation.operation is MutationOperation.SCALAR_EDIT:
+            if (
+                stale_gap is StaleGap.SUPERSEDED
+                and mutation.device_sequence is not None
+            ):
                 return ContractDecision(
                     ContractOutcome.IDEMPOTENT,
                     "superseded",
                     canonical.revision,
                     canonical.structure_revision,
                 )
-            if own_chain is OwnChain.COVERS:
+            if stale_gap is StaleGap.CLEAR:
                 return _accept(canonical, increment_structure=False)
         return _conflict(canonical, "stale_revision")
 

@@ -974,20 +974,16 @@ class SameDeviceChainTests(unittest.TestCase):
         self.assertEqual(third["outcome"], "accept")
         self.assertEqual(tuple(self.row()), (0, 0, 0, 0, 3))
 
-    def test_mac_edit_in_between_is_still_a_conflict(self):
+    def test_mac_edit_to_a_field_it_sets_in_between_is_a_conflict(self):
         self.apply(self.chained("m1", 1, self.START))
-        self.conn.execute(
-            "UPDATE todos SET text = 'Edited on the Mac' WHERE stable_uuid='todo-1'"
-        )
+        self.conn.execute("UPDATE todos SET flagged = 1 WHERE stable_uuid='todo-1'")
         second = self.apply(self.chained("m2", 2, self.COMPLETE))
         self.assertEqual(second["outcome"], "conflict")
         self.assertEqual(second["reason"], "stale_revision")
         self.assertEqual(tuple(self.row())[2], 0)
 
-    def test_mac_edit_before_any_phone_edit_is_still_a_conflict(self):
-        self.conn.execute(
-            "UPDATE todos SET text = 'Edited on the Mac' WHERE stable_uuid='todo-1'"
-        )
+    def test_mac_edit_to_a_field_it_sets_first_is_a_conflict(self):
+        self.conn.execute("UPDATE todos SET flagged = 1 WHERE stable_uuid='todo-1'")
         result = self.apply(self.chained("m1", 1, self.START))
         self.assertEqual(result["reason"], "stale_revision")
 
@@ -1002,9 +998,11 @@ class SameDeviceChainTests(unittest.TestCase):
         result = self.apply(self.chained("m1", 1, self.START, base=1))
         self.assertEqual(result["outcome"], "accept")
 
-    def test_edit_without_sequence_keeps_old_stale_rule(self):
+    def test_edit_without_sequence_conflicts_on_the_same_field(self):
         self.apply(self.chained("m1", 1, self.START))
-        legacy = self.apply(self.proposal("m2", base_revision=0, text="Old phone"))
+        legacy = self.apply(
+            self.proposal("m2", base_revision=0, payload={"in_progress": False})
+        )
         self.assertEqual(legacy["reason"], "stale_revision")
 
     def test_chain_needs_sequenced_predecessors(self):
@@ -1015,9 +1013,7 @@ class SameDeviceChainTests(unittest.TestCase):
         self.assertEqual(result["reason"], "stale_revision")
 
     def test_conflicted_later_edit_does_not_supersede(self):
-        self.conn.execute(
-            "UPDATE todos SET text = 'Edited on the Mac' WHERE stable_uuid='todo-1'"
-        )
+        self.conn.execute("UPDATE todos SET flagged = 1 WHERE stable_uuid='todo-1'")
         later = self.apply(self.chained("m2", 2, self.COMPLETE))
         self.assertEqual(later["outcome"], "conflict")
         earlier = self.apply(self.chained("m1", 1, self.START, base=1))
@@ -1052,6 +1048,126 @@ class SameDeviceChainTests(unittest.TestCase):
                     "device_sequence": "7",
                 }
             )
+
+
+
+class FieldLevelConflictTests(unittest.TestCase):
+    """A stale phone edit conflicts only when something since its base set
+    a field it would change (sync_recovery.stale_gap)."""
+
+    setUp = SyncRecoveryScratchTests.setUp
+    tearDown = SyncRecoveryScratchTests.tearDown
+    proposal = SyncRecoveryScratchTests.proposal
+    apply = SyncRecoveryScratchTests.apply
+    chained = SameDeviceChainTests.chained
+    row = SameDeviceChainTests.row
+    START = SameDeviceChainTests.START
+    COMPLETE = SameDeviceChainTests.COMPLETE
+
+    def mac(self, assignments):
+        self.conn.execute(f"UPDATE todos SET {assignments} WHERE stable_uuid='todo-1'")
+
+    def logged(self):
+        return [
+            (r["revision"], r["fields"])
+            for r in self.conn.execute(
+                "SELECT revision, fields FROM sync_revision_fields "
+                "WHERE entity_uuid='todo-1' ORDER BY revision"
+            )
+        ]
+
+    def test_each_revision_records_what_it_changed(self):
+        self.mac("notes = '[{\"text\": \"agent note\"}]'")
+        self.apply(self.chained("m1", 1, self.START, base=1))
+        self.mac("text = 'Renamed', display_order = 5")
+        self.assertEqual(
+            self.logged(),
+            [(1, "notes"), (2, "in_progress"), (3, "text,display_order")],
+        )
+
+    def test_agent_note_since_base_does_not_block_a_status_change(self):
+        # The 2026-12-13 phone test: the todo was created, an agent's note
+        # bumped it, and every tap on the phone (made on the first revision)
+        # came back a conflict.
+        self.mac("notes = '[{\"text\": \"agent note\"}]'")
+        result = self.apply(self.chained("m1", 1, self.COMPLETE))
+        self.assertEqual(result["outcome"], "accept")
+        self.assertEqual(result["canonical_revision"], 2)
+        row = self.conn.execute(
+            "SELECT completed, notes FROM todos WHERE stable_uuid='todo-1'"
+        ).fetchone()
+        self.assertEqual(row["completed"], 1)
+        self.assertIn("agent note", row["notes"])
+        self.assertEqual(sync_recovery.list_conflicts(self.conn), [])
+
+    def test_mac_rename_and_move_do_not_block_a_status_change(self):
+        self.mac("text = 'Renamed on the Mac'")
+        self.mac("display_order = 40")
+        result = self.apply(self.chained("m1", 1, self.START))
+        self.assertEqual(result["outcome"], "accept")
+        row = self.conn.execute(
+            "SELECT text, in_progress FROM todos WHERE stable_uuid='todo-1'"
+        ).fetchone()
+        self.assertEqual(tuple(row), ("Renamed on the Mac", 1))
+
+    def test_mac_status_change_blocks_a_different_phone_status(self):
+        self.mac("completed = 1, completed_at = '2026-12-13T00:00:00+00:00'")
+        result = self.apply(self.chained("m1", 1, self.START))
+        self.assertEqual(result["reason"], "stale_revision")
+        self.assertEqual(tuple(self.row())[:3], (0, 0, 1))
+
+    def test_status_fields_count_as_one(self):
+        # Flagged on the Mac, completed on the phone: completing clears the
+        # flag, so the two meet even though the columns differ.
+        self.mac("flagged = 1")
+        result = self.apply(self.chained("m1", 1, {"completed": True}))
+        self.assertEqual(result["reason"], "stale_revision")
+        # A status change on the phone still passes a Mac edit elsewhere.
+        self.mac("effort = 5")
+        later = self.apply(self.chained("m2", 2, {"in_progress": True}, base=1))
+        self.assertEqual(later["outcome"], "accept")
+        # And the same field on both sides is a conflict.
+        self.mac("effort = 8")
+        effort = self.apply(self.chained("m3", 3, {"effort": 3}, base=3))
+        self.assertEqual(effort["reason"], "stale_revision")
+
+    def test_both_sides_making_the_same_change_is_fine(self):
+        self.mac("completed = 1, completed_at = '2026-12-13T00:00:00+00:00'")
+        result = self.apply(
+            self.chained("m1", 1, {"completed": True, "in_progress": False})
+        )
+        self.assertEqual(result["outcome"], "accept")
+
+    def test_phone_text_edit_conflicts_with_mac_text_edit(self):
+        self.mac("text = 'Mac words'")
+        result = self.apply(self.proposal("m1", base_revision=0, text="Phone words"))
+        self.assertEqual(result["reason"], "stale_revision")
+
+    def test_revision_with_no_record_stays_a_conflict(self):
+        self.mac("notes = '[]'")
+        self.conn.execute("DELETE FROM sync_revision_fields")
+        result = self.apply(self.chained("m1", 1, self.START))
+        self.assertEqual(result["reason"], "stale_revision")
+
+    def test_unsequenced_edit_across_an_unrelated_change(self):
+        # An older phone build (no device_sequence) benefits too.
+        self.mac("deadline = '2027-01-01'")
+        result = self.apply(self.proposal("m1", base_revision=0, payload=self.START))
+        self.assertEqual(result["outcome"], "accept")
+
+    def test_chain_with_an_agent_note_in_between(self):
+        self.apply(self.chained("m1", 1, self.START))
+        self.mac("notes = '[{\"text\": \"agent note\"}]'")
+        second = self.apply(self.chained("m2", 2, self.COMPLETE))
+        self.assertEqual(second["outcome"], "accept")
+        self.assertEqual(tuple(self.row()), (0, 0, 1, 1, 3))
+
+    def test_delete_and_structure_mutations_keep_the_exact_rule(self):
+        self.mac("notes = '[]'")
+        deleted = self.apply(
+            self.proposal("d1", base_revision=0, operation=MutationOperation.DELETE)
+        )
+        self.assertEqual(deleted["reason"], "stale_revision")
 
 
 if __name__ == "__main__":

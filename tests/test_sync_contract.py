@@ -10,7 +10,7 @@ from sync_contract import (
     MutationOperation,
     MutationProposal,
     MutationResultRecord,
-    OwnChain,
+    StaleGap,
     PriorMutation,
     canonical_semantic_fingerprint,
     evaluate_deletion_batch,
@@ -53,7 +53,7 @@ class SyncContractFixtureTests(unittest.TestCase):
                     canonical,
                     mutation,
                     prior_mutation=PriorMutation(case["prior_mutation"]),
-                    own_chain=OwnChain(case.get("own_chain", "none")),
+                    stale_gap=StaleGap(case.get("stale_gap", "none")),
                 )
 
                 self.assertEqual(_decision_dict(decision), case["expected"])

@@ -17,7 +17,7 @@ from sync_contract import (
     MutationProposal,
     MutationResultRecord,
     EntityKind,
-    OwnChain,
+    StaleGap,
     PriorMutation,
     evaluate_mutation,
     fingerprint_mutation,
@@ -57,61 +57,132 @@ def _optional_int(value: Any) -> int | None:
     return value
 
 
-def own_chain(
+def stale_gap(
     conn: sqlite3.Connection,
     entity_kind: str,
     canonical: CanonicalState,
+    canonical_payload: dict[str, Any] | None,
     mutation: MutationProposal,
-) -> OwnChain:
-    """Relate a stale scalar edit to the same device's accepted edits.
+) -> StaleGap:
+    """Account for every revision between a stale scalar edit's base and now.
 
-    COVERS when each revision after the edit's base was produced by an
-    accepted edit from this device with a lower sequence (the phone sent
-    several changes before hearing back). SUPERSEDED when this device
+    Each revision in the gap must be either an accepted edit from the same
+    device with a lower device_sequence (the phone sent several changes
+    before hearing back), or a change that touched none of the fields this
+    edit would change (an agent's note, a move, an edit to another field).
+    Then the edit is CLEAR to apply on top. SUPERSEDED when this device
     already had a later edit to the entity accepted. Otherwise NONE, and the
-    edit is a conflict as before: something else changed the todo.
+    edit is a conflict as before, including any revision with no record of
+    what it changed (sync_revision_fields began on 2026-12-13).
     """
     if (
         entity_kind != "todo"
         or mutation.operation is not MutationOperation.SCALAR_EDIT
-        or mutation.device_sequence is None
         or not canonical.exists
         or canonical.deleted
+        or canonical_payload is None
         or not 0 <= mutation.base_revision < canonical.revision
     ):
-        return OwnChain.NONE
-    rows = conn.execute(
-        """
-        SELECT m.device_id, m.payload_json, r.result_json
-        FROM sync_mutations m
-        JOIN sync_results r ON r.mutation_id = m.mutation_id
-        WHERE m.entity_kind = ? AND m.entity_uuid = ? AND m.operation = ?
-        """,
-        (entity_kind, mutation.entity_id, MutationOperation.SCALAR_EDIT.value),
-    ).fetchall()
+        return StaleGap.NONE
+    try:
+        proposed = json.loads(mutation.proposed_payload or "")
+    except (TypeError, json.JSONDecodeError):
+        return StaleGap.NONE
+    if not isinstance(proposed, dict) or not proposed:
+        return StaleGap.NONE
+    # Fields this edit would actually change; setting what's already there
+    # can't undo anyone's change.
+    changing = _with_status_group({
+        key for key, value in proposed.items()
+        if not _same_value(key, value, canonical_payload)
+    })
+
     own_revisions: set[int] = set()
-    for row in rows:
-        if row["device_id"] != mutation.device_id:
-            continue
-        try:
-            result = json.loads(row["result_json"])
-            sequence = json.loads(row["payload_json"]).get("device_sequence")
-        except (TypeError, json.JSONDecodeError):
-            continue
-        if result.get("outcome") != ContractOutcome.ACCEPT.value:
-            continue
-        if type(sequence) is not int:
-            continue
-        if sequence > mutation.device_sequence:
-            return OwnChain.SUPERSEDED
-        if sequence < mutation.device_sequence:
-            revision = result.get("canonical_revision")
-            if type(revision) is int:
-                own_revisions.add(revision)
+    if mutation.device_sequence is not None:
+        rows = conn.execute(
+            """
+            SELECT m.device_id, m.payload_json, r.result_json
+            FROM sync_mutations m
+            JOIN sync_results r ON r.mutation_id = m.mutation_id
+            WHERE m.entity_kind = ? AND m.entity_uuid = ? AND m.operation = ?
+              AND m.device_id = ?
+            """,
+            (
+                entity_kind,
+                mutation.entity_id,
+                MutationOperation.SCALAR_EDIT.value,
+                mutation.device_id,
+            ),
+        ).fetchall()
+        for row in rows:
+            try:
+                result = json.loads(row["result_json"])
+                sequence = json.loads(row["payload_json"]).get("device_sequence")
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if result.get("outcome") != ContractOutcome.ACCEPT.value:
+                continue
+            if type(sequence) is not int:
+                continue
+            if sequence > mutation.device_sequence:
+                return StaleGap.SUPERSEDED
+            if sequence < mutation.device_sequence:
+                revision = result.get("canonical_revision")
+                if type(revision) is int:
+                    own_revisions.add(revision)
+
     gap = range(mutation.base_revision + 1, canonical.revision + 1)
-    if all(revision in own_revisions for revision in gap):
-        return OwnChain.COVERS
-    return OwnChain.NONE
+    try:
+        logged = {
+            int(row["revision"]): set(filter(None, row["fields"].split(",")))
+            for row in conn.execute(
+                "SELECT revision, fields FROM sync_revision_fields "
+                "WHERE entity_uuid = ? AND revision > ? AND revision <= ?",
+                (mutation.entity_id, mutation.base_revision, canonical.revision),
+            )
+        }
+    except sqlite3.OperationalError:
+        logged = {}
+    for revision in gap:
+        if revision in own_revisions:
+            continue
+        fields = logged.get(revision)
+        if fields is None or _with_status_group(fields) & changing:
+            return StaleGap.NONE
+    return StaleGap.CLEAR
+
+
+# A todo's status is one thing, set across these columns (completing clears
+# the rest): a change to any of them meets a change to any other.
+_STATUS_GROUP = frozenset({
+    "completed", "completed_at", "in_progress", "flagged", "awaiting_review",
+})
+
+
+def _with_status_group(fields: set[str]) -> set[str]:
+    return fields | _STATUS_GROUP if fields & _STATUS_GROUP else fields
+
+
+_BOOLEAN_FIELDS = {
+    "completed", "in_progress", "flagged", "is_blocker",
+    "awaiting_review", "for_later",
+}
+
+
+def _same_value(key: str, value: Any, row: dict[str, Any]) -> bool:
+    """Whether a proposed field already holds this value on the Mac."""
+    if key not in row:
+        return False
+    current = row[key]
+    if key in _BOOLEAN_FIELDS:
+        return type(value) is bool and current is not None and bool(current) == value
+    if key in {"text", "owner"}:
+        return (
+            isinstance(value, str)
+            and isinstance(current, str)
+            and value.strip() == current.strip()
+        )
+    return current == value
 
 
 def apply_mutation(
@@ -160,7 +231,9 @@ def apply_mutation(
         canonical,
         mutation,
         prior_mutation=PriorMutation.NONE,
-        own_chain=own_chain(conn, entity_kind, canonical, mutation),
+        stale_gap=stale_gap(
+            conn, entity_kind, canonical, canonical_payload, mutation
+        ),
     )
 
     if decision.outcome is ContractOutcome.ACCEPT:

@@ -36,15 +36,15 @@ public enum AgendaPriorMutation: String, Codable, Sendable {
     case different
 }
 
-/// How a stale scalar edit relates to its own device's earlier edits (see
-/// sync_contract.OwnChain). A phone may send several edits to one todo before
-/// the Mac confirms any; each carries a rising `deviceSequence`, the same base
-/// revision, and every field the phone still has unconfirmed for that todo.
-public enum AgendaOwnChain: String, Codable, Sendable {
-    /// No sequence, or nothing on record explains the gap: a conflict.
+/// What changed a todo between a stale scalar edit's base and now (see
+/// sync_contract.StaleGap).
+public enum AgendaStaleGap: String, Codable, Sendable {
+    /// Something set a field this edit sets, or a revision can't be
+    /// accounted for: a conflict.
     case none
-    /// Every revision after the base came from this device's earlier edits.
-    case covers
+    /// Every revision since the base is this device's earlier edit or
+    /// changed none of the fields this edit would change.
+    case clear
     /// This device already had a later edit accepted, carrying this one.
     case superseded
 }
@@ -261,7 +261,7 @@ public enum AgendaSyncContract {
         canonical: AgendaCanonicalContractState,
         mutation: AgendaMutationProposal,
         priorMutation: AgendaPriorMutation = .none,
-        ownChain: AgendaOwnChain = .none
+        staleGap: AgendaStaleGap = .none
     ) -> AgendaContractDecision {
         if canonical.schemaVersion > agendaContractSchemaVersion {
             return quarantine("newer_canonical_schema")
@@ -345,18 +345,18 @@ public enum AgendaSyncContract {
         }
 
         if mutation.baseRevision != canonical.revision {
-            if mutation.operation == .scalarEdit, mutation.deviceSequence != nil {
-                switch ownChain {
-                case .superseded:
+            if mutation.operation == .scalarEdit {
+                switch staleGap {
+                case .superseded where mutation.deviceSequence != nil:
                     return AgendaContractDecision(
                         outcome: .idempotent,
                         reason: "superseded",
                         nextRevision: canonical.revision,
                         nextStructureRevision: canonical.structureRevision
                     )
-                case .covers:
+                case .clear:
                     return accept(canonical, incrementStructure: false)
-                case .none:
+                case .none, .superseded:
                     break
                 }
             }
