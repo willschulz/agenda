@@ -482,6 +482,35 @@ final class MeetingLibrary: ObservableObject {
         }
     }
 
+    /// Meetings sent to the Mac that it hasn't filed yet (and hasn't
+    /// reported a problem with).
+    var awaitingMac: [StoredMeeting] {
+        meetings.filter(\.isAwaitingMac)
+    }
+
+    /// While meetings wait for the Mac, asks iCloud whether it has filed
+    /// them: every 15 s for the first few minutes (the Mac usually files
+    /// within a minute or two while Agenda is open there), then every
+    /// minute. Ends when none are waiting or the caller goes away.
+    func watchFiling() async {
+        guard cloud.isEnabled else { return }
+        var checks = 0
+        while !Task.isCancelled, !awaitingMac.isEmpty {
+            let seconds: UInt64 = checks < 12 ? 15 : 60
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            for waiting in awaitingMac {
+                guard let status = try? await cloud.status(meetingID: waiting.id),
+                      var latest = meeting(waiting.id)
+                else { continue }
+                let before = latest.upload
+                apply(status, to: &latest)
+                if latest.upload != before || latest.shreddedAt != nil { save(latest) }
+            }
+            checks += 1
+        }
+    }
+
     private func apply(_ status: MeetingCloudRecord.FilingStatus?, to meeting: inout StoredMeeting) {
         guard let status else { return }
         if let shredded = status.shreddedAt, meeting.shreddedAt == nil {

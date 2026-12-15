@@ -277,12 +277,13 @@ struct MeetingDetailView: View {
             }
             .accessibilityIdentifier("send-to-mac")
         } else if !meeting.isFiled {
-            Button {
-                Task { await library.refreshFilingStatus() }
-            } label: {
-                Label("Check whether the Mac filed it", systemImage: "arrow.clockwise")
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("Waiting for your Mac to file it")
+                    .font(.subheadline)
             }
-            Text("Your Mac files it within a minute or two while Agenda is open there.")
+            .accessibilityIdentifier("awaiting-mac")
+            Text("Your Mac files it within a minute or two while Agenda is open there. This updates by itself.")
                 .font(.caption)
                 .foregroundStyle(AgendaPalette.muted)
         }

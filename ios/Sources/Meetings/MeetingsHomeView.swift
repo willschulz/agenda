@@ -160,6 +160,11 @@ struct MeetingsHomeView: View {
             .refreshable {
                 await library.refreshFilingStatus()
             }
+            // Detail screens push onto this stack, so this one watcher
+            // covers them too. Restarts when a meeting starts waiting.
+            .task(id: library.awaitingMac.map(\.id)) {
+                await library.watchFiling()
+            }
         }
         .tint(AgendaPalette.accent)
     }

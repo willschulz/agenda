@@ -92,6 +92,12 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     var isFiled: Bool {
         upload.filedRevision >= revision && upload.filedRevision > 0
     }
+
+    /// Sent, not yet filed by the Mac, and nothing went wrong.
+    var isAwaitingMac: Bool {
+        upload.revisionSent > 0 && upload.revisionSent >= revision && !isFiled && shreddedAt == nil
+            && upload.sendError == nil && upload.macError == nil
+    }
 }
 
 /// Reads and writes meetings and the voice profile on disk.
