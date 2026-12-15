@@ -58,6 +58,12 @@ final class MeetingLibrary: ObservableObject {
 
     let diarizer = MeetingDiarizer()
     private lazy var processor = MeetingProcessor(diarizer: diarizer)
+    /// Tests stand in for the speech and speaker models.
+    struct Stages {
+        var transcribe: (MeetingProcessingRequest) async throws -> MeetingProcessingArtifacts
+        var separateSpeakers: (MeetingProcessingRequest, MeetingProcessingArtifacts) async -> MeetingProcessingArtifacts
+    }
+    var stagesForTesting: Stages?
     private var queueTask: Task<Void, Never>?
     private let cloud = MeetingCloudSender()
     /// When each filed meeting was last checked for shredding (this run).
@@ -209,7 +215,7 @@ final class MeetingLibrary: ObservableObject {
         return request
     }
 
-    private func process(_ id: String) async {
+    func process(_ id: String) async {
         guard var meeting = meeting(id) else { return }
         guard let audio = MeetingFiles.url(meeting, file: meeting.workingAudioFile),
               FileManager.default.fileExists(atPath: audio.path)
@@ -233,13 +239,25 @@ final class MeetingLibrary: ObservableObject {
             }
         }
         do {
-            meeting.phase = .transcribing
-            save(meeting)
-            var artifacts = try await processor.transcribe(request, progress: report)
-            meeting.artifacts = artifacts
-            meeting.phase = .separatingSpeakers
-            save(meeting)
-            artifacts = await processor.separateSpeakers(request, artifacts: artifacts, progress: report)
+            // Each stage starts from the latest stored copy: the project,
+            // participants, title and notes stay editable while the models
+            // run, and saving the copy read above would undo those edits.
+            updateStored(id) { $0.phase = .transcribing }
+            var artifacts: MeetingProcessingArtifacts
+            if let stages = stagesForTesting {
+                artifacts = try await stages.transcribe(request)
+            } else {
+                artifacts = try await processor.transcribe(request, progress: report)
+            }
+            updateStored(id) {
+                $0.artifacts = artifacts
+                $0.phase = .separatingSpeakers
+            }
+            if let stages = stagesForTesting {
+                artifacts = await stages.separateSpeakers(request, artifacts)
+            } else {
+                artifacts = await processor.separateSpeakers(request, artifacts: artifacts, progress: report)
+            }
             self.speakerModelsInstalled = MeetingDiarizer.modelsLookInstalled()
             guard var latest = self.meeting(id) else { return }
             latest.artifacts = artifacts
@@ -558,6 +576,14 @@ final class MeetingLibrary: ObservableObject {
         meeting.archiveAudioFile = nil
         meeting.failure = nil
         meeting.shreddedAt = date
+    }
+
+    /// Changes the stored meeting in place, keeping edits made since a
+    /// caller last read it. Unlike `edit`, it doesn't count as a user edit.
+    private func updateStored(_ id: String, mutate: (inout StoredMeeting) -> Void) {
+        guard var latest = meeting(id) else { return }
+        mutate(&latest)
+        save(latest)
     }
 
     private func save(_ meeting: StoredMeeting) {
