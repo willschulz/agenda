@@ -51,6 +51,8 @@ enum MeetingMode: String, CaseIterable, Identifiable {
 struct MeetingDraft: Equatable {
     var title = ""
     var projectID: String?
+    /// Further projects, after `projectID`.
+    var moreProjectIDs: [String] = []
     var attendees: [String] = []
     /// Change it with `select(_:)`, which keeps the participants in step.
     var mode: MeetingMode = .oneOnOne
@@ -58,6 +60,15 @@ struct MeetingDraft: Equatable {
     var pendingName = ""
 
     var expectedSpeakers: Int? { mode.expectedSpeakers }
+
+    /// Every chosen project, the first one first.
+    var projectIDs: [String] {
+        get { (projectID.map { [$0] } ?? []) + moreProjectIDs }
+        set {
+            projectID = newValue.first
+            moreProjectIDs = Array(newValue.dropFirst())
+        }
+    }
 
     /// Changes who's in the recording. Just me has no other participants,
     /// so choosing it clears them.
@@ -153,7 +164,7 @@ struct MeetingDraftFields: View {
     @State private var pickingProject = false
 
     private var projectName: String? {
-        sync.store.projects.first { $0.id == draft.projectID }?.name
+        MeetingProjectPicker.names(draft.projectIDs, in: sync.store.projects)
     }
 
     var body: some View {
@@ -163,10 +174,12 @@ struct MeetingDraftFields: View {
             pickingProject = true
         } label: {
             HStack {
-                Label("Project", systemImage: "folder")
+                Label(draft.projectIDs.count > 1 ? "Projects" : "Project", systemImage: "folder")
                     .foregroundStyle(AgendaPalette.text)
                 Spacer()
                 Text(projectName ?? "None")
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
                     .foregroundStyle(AgendaPalette.muted)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -176,14 +189,13 @@ struct MeetingDraftFields: View {
         .accessibilityIdentifier("meeting-project")
         .sheet(isPresented: $pickingProject) {
             NavigationStack {
-                MeetingProjectPicker(projectID: $draft.projectID)
+                MeetingProjectPicker(projectIDs: $draft.projectIDs)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { pickingProject = false }
                         }
                     }
             }
-            .onChange(of: draft.projectID) { _, _ in pickingProject = false }
         }
         MeetingParticipantsField(draft: $draft)
         MeetingModePicker(draft: $draft)

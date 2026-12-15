@@ -190,7 +190,7 @@ struct MeetingsHomeView: View {
     }
 
     private var projectName: String? {
-        sync.store.projects.first { $0.id == draft.projectID }?.name
+        MeetingProjectPicker.names(draft.projectIDs, in: sync.store.projects)
     }
 
     private var draftTitle: String {
@@ -227,10 +227,11 @@ struct MeetingsHomeView: View {
                 draft.attendees = session.attendees ?? []
             }
         }
-        MeetingProjectPicker.remember(draft.projectID)
+        MeetingProjectPicker.remember(draft.projectIDs)
         let (meeting, url) = library.beginRecording(
             title: draftTitle,
             projectStableID: draft.projectID,
+            moreProjectStableIDs: draft.moreProjectIDs,
             projectName: projectName,
             attendees: draft.attendees,
             expectedSpeakers: draft.expectedSpeakers,
@@ -243,12 +244,13 @@ struct MeetingsHomeView: View {
 
     private func importFile(_ url: URL) {
         draft.commitPendingName()
-        MeetingProjectPicker.remember(draft.projectID)
+        MeetingProjectPicker.remember(draft.projectIDs)
         do {
             let id = try library.importRecording(
                 from: url,
                 title: draftTitle,
                 projectStableID: draft.projectID,
+                moreProjectStableIDs: draft.moreProjectIDs,
                 projectName: projectName,
                 attendees: draft.attendees,
                 expectedSpeakers: draft.expectedSpeakers
@@ -406,19 +408,35 @@ struct MeetingStatusLabel: View {
 }
 
 /// Picks a project from the synced board.
+/// Chooses the projects a meeting is about: tap to add or remove one; the
+/// first chosen is listed first.
 struct MeetingProjectPicker: View {
     @EnvironmentObject private var sync: MobileSyncController
-    @Binding var projectID: String?
+    @Binding var projectIDs: [String]
     @State private var search = ""
 
     static let recentKey = "agenda.meetings.recentProjects"
 
-    static func remember(_ id: String?) {
-        guard let id else { return }
+    static func remember(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
         var recent = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
-        recent.removeAll { $0 == id }
-        recent.insert(id, at: 0)
+        recent.removeAll { ids.contains($0) }
+        recent.insert(contentsOf: ids, at: 0)
         UserDefaults.standard.set(Array(recent.prefix(6)), forKey: recentKey)
+    }
+
+    /// The chosen projects' names, in order ("A, B"), or nil for none.
+    static func names(_ ids: [String], in projects: [ProjectViewValue]) -> String? {
+        let names = ids.compactMap { id in projects.first { $0.id == id }?.name }
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
+
+    private func toggle(_ id: String) {
+        if let index = projectIDs.firstIndex(of: id) {
+            projectIDs.remove(at: index)
+        } else {
+            projectIDs.append(id)
+        }
     }
 
     var body: some View {
@@ -429,17 +447,17 @@ struct MeetingProjectPicker: View {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         List {
             Button {
-                projectID = nil
+                projectIDs = []
             } label: {
-                row(name: "No project (keep on iPhone)", selected: projectID == nil)
+                row(name: "No project (keep on iPhone)", selected: projectIDs.isEmpty)
             }
             if search.isEmpty {
                 let recentProjects = recent.compactMap { id in projects.first { $0.id == id } }
                 if !recentProjects.isEmpty {
                     Section("Recent") {
                         ForEach(recentProjects) { project in
-                            Button { projectID = project.id } label: {
-                                row(name: project.name, selected: projectID == project.id)
+                            Button { toggle(project.id) } label: {
+                                row(name: project.name, selected: projectIDs.contains(project.id))
                             }
                         }
                     }
@@ -447,14 +465,14 @@ struct MeetingProjectPicker: View {
             }
             Section("All projects") {
                 ForEach(filtered) { project in
-                    Button { projectID = project.id } label: {
-                        row(name: project.name, selected: projectID == project.id)
+                    Button { toggle(project.id) } label: {
+                        row(name: project.name, selected: projectIDs.contains(project.id))
                     }
                 }
             }
         }
         .searchable(text: $search)
-        .navigationTitle("Project")
+        .navigationTitle("Projects")
     }
 
     private func row(name: String, selected: Bool) -> some View {
@@ -629,7 +647,7 @@ struct RecordingView: View {
     }
 
     private var detailsSummary: String {
-        let project = sync.store.projects.first { $0.id == draft.projectID }?.name
+        let project = MeetingProjectPicker.names(draft.projectIDs, in: sync.store.projects)
         var parts: [String] = []
         if let project { parts.append(project) }
         if !draft.attendees.isEmpty { parts.append(draft.attendees.joined(separator: ", ")) }
@@ -638,16 +656,16 @@ struct RecordingView: View {
 
     /// Writes edited details onto the meeting being recorded.
     private func save(_ draft: MeetingDraft) {
-        let projectName = sync.store.projects.first { $0.id == draft.projectID }?.name
+        let projectName = MeetingProjectPicker.names(draft.projectIDs, in: sync.store.projects)
         library.updateDraft(meetingID) { meeting in
             meeting.title = MeetingDraft.resolvedTitle(
                 draft.title, attendees: draft.attendees, startedAt: meeting.startedAt,
                 expectedSpeakers: draft.expectedSpeakers
             )
-            if meeting.projectStableID != draft.projectID {
-                MeetingProjectPicker.remember(draft.projectID)
+            if meeting.projectStableIDs != draft.projectIDs {
+                MeetingProjectPicker.remember(draft.projectIDs)
             }
-            meeting.projectStableID = draft.projectID
+            meeting.projectStableIDs = draft.projectIDs
             meeting.projectName = projectName
             meeting.attendees = draft.attendees
             meeting.expectedSpeakers = draft.expectedSpeakers

@@ -157,6 +157,10 @@ public struct MeetingTranscript: Codable, Hashable, Sendable {
     public var startedAt: Date
     public var durationSeconds: Double
     public var projectStableID: String?
+    /// Further projects the meeting is about, after `projectStableID`
+    /// (which stays the first, for Macs that know only one). `projectName`
+    /// then names them all.
+    public var moreProjectStableIDs: [String]?
     public var projectName: String?
     public var attendees: [String]
     public var speakers: [MeetingSpeaker]

@@ -68,6 +68,7 @@ extension MeetingLibrary {
         from source: URL,
         title: String,
         projectStableID: String?,
+        moreProjectStableIDs: [String] = [],
         projectName: String?,
         attendees: [String],
         expectedSpeakers: Int?
@@ -75,6 +76,7 @@ extension MeetingLibrary {
         let (meeting, url) = beginRecording(
             title: title,
             projectStableID: projectStableID,
+            moreProjectStableIDs: moreProjectStableIDs,
             projectName: projectName,
             attendees: attendees,
             expectedSpeakers: expectedSpeakers

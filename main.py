@@ -3110,6 +3110,24 @@ class MeetingImport(BaseModel):
     project_id: Optional[int] = None
 
 
+def _meeting_more_projects(conn: Any, transcript: dict[str, Any]) -> list[int]:
+    """Local ids of the further projects a device chose for a meeting
+    (``moreProjectStableIDs``, after the first), skipping unknown ones."""
+    stable_ids = transcript.get("moreProjectStableIDs")
+    if not isinstance(stable_ids, list):
+        return []
+    out: list[int] = []
+    for stable in stable_ids[:50]:
+        if not isinstance(stable, str):
+            continue
+        row = conn.execute(
+            "SELECT id FROM projects WHERE stable_uuid = ? AND sync_deleted_at IS NULL", (stable,)
+        ).fetchone()
+        if row is not None:
+            out.append(int(row["id"]))
+    return out
+
+
 @app.post("/api/meetings/import")
 async def import_meeting(payload: MeetingImport):
     """Store a recorded meeting: one the iPhone sent (through iCloud, via the
@@ -3172,10 +3190,29 @@ async def import_meeting(payload: MeetingImport):
         meeting_id = meeting_store.create(conn, source=payload.source, external_id=payload.meeting_id, **fields)
     else:
         meeting_store.update_content(conn, meeting_id, **fields)
+    tag_source = "phone" if payload.source == "iphone" else "recorder"
     if project is not None and created:
-        tag_source = "phone" if payload.source == "iphone" else "recorder"
         meeting_store.set_tag(conn, meeting_id, int(project["id"]), "tagged", source=tag_source)
-    meeting_store.refresh_suggestions(conn, meeting_id, auto_tag=created and project is None)
+    chosen = _meeting_more_projects(conn, payload.transcript)
+    if project is not None and not created:
+        chosen.insert(0, int(project["id"]))
+    if chosen:
+        # Projects chosen on the device beyond the first, and on a re-send
+        # any project added there since. A tag already set or removed on
+        # the Mac stays as it is.
+        settled = {
+            int(r["project_id"])
+            for r in conn.execute(
+                "SELECT project_id FROM meeting_projects WHERE meeting_id = ? AND status != 'suggested'",
+                (meeting_id,),
+            )
+        }
+        for project_id in dict.fromkeys(chosen):
+            if project_id not in settled:
+                meeting_store.set_tag(conn, meeting_id, project_id, "tagged", source=tag_source)
+    meeting_store.refresh_suggestions(
+        conn, meeting_id, auto_tag=created and project is None and not chosen
+    )
     if created:
         _spawn_meeting_task(_summarize_meeting(meeting_id, note=True))
     _notify_change()

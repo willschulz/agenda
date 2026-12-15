@@ -44,6 +44,8 @@ struct MacRecording: Codable, Identifiable, Equatable {
     var startedAt: Date
     var durationSeconds: Double = 0
     var projectID: Int?
+    /// Further projects, after `projectID`; nil in older recordings.
+    var moreProjectIDs: [Int]?
     var projectName: String?
     var mode: Mode = .group
     var attendees: [String] = []

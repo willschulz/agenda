@@ -32,6 +32,9 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     var startedAt: Date
     var durationSeconds: Double
     var projectStableID: String?
+    /// Further projects, after `projectStableID`; nil in meetings stored
+    /// before several could be chosen.
+    var moreProjectStableIDs: [String]?
     var projectName: String?
     var attendees: [String]
     /// 2 for a one-on-one; nil when the number of people isn't known.
@@ -73,6 +76,7 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
             && lhs.upload == rhs.upload && lhs.title == rhs.title
             && lhs.durationSeconds == rhs.durationSeconds
             && lhs.projectStableID == rhs.projectStableID
+            && lhs.moreProjectStableIDs == rhs.moreProjectStableIDs
             && lhs.notes == rhs.notes && lhs.failure == rhs.failure
             && lhs.transcript == rhs.transcript && lhs.shreddedAt == rhs.shreddedAt
     }
@@ -83,6 +87,15 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
 
     var displayTitle: String {
         title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled meeting" : title
+    }
+
+    /// Every project the meeting is about, the first one first.
+    var projectStableIDs: [String] {
+        get { (projectStableID.map { [$0] } ?? []) + (moreProjectStableIDs ?? []) }
+        set {
+            projectStableID = newValue.first
+            moreProjectStableIDs = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
+        }
     }
 
     var needsSending: Bool {

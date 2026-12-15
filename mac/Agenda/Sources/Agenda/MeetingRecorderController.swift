@@ -63,6 +63,22 @@ final class MeetingRecorderController: ObservableObject {
     /// Draft fields for the next recording.
     @Published var draftTitle = ""
     @Published var draftProjectID: Int?
+    @Published var draftMoreProjectIDs: [Int] = []
+
+    /// Every project chosen for the next recording, the first one first.
+    var draftProjectIDs: [Int] {
+        get { (draftProjectID.map { [$0] } ?? []) + draftMoreProjectIDs }
+        set {
+            draftProjectID = newValue.first
+            draftMoreProjectIDs = Array(newValue.dropFirst())
+        }
+    }
+
+    /// The projects' names in order ("A, B"), or nil for none.
+    func projectNames(_ ids: [Int]) -> String? {
+        let names = ids.compactMap { id in projects.first { $0.id == id }?.name }
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
     @Published var draftMode: MacRecording.Mode = .group
     @Published var draftAttendees = ""
 
@@ -237,7 +253,8 @@ final class MeetingRecorderController: ObservableObject {
             title: title.isEmpty ? Self.defaultTitle(for: start) : title,
             startedAt: start,
             projectID: draftProjectID,
-            projectName: projects.first { $0.id == draftProjectID }?.name,
+            moreProjectIDs: draftMoreProjectIDs.isEmpty ? nil : draftMoreProjectIDs,
+            projectName: projectNames(draftProjectIDs),
             mode: draftMode,
             attendees: draftMode == .justMe ? [] : Self.names(draftAttendees)
         )
@@ -313,7 +330,7 @@ final class MeetingRecorderController: ObservableObject {
     /// heartbeat, and transcription uses the new values.
     func updateCurrent(
         title: String? = nil,
-        projectID: Int?? = nil,
+        projectIDs: [Int]? = nil,
         mode: MacRecording.Mode? = nil,
         attendees: [String]? = nil
     ) {
@@ -322,9 +339,10 @@ final class MeetingRecorderController: ObservableObject {
             let trimmed = title.trimmingCharacters(in: .whitespaces)
             recording.title = trimmed.isEmpty ? Self.defaultTitle(for: recording.startedAt) : trimmed
         }
-        if let projectID {
-            recording.projectID = projectID
-            recording.projectName = projects.first { $0.id == projectID }?.name
+        if let projectIDs {
+            recording.projectID = projectIDs.first
+            recording.moreProjectIDs = projectIDs.count > 1 ? Array(projectIDs.dropFirst()) : nil
+            recording.projectName = projectNames(projectIDs)
         }
         if let mode {
             recording.mode = mode
@@ -478,9 +496,12 @@ final class MeetingRecorderController: ObservableObject {
         let payloadData = try Data(contentsOf: MacRecordingStore.payloadURL(recording.id))
         guard
             let payload = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
-            let transcript = payload["transcript"] as? [String: Any],
+            var transcript = payload["transcript"] as? [String: Any],
             let markdown = payload["markdown"] as? String
         else { throw MeetingHelperRunner.Failure(message: "The transcript couldn't be read.") }
+        // Further projects travel as stable ids, as they do from the iPhone.
+        let more = (recording.moreProjectIDs ?? []).compactMap { id in projects.first { $0.id == id }?.stableID }
+        if !more.isEmpty { transcript["moreProjectStableIDs"] = more }
         var body: [String: Any] = [
             "meeting_id": recording.id,
             "revision": recording.revision + 1,

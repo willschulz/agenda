@@ -12,7 +12,7 @@ struct MeetingDetailView: View {
     @State private var editingNotes = false
     @State private var confirmingDelete = false
     @State private var showingProjectPicker = false
-    @State private var pickedProject: String?
+    @State private var pickedProjects: [String] = []
     @State private var editingPeople = false
     @State private var peopleDraft = MeetingDraft()
     @Environment(\.dismiss) private var dismiss
@@ -123,17 +123,18 @@ struct MeetingDetailView: View {
             MeetingNotesEditor(meetingID: meetingID)
         }
         .sheet(isPresented: $showingProjectPicker, onDismiss: {
-            let name = sync.store.projects.first { $0.id == pickedProject }?.name
-            if pickedProject != meeting.projectStableID {
-                MeetingProjectPicker.remember(pickedProject)
+            let name = MeetingProjectPicker.names(pickedProjects, in: sync.store.projects)
+            // Read again: the meeting may have changed while the sheet was up.
+            if pickedProjects != library.meeting(meetingID)?.projectStableIDs {
+                MeetingProjectPicker.remember(pickedProjects)
                 library.edit(meetingID) {
-                    $0.projectStableID = pickedProject
+                    $0.projectStableIDs = pickedProjects
                     $0.projectName = name
                 }
             }
         }) {
             NavigationStack {
-                MeetingProjectPicker(projectID: $pickedProject)
+                MeetingProjectPicker(projectIDs: $pickedProjects)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showingProjectPicker = false }
@@ -175,13 +176,16 @@ struct MeetingDetailView: View {
             ))
             .font(.system(.title3, design: .serif, weight: .semibold))
             Button {
-                pickedProject = meeting.projectStableID
+                pickedProjects = meeting.projectStableIDs
                 showingProjectPicker = true
             } label: {
                 HStack {
-                    Label("Project", systemImage: "folder")
+                    Label(meeting.projectStableIDs.count > 1 ? "Projects" : "Project", systemImage: "folder")
                     Spacer()
-                    Text(meeting.projectName ?? "None").foregroundStyle(AgendaPalette.muted)
+                    Text(meeting.projectName ?? "None")
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(AgendaPalette.muted)
                 }
             }
             Button {

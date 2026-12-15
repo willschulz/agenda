@@ -171,6 +171,52 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         ).fetchone()["notes"])
         self.assertEqual(len(notes), 1)
 
+    async def test_import_tags_every_project_chosen_on_the_phone(self):
+        ids, stables = [], []
+        for name in ("Survey", "Panel", "Archive"):
+            project = await main.create_project(main.ProjectCreate(name=name, category="side_project"))
+            ids.append(project["id"])
+            stables.append(self.conn.execute(
+                "SELECT stable_uuid FROM projects WHERE id = ?", (project["id"],)
+            ).fetchone()["stable_uuid"])
+        transcript = _transcript()
+        transcript["projectStableID"] = stables[0]
+        transcript["moreProjectStableIDs"] = [stables[1], "unknown-project"]
+        body = main.MeetingImport(
+            meeting_id="m-several", project_stable_id=stables[0], revision=1,
+            markdown="# Weekly sync", transcript=transcript,
+        )
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            result = await main.import_meeting(body)
+            await self._drain()
+        meeting = await main.get_meeting(result["meeting_id"])
+        tagged = {p["project_id"] for p in meeting["projects"] if p["status"] == "tagged"}
+        self.assertEqual(tagged, {ids[0], ids[1]})
+        # Each tagged project gets the filed note.
+        for project_id in ids[:2]:
+            notes = json.loads(self.conn.execute(
+                "SELECT notes FROM projects WHERE id = ?", (project_id,)
+            ).fetchone()["notes"])
+            self.assertIn("Meeting filed: Weekly sync", notes[0]["text"])
+
+        # Removed on the Mac, then a third project added on the phone and
+        # the meeting sent again: the new one is tagged, the removal stays.
+        main.meeting_store.set_tag(self.conn, result["meeting_id"], ids[1], "dismissed")
+        body.revision = 2
+        body.transcript["moreProjectStableIDs"] = [stables[1], stables[2]]
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            await main.import_meeting(body)
+            await self._drain()
+        statuses = {
+            r["project_id"]: r["status"]
+            for r in self.conn.execute(
+                "SELECT project_id, status FROM meeting_projects WHERE meeting_id = ?", (result["meeting_id"],)
+            )
+        }
+        self.assertEqual(statuses[ids[0]], "tagged")
+        self.assertEqual(statuses[ids[1]], "dismissed")
+        self.assertEqual(statuses[ids[2]], "tagged")
+
     async def test_mac_recording_files_by_local_project_id(self):
         project = await main.create_project(main.ProjectCreate(name="Survey", category="side_project"))
         stable = self.conn.execute(

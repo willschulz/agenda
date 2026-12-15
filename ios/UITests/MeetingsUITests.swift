@@ -58,6 +58,30 @@ final class MeetingsUITests: XCTestCase {
         shot("details")
     }
 
+    func testSeveralProjectsCanBeChosen() {
+        app.buttons["meeting-project"].tap()
+        let annotation = app.buttons["Annotation Tool"].firstMatch
+        XCTAssertTrue(annotation.waitForExistence(timeout: 3))
+        annotation.tap()
+        // The picker stays open, so a second project can be added.
+        let grant = app.buttons["Grant Renewal"].firstMatch
+        XCTAssertTrue(grant.waitForExistence(timeout: 2))
+        grant.tap()
+        shot("projects-picker")
+        app.navigationBars["Projects"].buttons["Done"].tap()
+        XCTAssertTrue(waitFor(app.buttons["meeting-project"], labelContains: "Annotation Tool, Grant Renewal"))
+        XCTAssertTrue(waitFor(app.staticTexts["record-summary"], labelContains: "Annotation Tool, Grant Renewal"))
+        shot("projects-chosen")
+
+        // Tapping one again removes it.
+        app.buttons["meeting-project"].tap()
+        XCTAssertTrue(annotation.waitForExistence(timeout: 2))
+        annotation.tap()
+        app.navigationBars["Projects"].buttons["Done"].tap()
+        XCTAssertTrue(waitFor(app.staticTexts["record-summary"], labelContains: "Grant Renewal"))
+        XCTAssertFalse(app.staticTexts["record-summary"].label.contains("Annotation Tool"))
+    }
+
     func testJustMeIsANoteToYourself() {
         XCTAssertTrue(app.buttons["One-on-one"].isSelected, "One-on-one stays the default")
         let alex = app.buttons["person-Alex"]

@@ -92,6 +92,7 @@ final class MeetingLibrary: ObservableObject {
     func beginRecording(
         title: String,
         projectStableID: String?,
+        moreProjectStableIDs: [String] = [],
         projectName: String?,
         attendees: [String],
         expectedSpeakers: Int?,
@@ -115,6 +116,7 @@ final class MeetingLibrary: ObservableObject {
             revision: 1,
             upload: .init()
         )
+        if !moreProjectStableIDs.isEmpty { meeting.moreProjectStableIDs = moreProjectStableIDs }
         if live {
             // A live recording gets a session other devices can join.
             meeting.sessionID = joiningSession ?? UUID().uuidString
@@ -192,6 +194,14 @@ final class MeetingLibrary: ObservableObject {
         if meeting.phase == .recorded { startQueue() }
     }
 
+    /// The transcript for the meeting as it is now, details included.
+    private func assemble(_ meeting: StoredMeeting, audio: URL,
+                          artifacts: MeetingProcessingArtifacts) -> MeetingTranscript {
+        var transcript = MeetingProcessor.assemble(request(for: meeting, audio: audio), artifacts: artifacts)
+        transcript.moreProjectStableIDs = meeting.moreProjectStableIDs
+        return transcript
+    }
+
     private func request(for meeting: StoredMeeting, audio: URL) -> MeetingProcessingRequest {
         var request = MeetingProcessingRequest(
             meetingID: meeting.id,
@@ -261,7 +271,7 @@ final class MeetingLibrary: ObservableObject {
             self.speakerModelsInstalled = MeetingDiarizer.modelsLookInstalled()
             guard var latest = self.meeting(id) else { return }
             latest.artifacts = artifacts
-            latest.transcript = MeetingProcessor.assemble(self.request(for: latest, audio: audio), artifacts: artifacts)
+            latest.transcript = assemble(latest, audio: audio, artifacts: artifacts)
             latest.phase = .ready
             latest.failure = nil
             latest.revision += latest.upload.revisionSent > 0 ? 1 : 0
@@ -313,7 +323,7 @@ final class MeetingLibrary: ObservableObject {
         progress = nil
         guard var latest = self.meeting(id) else { return }
         latest.artifacts = updated
-        latest.transcript = MeetingProcessor.assemble(self.request(for: latest, audio: audio), artifacts: updated)
+        latest.transcript = assemble(latest, audio: audio, artifacts: updated)
         latest.phase = .ready
         latest.revision += 1
         save(latest)
@@ -325,7 +335,7 @@ final class MeetingLibrary: ObservableObject {
         guard var meeting = meeting(id), let artifacts = meeting.artifacts,
               let audio = MeetingFiles.url(meeting, file: meeting.workingAudioFile)
         else { return }
-        let fresh = MeetingProcessor.assemble(request(for: meeting, audio: audio), artifacts: artifacts)
+        let fresh = assemble(meeting, audio: audio, artifacts: artifacts)
         meeting.transcript = fresh
         meeting.revision += 1
         save(meeting)
@@ -341,6 +351,7 @@ final class MeetingLibrary: ObservableObject {
             transcript.notes = meeting.notes
             transcript.attendees = meeting.attendees
             transcript.projectStableID = meeting.projectStableID
+            transcript.moreProjectStableIDs = meeting.moreProjectStableIDs
             transcript.projectName = meeting.projectName
             transcript.bookmarks = meeting.bookmarks
             meeting.transcript = transcript

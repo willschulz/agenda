@@ -139,14 +139,7 @@ struct MeetingRecorderView: View {
                 .focused($titleFocused)
                 .onSubmit { if live { commitTitle() } }
                 .onChange(of: titleFocused) { focused in if live && !focused { commitTitle() } }
-            Picker("Project", selection: live ? liveProject : $controller.draftProjectID) {
-                Text("No project").tag(Int?.none)
-                ForEach(controller.projects) { project in
-                    Text(project.name).tag(Int?.some(project.id))
-                }
-            }
-            .labelsHidden()
-            .help("The project this meeting is about. Without one, Agenda suggests one.")
+            projectMenu(live ? liveProjects : $controller.draftProjectIDs)
             HStack(spacing: 8) {
                 Image(systemName: "person.2")
                     .foregroundStyle(P.muted)
@@ -177,10 +170,40 @@ struct MeetingRecorderView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(P.softBorder))
     }
 
-    private var liveProject: Binding<Int?> {
+    /// The projects the meeting is about: pick one or several (each pick
+    /// adds or removes one).
+    private func projectMenu(_ ids: Binding<[Int]>) -> some View {
+        Menu {
+            Button("No project") { ids.wrappedValue = [] }
+            Divider()
+            ForEach(controller.projects) { project in
+                Toggle(project.name, isOn: Binding(
+                    get: { ids.wrappedValue.contains(project.id) },
+                    set: { on in
+                        if on {
+                            if !ids.wrappedValue.contains(project.id) { ids.wrappedValue.append(project.id) }
+                        } else {
+                            ids.wrappedValue.removeAll { $0 == project.id }
+                        }
+                    }
+                ))
+            }
+        } label: {
+            Text(controller.projectNames(ids.wrappedValue) ?? "No project")
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .help("The projects this meeting is about; pick again to add another. Without one, Agenda suggests one.")
+    }
+
+    private var liveProjects: Binding<[Int]> {
         Binding(
-            get: { controller.current?.projectID },
-            set: { controller.updateCurrent(projectID: .some($0)) }
+            get: {
+                guard let current = controller.current else { return [] }
+                return (current.projectID.map { [$0] } ?? []) + (current.moreProjectIDs ?? [])
+            },
+            set: { controller.updateCurrent(projectIDs: $0) }
         )
     }
 
