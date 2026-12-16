@@ -160,11 +160,14 @@ struct MeetingsHomeView: View {
             .refreshable {
                 await library.refreshFilingStatus()
             }
-            // Detail screens push onto this stack, so this one watcher
-            // covers them too. Restarts when a meeting starts waiting.
-            .task(id: library.awaitingMac.map(\.id)) {
-                await library.watchFiling()
-            }
+        }
+        // On the stack, not the list: pushing a detail screen hides the
+        // list, which cancels a task attached to it, and a meeting only
+        // starts waiting once it's sent, from its detail screen. The stack
+        // stays on screen under its detail screens. Restarts when a
+        // meeting starts waiting.
+        .task(id: library.awaitingMac.map(\.id)) {
+            await library.watchFiling()
         }
         .tint(AgendaPalette.accent)
     }
