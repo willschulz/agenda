@@ -60,13 +60,73 @@ instead.
   Python dependencies need a good reason, because every one ships inside the
   app.
 
+## Every feature is a switch
+
+People use Agenda in different ways, and we want everyone's improvements in
+one app instead of in private copies that each bundle several
+customizations. So each contribution should be a discrete piece that every
+user can choose to turn on or off.
+
+- **A new feature or widget** (a calendar, a panel, a new view) comes with
+  an on/off switch in Settings. It starts **off** unless the maintainer
+  decides otherwise, so existing users see no change until they turn it on.
+- **A different take on something Agenda already does** (another way to
+  track progress or deadlines, another ordering) becomes a new *mode* of a
+  setting. The current behavior stays as the default mode. Don't replace or
+  remove it.
+- **One switch per pull request.** If your change has several parts that
+  someone might want separately, open one PR for each part.
+- **Turning a feature off hides it. It never deletes anything.** Any data
+  the feature stores is kept, and it's still there when the feature is
+  turned back on.
+- **With the switch off, Agenda behaves exactly as before.** Add a test
+  showing that, plus tests of the feature with the switch on.
+- **Name the switch after what the user sees**, for example "Show
+  calendar", not the name of a function in the code.
+
+Use the existing settings as your model. `points_enabled` is an on/off
+switch and `board_sort` has two modes. Each is a column in the `settings`
+table, added by an additive migration in `db.py` along with a
+`SCHEMA_VERSION` bump. Both appear in `get_settings()` and
+`patch_settings()`, in `SettingsUpdate` in `main.py`, and as a control in the
+Settings pane in `static/index.html`.
+
+If you're not sure whether your idea is a new feature or a change to
+Agenda's core behavior, ask in an issue first.
+
+### Already changed your own copy?
+
+If you or your agent changed an installed Agenda directly, for example by
+editing the files inside `Agenda.app`, or keep a fork with several changes:
+
+1. Write down your Agenda version (Agenda → About) and make a list of the
+   separate features in your copy.
+2. Compare your copy with current `main`. In an installed app, the server
+   and web UI files are in `Agenda.app/Contents/Resources/server/`.
+3. For each feature, start a new branch from current `main` and rebuild
+   only that feature there, behind its own switch. Don't try to merge your
+   whole copy at once.
+4. Open one PR per feature. Once they're merged, reinstall the official
+   release so you get iCloud sync and automatic updates back, with your
+   features included.
+
+### The maintainer may tidy a PR before merging
+
+To fit a contribution into the app, the maintainer (or their agent) may
+change it before merging: rename a switch, change its default, move it
+under an existing setting, or split a PR into smaller ones. These changes
+are pushed to your branch, so leave "Allow edits by maintainers" ticked when
+you open the PR. Your authorship stays in the history.
+
 ## Workflow
 
 1. Fork the repository (or create a branch if you have write access).
 2. Set up the dev environment as described in
    [README → Getting started](README.md#getting-started-development). In
    short: `scripts/dev.sh`.
-3. Make your change on a feature branch, with tests where practical:
+3. Make your change on a feature branch, behind its own switch (see
+   [Every feature is a switch](#every-feature-is-a-switch)), with tests
+   where practical:
    - Python behavior → `tests/test_*.py` (`unittest`)
    - Swift app or sync behavior → `mac/Agenda/Tests/` or
      `apple/AgendaSyncCore/Tests/`

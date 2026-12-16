@@ -97,6 +97,30 @@ project's ground rules.
   seems to need that, stop and explain why to the user so they can raise it
   in an issue.
 
+## Every feature is a switch
+
+Contributions land in the one shared app, not in personal copies, so build
+each one as a discrete piece that users can turn on or off. Plan the switch
+before you write the feature, and tell the user about it in plain words.
+Details are in CONTRIBUTING.md under "Every feature is a switch".
+
+- A new feature or widget gets an on/off setting, **off** by default.
+- An alternative to existing behavior (progress tracking, deadlines,
+  ordering) becomes a new mode of a setting. The current behavior stays as
+  the default; never replace or remove it.
+- With the switch off, the app behaves exactly as before. Test that.
+  Turning a feature off hides it and never deletes its data.
+- Copy the pattern of `points_enabled` (on/off) and `board_sort` (modes):
+  a `settings` column added by an additive migration with a
+  `SCHEMA_VERSION` bump, plus `get_settings`/`patch_settings` in `db.py`,
+  `SettingsUpdate` in `main.py`, and a control in the Settings pane of
+  `static/index.html`.
+- If the user's request bundles several ideas, suggest one switch, and one
+  PR, for each.
+- If the user already changed their installed app or a fork, don't port the
+  whole copy at once. Follow "Already changed your own copy?" in
+  CONTRIBUTING.md: rebuild one feature at a time on a fresh branch of `main`.
+
 ## Before you say it's done
 
 1. Show the user the change running in `scripts/dev.sh` (or the sandbox app).
@@ -112,11 +136,12 @@ request and need the maintainer's review.
 
 1. Work on a branch, never on `main`:
    `git switch -c <short-description>`.
-2. Keep each pull request to one feature or fix. Small PRs get reviewed and
-   released fastest.
+2. Keep each pull request to one feature or fix, behind one switch. Small
+   PRs get reviewed and released fastest.
 3. Commit, push, and open the PR with `gh pr create`. Fill in the template in
-   plain English: what changed, why, how it was tested, and a screenshot for
-   anything visible.
+   plain English: what changed, why, the switch that turns it on and its
+   default, how it was tested, and a screenshot for anything visible. Leave
+   maintainer edits allowed: the maintainer may tidy the PR before merging.
 4. Don't merge it yourself. Tell the user it's waiting for review and that,
    once merged, it reaches every installed Agenda, theirs included, through
    the next automatic update.
