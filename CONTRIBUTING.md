@@ -19,7 +19,9 @@ safely. A first feature usually looks like this:
    want to see, and why.
 4. **Look at it.** The agent runs a private copy of Agenda at
    `http://127.0.0.1:8551` with its own starter board. Click around, and keep
-   asking for changes until it's right.
+   asking for changes until it's right. To try it on your own projects and
+   deadlines instead, ask for `scripts/dev.sh --my-board`, which uses a copy
+   of your board made from Agenda's latest backup.
 5. **Optional: connect your agent to your own board.** Agenda's
    [MCP server](agent-integration/docs/MCP.md) lets the agent track the work
    on your real board (the practice copy stays separate). In Agenda, open
@@ -31,10 +33,10 @@ safely. A first feature usually looks like this:
    the change. The maintainer reviews it, and once it's merged, it arrives
    in everyone's Agenda, yours included, through the next automatic update.
 
-Why not just run your own build? A build you make yourself can't use iCloud
-sync (that needs the official signing identity) and doesn't update itself,
-so you'd be stuck on a private copy. Sending changes back is how you get
-your feature *and* keep sync and updates.
+Want your feature in your everyday Agenda before it's merged and released?
+See [Your own build, every day](#your-own-build-every-day). Sending the
+change back as a PR is still how it reaches everyone, and how you end up
+back on the official release with your feature in it.
 
 Small, single-purpose pull requests are easiest to review and ship fastest.
 If you have an idea but don't want to build it, open a
@@ -159,16 +161,52 @@ provisioning profiles, or API keys.
 
 `scripts/dev.sh` and the Agenda Sandbox app
 (`mac/Agenda/scripts/try-first-run.sh`) each use their own database, so
-neither can touch your real board. `./install.sh` is different: it replaces
-`~/Applications/Agenda.app`, and the new build uses the same database as your
-installed copy. It refuses to replace a signed release unless you pass
-`--replace-signed`. Before testing a migration or anything destructive
-against real data, back up first with **Settings → Reveal Backups in
-Finder**. Agenda also keeps automatic snapshots.
+neither can touch your real board.
+
+`scripts/dev.sh --my-board` runs the same development server on a **copy**
+of your board (`data/my-board.db`). The copy is made from Agenda's newest
+automatic backup, so the live database is never opened. Meetings are left
+out, because their rows point at your real meeting folders, and AI usage
+tracking is switched off in the copy. Change the copy as much as you like;
+`scripts/dev.sh --my-board --fresh` makes a new one.
+
+`./install.sh` is different: it replaces `~/Applications/Agenda.app`, and the
+new build uses the same database as your installed copy. It refuses to
+replace a signed release unless you pass `--replace-signed`. Before testing a
+migration or anything destructive against real data, back up first with
+**Settings → Reveal Backups in Finder**. Agenda also keeps automatic
+snapshots.
+
+## Your own build, every day
+
+Vibe-coding needs a fast loop, and a feature waiting for review shouldn't
+keep you from using it. Once it works in `scripts/dev.sh`, you can run it as
+your everyday Agenda with `scripts/install-my-build.sh` (needs Xcode or the
+Command Line Tools):
+
+```bash
+scripts/install-my-build.sh --dry-run          # show what would be built
+scripts/install-my-build.sh my-calendar        # main + that branch
+scripts/install-my-build.sh calendar tweaks    # main + several branches
+```
+
+It builds current upstream `main` plus the branches you name, in its own
+worktree (`data/my-build`), so your checkout is left alone. It backs up your
+board, then installs the result over `~/Applications/Agenda.app`. List your
+usual branches in `.my-build-branches` (one per line, gitignored) and run it
+with no arguments. Rerun it whenever `main` moves or you change a branch: it
+starts from `main` every time, so a branch that has been merged adds nothing.
+
+The trade-off: your own build has no iCloud sync and doesn't update itself
+(rerunning the script is how it updates). Once all your branches are
+merged and released, install the official release DMG again to get sync and
+automatic updates back. Database migrations only ever add, so the release
+still opens your board.
 
 ## Signing, releases, and iCloud sync
 
-Contributors build ad-hoc signed copies with `install.sh`. Those builds run
+Contributors build ad-hoc signed copies with `install.sh` (or
+`scripts/install-my-build.sh`). Those builds run
 fully but skip iCloud sync, which needs CloudKit entitlements tied to the
 official Apple Developer team. Signed releases, notarization, and the
 Sparkle update feed are handled by the maintainer

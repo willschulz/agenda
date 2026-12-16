@@ -19,3 +19,6 @@ ios/*.xcodeproj/
 
 # Maintainer-specific privacy patterns (see scripts/verify-public.sh)
 .privacy-patterns.local
+
+# Branches scripts/install-my-build.sh builds by default (personal)
+.my-build-branches

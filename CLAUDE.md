@@ -23,16 +23,23 @@ There are two Agendas on this Mac, and you only ever test against the second.
 | | Installed Agenda | Your development copy |
 |---|---|---|
 | What | `~/Applications/Agenda.app`, the user's daily app | this checkout |
-| Data | `~/Library/Application Support/Agenda/agenda.db`, their real board | `data/dev.db` (gitignored) |
+| Data | `~/Library/Application Support/Agenda/agenda.db`, their real board | `data/dev.db`, or `data/my-board.db` (a copy of their board), gitignored |
 | Port | `127.0.0.1:8552` | `127.0.0.1:8551` (`scripts/dev.sh`) or 8562 (Agenda Sandbox) |
 
 - **Never** read from, write to, copy, migrate, or delete the real database,
-  and never send test requests to port 8552.
-- **Never** run `mac/Agenda/install.sh` unless the user explicitly asks for
-  it after you've explained the cost. It replaces their installed app with an
-  unsigned build that uses their real board, has no iCloud sync, and stops
-  updating itself. It refuses to replace a signed install unless given
-  `--replace-signed`; don't add that flag on your own.
+  and never send test requests to port 8552. To try a feature on the user's
+  own data, use `scripts/dev.sh --my-board`: it copies Agenda's newest
+  backup (never the live database) into `data/my-board.db`, leaves meetings
+  out, and switches off usage tracking in the copy.
+- **Never** run `mac/Agenda/install.sh` or `scripts/install-my-build.sh`
+  unless the user explicitly asks for it after you've explained the cost.
+  Either one replaces their installed app with a build of their own that
+  uses their real board, has no iCloud sync, and doesn't update itself.
+  When they want their unreleased features day to day, use
+  `scripts/install-my-build.sh` (see "Your own build, every day" in
+  CONTRIBUTING.md): it backs up first and builds upstream `main` plus their
+  branches. Show them `--dry-run` first. Don't pass `--replace-signed` to
+  `install.sh` on your own.
 - If the user's agent setup includes Agenda's pickup/closeout workflow or
   its MCP server (tools such as `start_work` and `close_out`), using them to
   track *this* work on their board is fine. That's using Agenda, not testing
@@ -51,7 +58,12 @@ There are two Agendas on this Mac, and you only ever test against the second.
 ```bash
 scripts/dev.sh            # server + web UI at http://127.0.0.1:8551, data/dev.db
 scripts/dev.sh --fresh    # start over from the starter board
+scripts/dev.sh --my-board # the same, on a copy of the user's own board
 ```
+
+Suggest `--my-board` when a feature is easier to judge on real projects
+(deadlines, calendars, progress views). Say first that it copies their
+latest backup into this folder, where it stays out of git.
 
 The first run downloads the pinned Python the app bundles (no Xcode needed).
 Python edits reload on their own; after editing `static/index.html`, reload

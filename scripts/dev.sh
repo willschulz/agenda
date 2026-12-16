@@ -16,6 +16,9 @@
 #   scripts/dev.sh            # start (seed ./data/dev.db if it doesn't exist)
 #   scripts/dev.sh --fresh    # delete ./data/dev.db first, then start
 #   scripts/dev.sh --no-open  # don't open the browser (never opened without a terminal)
+#   scripts/dev.sh --my-board # a copy of YOUR board, from Agenda's latest backup,
+#                             # in ./data/my-board.db (meetings left out); add
+#                             # --fresh to recopy. Your real board is never opened.
 #   AGENDA_DEV_PORT=8553 scripts/dev.sh   # use another port (never 8552)
 #   AGENDA_DEV_DB=/tmp/x.db scripts/dev.sh --fresh   # another throwaway board
 #                                    # (tests/browser/tutorial_walkthrough.mjs)
@@ -31,15 +34,21 @@ DB="${AGENDA_DEV_DB:-$ROOT/data/dev.db}"
 # this without one, and a browser window popping up then just gets in the way.
 if [[ -t 0 && -t 1 ]]; then open_browser=1; else open_browser=0; fi
 fresh=0
+my_board=0
 
 for arg in "$@"; do
     case "$arg" in
         --fresh) fresh=1 ;;
         --no-open) open_browser=0 ;;
-        -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --my-board) my_board=1 ;;
+        -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
     esac
 done
+
+if [[ "$my_board" == 1 ]]; then
+    DB="$ROOT/data/my-board.db"
+fi
 
 case "$DB" in
     *"/Application Support/Agenda"*)
@@ -73,6 +82,15 @@ if [[ "$fresh" == 1 ]]; then
     rm -f "$DB" "$DB-wal" "$DB-shm"
 fi
 export AGENDA_DB_PATH="$DB"
+if [[ "$my_board" == 1 ]]; then
+    # Keep the copy away from your real meeting folders and coding-tool logs.
+    export AGENDA_MEETINGS_DIR="$ROOT/data/my-board-meetings"
+    export CLAUDE_CONFIG_DIR="$ROOT/data/my-board-no-claude"
+    mkdir -p "$AGENDA_MEETINGS_DIR" "$CLAUDE_CONFIG_DIR"
+    if [[ ! -f "$DB" ]]; then
+        PYTHONDONTWRITEBYTECODE=1 "$PY" "$ROOT/scripts/copy_my_board.py" "$DB"
+    fi
+fi
 if [[ ! -f "$DB" ]]; then
     echo "==> Creating a development board at ${DB#$ROOT/}"
     PYTHONDONTWRITEBYTECODE=1 "$PY" seed.py
