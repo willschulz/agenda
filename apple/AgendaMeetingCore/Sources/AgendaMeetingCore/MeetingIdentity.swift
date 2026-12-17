@@ -38,6 +38,16 @@ public enum MeetingTrustError: Error, Equatable, CustomStringConvertible {
     /// A different key for an epoch already accepted.
     case epochConflict(UInt32)
     case keychain(OSStatus)
+    /// Shared meetings: from someone the host hasn't admitted (or removed).
+    case notAdmitted
+    /// Shared meetings: a sequence number already seen from this sender.
+    case replayed(UInt64)
+    /// Shared meetings: nothing is exchanged before everyone has consented.
+    case consentRequired
+    /// Shared meetings: the join code has expired or was already used.
+    case expired
+    /// Shared meetings: this participant has left the meeting.
+    case left
 
     public var description: String {
         switch self {
@@ -51,6 +61,11 @@ public enum MeetingTrustError: Error, Equatable, CustomStringConvertible {
         case .staleEpoch(let current, let offered): return "epoch \(offered) is older than the current epoch \(current)"
         case .epochConflict(let epoch): return "a different key for epoch \(epoch)"
         case .keychain(let status): return "keychain error \(status)"
+        case .notAdmitted: return "not a participant in this meeting"
+        case .replayed(let seq): return "message \(seq) was already received"
+        case .consentRequired: return "consent is required first"
+        case .expired: return "the join code has expired or was already used"
+        case .left: return "this participant has left the meeting"
         }
     }
 }
@@ -70,6 +85,12 @@ public enum MeetingTrust {
         /// A joiner proves it holds its identity for one join attempt
         /// (meeting id, the host's one-time session nonce from the QR code).
         case join
+        /// A participant (host included) agrees to a shared meeting's terms.
+        case consent
+        /// A sealed piece of a shared transcript (`SharedTranscriptChunk`).
+        case transcriptChunk = "transcript-chunk"
+        /// A participant leaves a shared meeting.
+        case leave
     }
 
     /// `context`, the purpose and each field, every one prefixed with its
