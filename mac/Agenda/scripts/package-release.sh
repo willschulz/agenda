@@ -299,7 +299,9 @@ if ! codesign --verify --deep --strict "$FRESH_DIR/$APP_NAME.app"; then
     exit 1
 fi
 if (( NOTARIZE )); then
-    spctl -a -vv -t exec "$FRESH_DIR/$APP_NAME.app/Contents/Resources/python/bin/python3.13"
+    # Assess the copy as an app. (spctl rejects a bare binary such as
+    # python3.13 with "does not seem to be an app" even when it is fine.)
+    spctl -a -vv -t exec "$FRESH_DIR/$APP_NAME.app"
 fi
 rm -rf "$FRESH_DIR"
 
