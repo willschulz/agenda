@@ -76,6 +76,18 @@ FEATURES: tuple[Feature, ...] = (
         doc="sensitive_meetings.md",
         contributors=("willschulz",),
     ),
+    Feature(
+        key="appearance_panel",
+        label="Appearance panel",
+        summary="Turns Classic/Alternate into a panel of styles, typefaces, text size, "
+                "density, corners, accent colour, and your own CSS, saved on this device.",
+        kind="bool",
+        default=False,
+        scope="device",
+        stage="labs",
+        doc="appearance_panel.md",
+        contributors=("willschulz", "pjesscarter"),
+    ),
 )
 
 
