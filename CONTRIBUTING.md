@@ -123,12 +123,41 @@ For agents, the rules in detail:
   migration, and keep it when the switch is off.
 - Add a test named `test_<key>_off_unchanged`. `tests/test_features.py`
   fails if any registered switch lacks its doc page or that test.
+- Set `tutorial="web:<chapter>"` to the Learn Agenda chapter that teaches
+  it (see [Every change comes with its tutorial](#every-change-comes-with-its-tutorial)),
+  or `no_tutorial="<why>"` if nothing on screen changes, and say the same on
+  the doc page's `**Tutorial:**` line. `tests/test_tutorial_sync.py` fails
+  if neither is set or the chapter doesn't exist.
 - Older settings (`points_enabled`, `board_sort`, and the rest of the
   `settings` table) stay where they are, because the iPhone app syncs
   them. Board-scope switches in `features.py` don't reach the iPhone yet.
 
 If you're not sure whether your idea is a new feature or a change to
 Agenda's core behavior, ask in an issue first.
+
+## Every change comes with its tutorial
+
+Agenda teaches itself with **Learn Agenda**, a hands-on tutorial that rings
+the real control and waits for you to use it, on the board and on the
+iPhone. It only helps if it matches the app, so it changes with the app:
+
+- **Every change someone can see ships with its tutorial, in the same pull
+  request.** A new feature switch gets a short chapter of its own (two to
+  five steps) that Settings opens with **Show me** next to **Learn more**.
+  A fix or any other visible change (a control, label, shortcut or flow
+  added, moved, renamed or removed) adds or updates the steps it touches,
+  in the words the screen uses.
+- **Changing something a tutorial step points at updates that step in the
+  same pull request.** CI fails when a step points at an element, an
+  iPhone anchor or a server request that's gone. It can't tell whether the
+  words still match the screen, so play the tutorial and look.
+- **Nothing visible?** Tests, tooling and internal fixes need no tutorial.
+  Say so in the PR ("No tutorial needed: tests only").
+- **Not sure how to write one?** Say so in the PR. The maintainer's agent
+  writes the tutorial before merging, so no change lands without one.
+
+[`docs/tutorial.md`](docs/tutorial.md) shows how to write a step, run the
+walkthrough that plays every step in a browser, and check its screenshots.
 
 ### Already changed your own copy?
 
@@ -161,8 +190,9 @@ you open the PR. Your authorship stays in the history.
    [README → Getting started](README.md#getting-started-development). In
    short: `scripts/dev.sh`.
 3. Make your change on a feature branch, behind its own switch (see
-   [Every feature is a switch](#every-feature-is-a-switch)), with tests
-   where practical:
+   [Every feature is a switch](#every-feature-is-a-switch)), with its
+   tutorial (see [Every change comes with its tutorial](#every-change-comes-with-its-tutorial))
+   and tests where practical:
    - Python behavior → `tests/test_*.py` (`unittest`)
    - Swift app or sync behavior → `mac/Agenda/Tests/` or
      `apple/AgendaSyncCore/Tests/`
@@ -175,7 +205,8 @@ you open the PR. Your authorship stays in the history.
    review.
 
 For UI changes, include a before/after screenshot in the PR. Check both
-light and dark mode.
+light and dark mode. For anything visible, include the tutorial step that
+teaches it (see [Every change comes with its tutorial](#every-change-comes-with-its-tutorial)).
 
 ## The privacy gate
 

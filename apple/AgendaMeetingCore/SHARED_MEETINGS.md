@@ -25,8 +25,9 @@ provides them:
 2. **People check each other once, by eye.** When two people connect (for
    example by scanning a QR code), each screen shows a short code like
    `3f9a 0c12 77be 41d0 9e05`. If both screens show the same code for the
-   same person, you're connected to who you think you are. After that,
-   your Agenda remembers them.
+   same person, you're connected to who you think you are. (Planned:
+   after that, your Agenda remembers them, though you still approve each
+   meeting. Today every meeting is checked afresh.)
 3. **Each meeting gets its own secret key.** The person hosting the meeting
    makes a fresh key and sends it to each participant in a sealed envelope
    only that participant can open, signed so they know it came from the
@@ -168,9 +169,17 @@ nonce (≥ 16 bytes) in each QR code and accepts each nonce once; checked by
   any new failure case.
 - Format changes get a new tag (`AGID2`, `AGKE2`) and keep reading the old
   one until a migration is decided; the pinned fingerprint vector stays.
-- Not yet designed here: relays (beyond the room), remembered
-  participants and removing their trust. Stage 2 stores a shared meeting's
-  key only in its pairing record (keychain, this device only, ≤ 24 h).
+- Not yet designed here: relays (beyond the room). Stage 2 stores a
+  shared meeting's key only in its pairing record (keychain, this device
+  only, ≤ 24 h).
+- Remembered participants, decided 2026-12-17 (option a), not built yet:
+  keep a `TrustedParticipantRecord` per person approved before, on this
+  device only (like identities: never synced, never in the database). It
+  only marks a join request "met before", matched on the card's signing
+  key, never the typed name; a known name with a different key is flagged.
+  Every meeting still needs the host's approval and the guest's consent;
+  there is no auto-approve tier. Removing trust is a "forget" control that
+  deletes the record.
 
 ## Stage 1: two people by QR
 
@@ -199,7 +208,10 @@ The iPhone side is `ios/Sources/Meetings/SharedMeeting*.swift`.
 5. When each phone's own recording is transcribed, it sends its
    `SharedTranscript` as `chunk`s. Each side files the other's as a new
    meeting in the same session (`recordedOn: "shared"`), which its own Mac
-   combines like any other device's recording.
+   combines like any other device's recording. Planned: the Mac labels it
+   by the sender's name, never a device name ("Avery's recording"), and
+   keeps it tied to the receiver's meeting so later title and project
+   edits apply to it.
 6. Guest sends a signed `leave`; host removes them and `rotate`s to a new
    epoch, sending `rekey` envelopes to anyone still in (none, with two).
 
@@ -234,9 +246,13 @@ startedAt, duration, words (text, start, end), a speaker key per word,
 speakers (key, label, isSender), separated, levels (Int8 dB per frame,
 -127...0) and their rate. Never audio, title, project, notes, attendees or
 bookmarks. The sender's own voice is the speaker its voice profile matched,
-else the one it heard at least 3 dB louder than the rest; it is named
-after the sender. Other speakers are renamed `Speaker N`, so names the
-sender typed don't travel. The receiver uses it as a `MeetingCombineInput`
+else the one it heard at least 3 dB louder than the rest
+(`SharedTranscript.loudest`); it is named after the sender. Planned
+(decided 2026-12-17): a voice profile becomes required to host or join,
+and the 3 dB fallback is removed from shared transcripts, because a closer
+or louder other person put words under the wrong name on both sides.
+Other speakers are renamed `Speaker N`, so names the sender typed don't
+travel. The receiver uses it as a `MeetingCombineInput`
 (sender's voice: `isOwner = false`, `labelSource = "participant"`, so the
 name wins over "Speaker N" in the combiner).
 
@@ -346,11 +362,26 @@ the pairing's (`staleEpoch` otherwise).
 - Wire compatibility: a stage-1 app can't decode `resume` and drops the
   link; both people need this version (Labs, so acceptable).
 
-### Not decided here (forced by this stage)
+### Limits of this stage (reviewed 2026-12-17)
 
+- The 24-hour limit on an unfinished swap stays; revisit only if real use
+  shows people meeting again days later.
+- The host keeps listening until the guest's leave or expiry. A stop
+  while the phones are apart is learned at the next meeting or at expiry.
 - More than one unfinished swap at a time: the iPhone resumes the oldest
   after a relaunch; others wait until the next launch (or expire).
-- More than two people: the host-listens/guest-dials split and the single
-  peer per pairing assume two.
-- There is no "stop waiting" button on a waiting meeting; deleting the
-  meeting or turning the switch off stops it.
+- Both people need this version (Labs).
+- There is no "stop waiting" button on a waiting meeting yet; deleting the
+  meeting or turning the switch off stops it. Planned: a **Stop waiting**
+  button that wipes the pairing and keeps the own transcript.
+
+### Planned beyond stage 2
+
+- Three or more people: the host-listens/guest-dials split and the single
+  peer per pairing assume two. Needs a host admitting several guests (each
+  with its own approval and consent), every transcript reaching every
+  other participant (still local only), reconnect per peer, and a new
+  epoch when anyone leaves.
+- Mac participants: a Mac recording shared alongside or instead of an
+  iPhone's, the Mac as host or guest (joining without a camera), and the
+  same consent screen and voice-profile requirement on the Mac.

@@ -109,3 +109,8 @@ it there, one meeting at a time.
   payload and a toggle on the phone before recording.
 - **Off test:** `test_sensitive_meetings_off_unchanged` in
   `tests/test_sensitive_meetings.py`
+- **Tutorial:** `web:sensitive-meetings`, a four-step Learn Agenda chapter
+  (`static/tutorial/tutorial.json`) that **Show me** opens from the
+  switch's row in Settings once it's on: open a meeting, mark it, the
+  label, what it can't do. The toggle carries the class
+  `meeting-sensitive-toggle` for it.

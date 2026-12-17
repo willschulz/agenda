@@ -64,6 +64,32 @@ struct SharedMeetingBanner: View {
     }
 }
 
+/// "Stop waiting", under the banner while a swap waits for the other
+/// phone: forgets the pairing on this iPhone (after a confirmation). The
+/// person's own recording and transcript stay.
+struct SharedMeetingStopWaiting: View {
+    @ObservedObject var shared: SharedMeetingController
+    @State private var confirming = false
+
+    var body: some View {
+        if shared.canStopWaiting {
+            Button("Stop waiting", role: .destructive) { confirming = true }
+                .accessibilityIdentifier("shared-stop-waiting")
+                .confirmationDialog(
+                    "Stop waiting to swap with \(who)?",
+                    isPresented: $confirming,
+                    titleVisibility: .visible
+                ) {
+                    Button("Stop waiting", role: .destructive) { shared.stopWaiting() }
+                } message: {
+                    Text("This iPhone forgets the pairing, so the transcripts can’t be swapped later. Your own recording and transcript stay.")
+                }
+        }
+    }
+
+    private var who: String { shared.peerName ?? "the other person" }
+}
+
 /// Host: "Invite someone in the room" while recording, then the code and
 /// the approval.
 struct SharedMeetingHostSheet: View {

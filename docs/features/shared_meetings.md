@@ -40,8 +40,12 @@ only what's still missing. The banner then says **Transcripts swapped**.
 There is no sending over the internet: the phones have to meet again.
 
 Each phone waits for at most 24 hours. After that, or as soon as the swap
-is done, it forgets how to reach the other phone. Deleting the meeting on
-your phone, or turning the switch off, also stops the wait for good.
+is done, it forgets how to reach the other phone. To give up sooner, open
+the meeting and tap **Stop waiting**: your phone forgets the pairing, and
+your own recording and transcript stay. Deleting the meeting on your phone,
+or turning the switch off, also stops the wait for good.
+The 24-hour limit is deliberate: it may be lengthened if people often meet
+again days later, but not before real use shows that.
 
 Things to know before you share:
 
@@ -51,6 +55,34 @@ Things to know before you share:
   showed it approves each person by name and code.
 - A code works once, for 15 minutes. Reconnecting later doesn't use the
   code at all, so a photo of it is no help to anyone afterwards.
+- Every meeting is approved afresh. Agenda doesn't yet remember people
+  you've shared with before.
+
+## Planned
+
+These changes are decided but not built yet. Until they ship, the app
+works as described above.
+
+- **A voice profile to host or join.** Each phone names its owner in the
+  transcript it sends by matching their voice profile. Without one it
+  guesses the loudest voice, and if the other person sits closer or talks
+  louder, words end up under the wrong name in both people's transcripts.
+  Hosting or joining will ask you to record a voice profile first (a
+  one-time sample of about 30 seconds).
+- **"Met before."** When someone you've approved in an earlier meeting
+  joins again, their request will say so (for example "Avery, met
+  before"), matched on their phone's identity, not the name they typed. If
+  a known name arrives with a different identity, Agenda will warn you.
+  You still approve every meeting, the person joining still sees what will
+  be shared and agrees, and you'll be able to forget a person.
+- **Their recording under their name.** On your Mac, the other person's
+  transcript will appear as their recording (for example "Avery's
+  recording"), not as one of your devices, and it stays part of your
+  meeting, so later changes to the meeting's title or project apply to it
+  too.
+- **Macs and more people.** Sharing a recording made on a Mac, alongside
+  or instead of an iPhone's, and meetings of three or more people. Today
+  it's two iPhones.
 
 ## How to turn it on
 
@@ -77,6 +109,10 @@ already swapped stay where they are.
   `ios/Tests/SharedMeetingsTests.swift`: off by default, the controller
   stays idle, a meeting transcribed as usual adds no recording and stores
   no consent file, and a stored pairing is neither resumed nor touched.
+- **Tutorial:** none: it needs two iPhones in one room, so the iPhone's
+  one-device Learn Agenda can't walk it; the phones' own invite, consent
+  and approval screens explain each step as it happens. A guided version
+  is a follow-up once the iPhone tutorial can run a chapter per feature.
 - **Files:** `apple/AgendaMeetingCore/Sources/AgendaMeetingCore/`
   `SharedMeetingInvite.swift` (QR code), `SharedMeetingSession.swift`
   (protocol and consent), `SharedTranscript.swift` (what is shared, sealed
@@ -128,8 +164,12 @@ already swapped stay where they are.
   consent is the control, not cryptography.
 - Not hidden: that two phones talked, when, and roughly how much
   (ciphertext sizes), from anyone watching the local network.
-- Stage 1 keeps no long-term trust between people (no remembered
-  participants); every meeting is a fresh approval.
+- No long-term trust between people is kept yet: every meeting is a fresh
+  approval. Planned: people approved before are remembered on this device
+  only (matched on their identity key, shown as "met before", with a
+  warning when a known name brings a new key, and a way to forget them),
+  but each meeting still needs the host's approval and the guest's
+  consent. There is no tier that admits anyone without approval.
 - The transcript received is stored and sent to the receiver's own Mac like
   their own recordings: in plaintext at rest under iOS Data Protection, as
   for every meeting today.
@@ -140,7 +180,8 @@ already swapped stay where they are.
   that phone already holds. It is kept in the keychain only on this device
   (`AfterFirstUnlockThisDeviceOnly`, never synced to iCloud Keychain or
   restored to another device), and wiped when the swap is done, when either
-  person stops sharing (a signed leave), when the meeting is deleted or
+  person stops sharing or taps Stop waiting (a signed leave, sent if the
+  phones are linked at that moment), when the meeting is deleted or
   shredded on that phone, when the switch is turned off, or after 24 hours.
   A keychain item survives deleting the app; the 24-hour limit bounds that.
 - If one person stops sharing while the phones are apart, the other phone

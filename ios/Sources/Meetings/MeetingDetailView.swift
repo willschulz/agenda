@@ -36,7 +36,10 @@ struct MeetingDetailView: View {
         List {
             headerSection(meeting)
             if library.shared.localMeetingID == meetingID {
-                Section { SharedMeetingBanner(shared: library.shared) }
+                Section {
+                    SharedMeetingBanner(shared: library.shared)
+                    SharedMeetingStopWaiting(shared: library.shared)
+                }
             }
             if let shredded = meeting.shreddedAt {
                 Section {

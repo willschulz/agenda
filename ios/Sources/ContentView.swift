@@ -55,7 +55,7 @@ struct ContentView: View {
             if sync.store.projects.isEmpty {
                 waitingForMac
             } else {
-                AgendaBoardView(presentation: presentation)
+                AgendaBoardView(presentation: presentation) { [sync] in await sync.refresh() }
             }
         }
         .onChange(of: Self.firstProjectKey(presentation), initial: true) { _, _ in
@@ -262,7 +262,20 @@ struct ContentView: View {
         #endif
     }
 
+    /// Scrolls (when it must) and pulls to refresh, like the board.
     private var waitingForMac: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                waitingForMacContent
+                    .frame(minHeight: geometry.size.height)
+            }
+            // It fits the screen, so it wouldn't move under a pull otherwise.
+            .scrollBounceBehavior(.always)
+            .refreshable { await sync.refresh() }
+        }
+    }
+
+    private var waitingForMacContent: some View {
         ContentUnavailableView {
             Label("Waiting for your Mac", systemImage: "laptopcomputer.and.iphone")
         } description: {

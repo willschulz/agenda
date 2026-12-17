@@ -48,7 +48,9 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
   Life Stuff (Top of Mind starts with those and Work Miscellany), shapes the
   rows, and adds a project to each. Later chapters cover todos, organizing,
   context, search, agents, Pulse, and settings. Replay any chapter from
-  **Settings → Learn Agenda**.
+  **Settings → Learn Agenda**. A feature switch has a short chapter of its
+  own, opened by **Show me** next to the switch once it's on. Every visible
+  change ships with its steps ([docs/tutorial.md](docs/tutorial.md)).
 - **Project cards**: name, optional deadline badge, and an ordered todo list
   with blockers marked by a red edge, an "Others…" list
   (open by default) of tasks other people are responsible for, and a

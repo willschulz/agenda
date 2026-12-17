@@ -98,6 +98,7 @@ struct AgendaProjectSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .refreshable { await sync.refresh() }
             .background(AgendaPalette.background)
             .tutorialAnchor(TutorialAnchorID.projectSheet)
             .onAppear {

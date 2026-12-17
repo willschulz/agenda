@@ -302,6 +302,63 @@ final class SharedMeetingsTests: XCTestCase {
         XCTAssertEqual(j.hostPhone.shared.phase, .idle)
     }
 
+    func testStopWaitingWhileApartWipesThePairingAndKeepsTheTranscript() async throws {
+        let j = try await joinedPhones()
+        let host = j.hostPhone.shared, guest = j.guestPhone.shared
+        XCTAssertFalse(host.canStopWaiting, "linked: nothing to stop waiting for")
+        // The guest's app is quit while the phones are apart (its pairing stays).
+        guest.dropLinkForTesting()
+        try await waitUntil("host waiting") { host.phase == .waitingToSwap }
+        guest.reset()
+        transcribe(j.hostPhone, j.hostMeeting, owner: 0, name: "Avery", sessionID: j.sessionID)
+        XCTAssertTrue(host.canStopWaiting)
+
+        host.stopWaiting()
+        XCTAssertEqual(host.phase, .idle)
+        XCTAssertNil(host.listeningPort, "stopped listening")
+        XCTAssertTrue(try j.hostPairings.all().isEmpty, "pairing wiped")
+        let own = try XCTUnwrap(j.hostPhone.meeting(j.hostMeeting.id))
+        XCTAssertNotNil(own.transcript, "own transcript stays")
+        XCTAssertNil(own.shreddedAt)
+        // Relaunching doesn't bring the swap back.
+        host.resumePending()
+        XCTAssertEqual(host.phase, .idle)
+
+        // The guest, relaunched and still apart, can stop waiting too.
+        guest.resumePending()
+        XCTAssertEqual(guest.phase, .waitingToSwap)
+        XCTAssertTrue(guest.canStopWaiting)
+        guest.stopWaiting()
+        XCTAssertEqual(guest.phase, .idle)
+        XCTAssertTrue(try j.guestPairings.all().isEmpty)
+    }
+
+    func testStopWaitingWhileLinkedTellsTheOtherPhone() async throws {
+        let j = try await joinedPhones()
+        let host = j.hostPhone.shared, guest = j.guestPhone.shared
+        // Linked: the signed leave goes across, and the other phone wipes
+        // its pairing and says the person stopped sharing.
+        host.stopWaiting()
+        XCTAssertTrue(try j.hostPairings.all().isEmpty)
+        try await waitUntil("guest heard the leave") {
+            if case .failed = guest.phase { return true }
+            return false
+        }
+        XCTAssertTrue(try j.guestPairings.all().isEmpty)
+        XCTAssertNotNil(j.guestPhone.meeting(j.guestMeeting.id), "the guest's own meeting stays")
+    }
+
+    func testStopWaitingIsLabsOnly() async throws {
+        let j = try await joinedPhones()
+        let host = j.hostPhone.shared, guest = j.guestPhone.shared
+        guest.dropLinkForTesting()
+        try await waitUntil("host waiting") { host.phase == .waitingToSwap }
+        guest.reset()
+        XCTAssertTrue(host.canStopWaiting)
+        UserDefaults.standard.removeObject(forKey: SharedMeetingsLab.key)
+        XCTAssertFalse(host.canStopWaiting, "switch off: no button")
+    }
+
     // MARK: Helpers
 
     private func waitUntil(_ what: String, timeout: TimeInterval = 20, _ condition: () -> Bool) async throws {

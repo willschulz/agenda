@@ -129,6 +129,19 @@ public final class SharedMeetingConnection: @unchecked Sendable {
         connection.cancel()
     }
 
+    /// Sends one last message (a leave), then closes the link once it has
+    /// gone out. Cancelling straight after `send` can drop the message.
+    public func sendThenClose(_ message: SharedMeetingMessage) {
+        guard let body = try? SharedMeetingChannelCoding.encoder.encode(message), body.count <= SharedMeetingLink.maxFrame
+        else { return cancel() }
+        var frame = MeetingTrust.uint32(UInt32(body.count))
+        frame.append(body)
+        // Holds the link until the message is out, then closes it.
+        connection.send(content: frame, completion: .contentProcessed { _ in
+            self.connection.cancel()
+        })
+    }
+
     private func finish(_ reason: String?) {
         guard !closed else { return }
         closed = true

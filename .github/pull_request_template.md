@@ -7,6 +7,14 @@
      labs or stable. Link its docs/features/<key>.md page.
      A bug fix with nothing to switch: say so. See CONTRIBUTING.md, "Every feature is a switch". -->
 
+## Tutorial
+
+<!-- Every change someone can see is taught in Learn Agenda, in this PR. Name the
+     chapter or steps you added or updated (a switch's own chapter opens from
+     Settings > Show me), or write "No tutorial needed: <reason>" (tests, tooling,
+     an internal fix). Can't write it? Say so: the maintainer's agent writes it
+     before merging. See docs/tutorial.md. -->
+
 ## Why?
 
 <!-- Link the issue if there is one: "Closes #123" -->
@@ -17,6 +25,8 @@
 - [ ] Tried it in `scripts/dev.sh` or the Agenda Sandbox app
 - [ ] With the switch off, Agenda behaves as before (a test shows it)
 - [ ] Screenshots for UI changes (light and dark mode)
+- [ ] Tutorial: steps added or updated, the walkthrough run and its screenshots checked
+      (`node tests/browser/tutorial_walkthrough.mjs <dir>`), or no tutorial needed (reason above)
 
 ## Checklist
 

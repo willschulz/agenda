@@ -46,18 +46,20 @@ FIXTURE = (
         key="fixture_compact_cards", label="Compact cards",
         summary="Shows project cards with less space between todos.",
         kind="bool", default=False, scope="board", stage="labs",
-        doc="fixture_compact_cards.md", contributors=("someone",)),
+        doc="fixture_compact_cards.md", contributors=("someone",),
+        no_tutorial="a fixture"),
     features.Feature(
         key="fixture_card_order", label="Card order",
         summary="Chooses how todos are ordered on a card.",
         kind=("manual", "deadline"), default="manual", scope="board", stage="stable",
         doc="fixture_card_order.md", contributors=("someone", "another"),
-        mode_labels=("Manually", "By deadline")),
+        mode_labels=("Manually", "By deadline"), no_tutorial="a fixture"),
     features.Feature(
         key="fixture_big_text", label="Bigger text",
         summary="Makes the board's text larger on this device.",
         kind="bool", default=False, scope="device", stage="labs",
-        doc="fixture_big_text.md", contributors=("someone",)),
+        doc="fixture_big_text.md", contributors=("someone",),
+        no_tutorial="a fixture"),
 )
 
 
@@ -141,11 +143,34 @@ class RegistryValidationTests(FixtureCase):
                          "registered twice", "default 1 isn't a valid value"):
             self.assertIn(expected, problems)
 
+    def test_each_switch_names_its_tutorial_or_why_not(self):
+        def entry(**kw):
+            return (features.Feature(key="taught", label="L", summary="S", kind="bool", default=False,
+                                     scope="board", stage="labs", doc="fixture_compact_cards.md",
+                                     contributors=("a",), **kw),)
+        for ok in ({"tutorial": "web:taught"}, {"tutorial": "web:todos.add"},
+                   {"tutorial": "ios:board.cards"}, {"no_tutorial": "Nothing on screen changes."}):
+            self.assertEqual(features.validate_registry(entry(**ok), self.docs), [], ok)
+        for bad in ({}, {"tutorial": "web:taught", "no_tutorial": "both"}, {"no_tutorial": "  "}):
+            self.assertIn("set tutorial=", "\n".join(features.validate_registry(entry(**bad), self.docs)), bad)
+        for bad in ("taught", "web:", "mac:taught", "web:Taught", "web:a.b.c"):
+            self.assertIn("must look like", "\n".join(features.validate_registry(entry(tutorial=bad), self.docs)), bad)
+
+    def test_only_a_whole_web_chapter_is_offered_as_show_me(self):
+        def chapter(ref):
+            return features.tutorial_chapter(features.Feature(
+                key="k", label="L", summary="S", kind="bool", default=False, scope="board",
+                stage="labs", doc="k.md", tutorial=ref))
+        self.assertEqual(chapter("web:taught"), "taught")
+        self.assertIsNone(chapter("web:todos.add"))
+        self.assertIsNone(chapter("ios:board"))
+        self.assertIsNone(chapter(""))
+
     def test_contributors_are_github_handles_listed_once(self):
         def entry(*who):
             return (features.Feature(key="credit", label="L", summary="S", kind="bool", default=False,
                                      scope="board", stage="labs", doc="fixture_compact_cards.md",
-                                     contributors=who),)
+                                     contributors=who, no_tutorial="a fixture"),)
         self.assertEqual(features.validate_registry(entry("octocat", "a-b1"), self.docs), [])
         for bad in (("Agenda maintainers",), ("@octocat",), ("-x",), ("a--b",), ("x" * 40,)):
             self.assertIn("must be a GitHub handle", "\n".join(features.validate_registry(entry(*bad), self.docs)), bad)
@@ -154,7 +179,8 @@ class RegistryValidationTests(FixtureCase):
     def test_walker_flags_a_switch_with_no_off_test(self):
         orphan = features.Feature(
             key="fixture_no_test_here", label="L", summary="S", kind="bool", default=False,
-            scope="board", stage="labs", doc="fixture_compact_cards.md", contributors=("a",))
+            scope="board", stage="labs", doc="fixture_compact_cards.md", contributors=("a",),
+            no_tutorial="a fixture")
         problems = registry_problems((orphan,), self.docs)
         self.assertEqual(problems,
                          ["fixture_no_test_here: no test named "

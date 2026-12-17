@@ -521,10 +521,35 @@ final class SharedMeetingController: ObservableObject {
     /// tells the other phone if linked, and wipes the pairing.
     func end() {
         if let swap {
-            if let leave = try? swap.leave() { connection?.send(leave) }
+            if let leave = try? swap.leave() { sendLastAndLetGo(leave) }
         } else if let guest, guest.state == .joined, let leave = try? guest.leave() {
-            connection?.send(leave)
+            sendLastAndLetGo(leave)
         }
+        reset()
+    }
+
+    /// Hands the current link a last message to deliver before it closes,
+    /// and lets go of it (so `reset` doesn't cut it off first).
+    private func sendLastAndLetGo(_ message: SharedMeetingMessage) {
+        guard let link = connection else { return }
+        connection = nil
+        link.sendThenClose(message)
+    }
+
+    /// Whether "Stop waiting" applies: a swap is stored for this meeting
+    /// and the phones aren't linked right now.
+    var canStopWaiting: Bool { SharedMeetingsLab.enabled && phase == .waitingToSwap && swap != nil }
+
+    /// "Stop waiting": gives up on the swap. Sends the signed leave if the
+    /// phones happen to be linked, and wipes this meeting's pairing record
+    /// from the keychain (even if signing the leave failed). This iPhone's
+    /// own recording and transcript, and anything already received, stay.
+    func stopWaiting() {
+        guard let swap else { return }
+        let meetingID = swap.pairing.meetingID
+        if let leave = try? swap.leave() { sendLastAndLetGo(leave) }
+        swap.forget()
+        try? pairingStore.delete(meetingID: meetingID)
         reset()
     }
 

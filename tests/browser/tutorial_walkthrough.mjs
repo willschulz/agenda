@@ -9,7 +9,10 @@
 // zooming with ⌘− and ⌘=, editing the rows in place, clicks, a press-and-hold,
 // real mouse drags. A screenshot per step goes to shots-dir. Then it replays a
 // chapter from Settings › Learn Agenda (which must not offer setup again) and
-// leaves it halfway, checking the chapter's demo is undone.
+// leaves it halfway, checking the chapter's demo is undone. Last, each
+// feature's chapter ("feature": "<key>"): with the switch off its row offers
+// no "Show me"; switched on (after FEATURE_SETUP gives it something to act
+// on), "Show me" opens the chapter, which is played to its end.
 //
 // Fails when a step has no action below (new step ⇒ new action here), a step's
 // target can't be found, a step doesn't complete after its action, or the page
@@ -68,8 +71,14 @@ process.on('SIGINT', () => { cleanup(); process.exit(130); });
 async function startServer() {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agenda-tut-board-'));
+  // Meetings the run files, and coding-tool logs the server reads, stay in
+  // the throwaway folder, never the user's own.
+  for (const sub of ['meetings', 'claude']) fs.mkdirSync(path.join(dir, sub));
   const child = spawn(path.join(ROOT, 'scripts', 'dev.sh'), ['--fresh', '--no-open'], {
-    cwd: ROOT, env: { ...process.env, AGENDA_DEV_PORT: String(port), AGENDA_DEV_DB: path.join(dir, 'board.db') },
+    cwd: ROOT, env: {
+      ...process.env, AGENDA_DEV_PORT: String(port), AGENDA_DEV_DB: path.join(dir, 'board.db'),
+      AGENDA_MEETINGS_DIR: path.join(dir, 'meetings'), CLAUDE_CONFIG_DIR: path.join(dir, 'claude'),
+    },
     detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   children.push(child);
@@ -361,7 +370,6 @@ const ACT = {
 
   'todos.add': () => addTodo(proj('@top'), 'Water the plants'),
   'todos.start': () => click(`${made(1)} .todo-check`),
-  'todos.meter': () => tut('next'),
   'todos.finish': () => click(`${made(1)} .todo-check`),
   'todos.dot': () => tut('next'),
   'todos.add-blocker': () => addTodo(proj('@top'), 'Send the signed form'),
@@ -448,6 +456,23 @@ const ACT = {
   'settings.sort': () => tut('next'),
   'settings.replay': () => tut('next'),
   'settings.iphone': () => tut('next'),
+
+  // Feature chapters, opened from the switch's "Show me" in Settings.
+  'sensitive-meetings.pick': () => click('#meetings-list .meeting-row button'),
+  'sensitive-meetings.mark': () => click('#meeting-modal .meeting-sensitive-toggle'),
+  'sensitive-meetings.label': () => tut('next'),
+  'sensitive-meetings.limits': () => tut('next'),
+};
+
+// What a feature's chapter needs on a fresh board before it can run, by
+// switch key. A feature chapter with nothing to set up needs no entry.
+const FEATURE_SETUP = {
+  sensitive_meetings: () => evaluate(`fetch('/api/meetings/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ meeting_id: 'tutorial-walkthrough-1', revision: 1, source: 'mac', markdown: '# Hiring panel debrief',
+      transcript: { title: 'Hiring panel debrief', startedAt: '2026-03-04T15:30:00Z', durationSeconds: 1200,
+        speakers: [{ key: 'S1', label: 'Me', speakingSeconds: 600 }, { key: 'S2', label: 'Robin', speakingSeconds: 500 }],
+        turns: [{ speakerKey: 'S2', start: 1, end: 4, text: 'Let us go over the three candidates.' }] } }) }).then(r => r.ok)`)
+    .then(ok => { if (!ok) throw new Error('could not import the practice meeting'); }),
 };
 
 // ---------------------------------------------------------------------------
@@ -465,7 +490,7 @@ async function shot(name) {
 const failures = [];
 function fail(msg) { failures.push(msg); console.error('FAIL', msg); }
 
-async function walkAll() {
+async function walkAll(oneChapter = false) {
   const chapters = await evaluate('window.__tutorial.chapters()');  // every chapter, setup too
   for (const c of chapters) for (const s of c.steps) {
     if (!ACT[`${c.id}.${s}`]) fail(`no action for step ${c.id}.${s} (add it to ACT)`);
@@ -479,7 +504,11 @@ async function walkAll() {
     const s = await snap();
     if (!s) throw new Error('tutorial engine not loaded');
     if (s.phase === 'finished') { await shot('finished'); console.log(`finished: ${done}/${total} steps acted on`); return; }
-    if (s.phase === 'done') { await shot(`${s.chapter}-done`); await tut('continue'); await sleep(300); continue; }
+    if (s.phase === 'done') {
+      await shot(`${s.chapter}-done`); await tut('continue'); await sleep(300);
+      if (oneChapter) return;
+      continue;
+    }
     if (s.phase !== 'step') { await sleep(200); continue; }
     const key = `${s.chapter}.${s.step}`;
     if (key === lastKey) { fail(`step ${key} did not complete after its action`); return; }
@@ -557,6 +586,9 @@ async function replayFromMap() {
   await need('.tut-map [data-tut-chapter="agents"]');
   await shot('map');
   if (await rectOf('.tut-map [data-tut-chapter="setup"]')) fail('the chapter map offers setup again on a set-up board');
+  for (const c of await evaluate('window.__tutorial.chapters()')) {
+    if (c.feature && await rectOf(`.tut-map [data-tut-chapter="${c.id}"]`)) fail(`the chapter map lists ${c.id}, a feature's chapter`);
+  }
   await click('.tut-map [data-tut-chapter="agents"]');
   await waitFor(() => stillOn('agents', 'add'), 8000, 'replayed chapter to start');
   await ACT['agents.add']();
@@ -573,6 +605,30 @@ async function replayFromMap() {
   if (!after || after.running || after.awaiting_review) {
     console.error('recent records:', JSON.stringify((await evaluate('window.__tutorial.records()')).slice(-10)));
     fail(`leaving the agents chapter left its demo behind: running=${after && after.running}, awaiting_review=${after && after.awaiting_review}`);
+  }
+}
+
+async function playFeatureChapters() {
+  const chapters = (await evaluate('window.__tutorial.chapters()')).filter(c => c.feature);
+  for (const c of chapters) {
+    const row = `#settings-pane [data-feature="${c.feature}"]`;
+    await evaluate(`location.reload()`);
+    await waitFor(async () => { const s = await snap().catch(() => null); return s && s.phase === 'idle'; }, 20000, 'the board after reload');
+    await click('#settings-btn');
+    await evaluate(`document.querySelector('${row}').scrollIntoView({ block: 'center' })`);
+    await sleep(200);
+    if (await rectOf(`${row} .feature-showme`)) fail(`${c.feature}: Show me is offered while the switch is off`);
+    if (FEATURE_SETUP[c.feature]) await FEATURE_SETUP[c.feature]();
+    await click(`${row} input[type="checkbox"]`);
+    await waitFor(() => rectOf(`${row} .feature-showme`), 5000, `${c.feature}: Show me once it's on`);
+    await shot(`${c.id}-show-me`);
+    await click(`${row} .feature-showme`);
+    await waitFor(() => stillOn(c.id, c.steps[0]), 8000, `${c.id} to start from Show me`);
+    await walkAll(true);
+    if (failures.length) return;
+    const after = await snap();
+    if (after.phase !== 'idle') fail(`${c.id}: Finish left the tutorial in phase ${after.phase}`);
+    if (!after.completed.includes(c.id)) fail(`${c.id}: not recorded as completed`);
   }
 }
 
@@ -610,6 +666,7 @@ async function main() {
   await waitFor(async () => { const s = await snap(); return s && s.phase === 'step'; }, 5000, 'setup to start');
   await walkAll();
   if (!failures.length) await replayFromMap();
+  if (!failures.length) await playFeatureChapters();
   const settings = await evaluate(`fetch('/api/settings').then(r => r.json())`);
   if (settings.onboarding_pending) fail('onboarding is still pending after setup');
   const rows = (await evaluate(`fetch('/api/rows').then(r => r.json())`)).rows.map(r => r.label);
