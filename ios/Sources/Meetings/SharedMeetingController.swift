@@ -71,6 +71,7 @@ final class SharedMeetingController: ObservableObject {
     }
 
     var isActive: Bool { phase != .idle }
+    var localMeeting: StoredMeeting? { localMeetingID.flatMap { library?.meeting($0) } }
     var isShared: Bool { [.connected, .finished].contains(phase) }
 
     func myIdentity() throws -> MeetingIdentity {

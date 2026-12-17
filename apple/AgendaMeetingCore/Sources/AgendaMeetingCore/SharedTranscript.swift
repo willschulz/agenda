@@ -82,19 +82,19 @@ public struct SharedTranscript: Codable, Equatable, Sendable {
     /// A transcript the receiver can file beside its own recording of the
     /// same session (one turn per run of words by one speaker).
     public func meetingTranscript(sessionID: String, title: String, locale: String) -> MeetingTranscript {
-        var turns: [MeetingTurn] = []
+        // Runs of words by one speaker, joined the way the recognizer's own
+        // turns are (some recognizers emit bare tokens, some " token").
+        var runs: [(key: String, words: [MeetingWord])] = []
         for (index, word) in words.enumerated() {
-            let key = wordSpeakers[index]
-            if var last = turns.last, last.speakerKey == key {
-                last.end = word.end
-                last.text += word.text
-                turns[turns.count - 1] = last
+            if let last = runs.last, last.key == wordSpeakers[index] {
+                runs[runs.count - 1].words.append(word)
             } else {
-                turns.append(MeetingTurn(speakerKey: key, start: word.start, end: word.end, text: word.text))
+                runs.append((wordSpeakers[index], [word]))
             }
         }
-        for index in turns.indices {
-            turns[index].text = turns[index].text.trimmingCharacters(in: .whitespaces)
+        let turns = runs.map { run in
+            MeetingTurn(speakerKey: run.key, start: run.words.first!.start, end: run.words.last!.end,
+                        text: MeetingAligner.joined(run.words))
         }
         var transcript = MeetingTranscript(
             meetingID: "shared-\(sessionID)-\(senderID)", title: title, startedAt: startedAt,

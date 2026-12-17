@@ -368,6 +368,18 @@ extension MeetingsHomeView {
             }
             library.reload()
         }
+        // Shared meetings across two simulators without a UI test on the
+        // guest: `-AgendaSharedJoinCodeFile /path -AgendaSharedJoinName Blake`
+        // joins with the code in that file as soon as it appears.
+        if let file = defaults.string(forKey: "AgendaSharedJoinCodeFile"), recording == nil {
+            while !FileManager.default.fileExists(atPath: file) {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            if let code = try? String(contentsOfFile: file, encoding: .utf8),
+               let invite = try? SharedMeetingController.read(code: code) {
+                await start(sharedWith: invite, name: defaults.string(forKey: "AgendaSharedJoinName") ?? "Guest")
+            }
+        }
         if defaults.bool(forKey: "AgendaOpenFirstMeeting"), let first = library.meetings.first {
             path = [first.id]
         }
@@ -664,6 +676,14 @@ struct RecordingView: View {
             } catch {
                 startError = error.localizedDescription
             }
+            #if DEBUG
+            // `-AgendaStopRecordingAfter <seconds>`: simulator self-tests.
+            let seconds = UserDefaults.standard.double(forKey: "AgendaStopRecordingAfter")
+            if seconds > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if recorder.state != .idle { finish() }
+            }
+            #endif
         }
         .onDisappear { sync.endTyping(sessionID: Self.boardHoldID) }
         .confirmationDialog("Stop recording?", isPresented: $confirmingStop, titleVisibility: .visible) {
@@ -737,7 +757,15 @@ struct RecordingView: View {
     private static let boardHoldID = "meeting-recording"
 
     private func finish() {
-        let duration = recorder.stop()
+        var duration = recorder.stop()
+        #if DEBUG
+        // `-AgendaRecordingFixtureAudio /path`: simulator self-tests record
+        // silence; this puts a known recording in its place.
+        if let fixture = UserDefaults.standard.string(forKey: "AgendaRecordingFixtureAudio"),
+           let seconds = try? MeetingAudioImporter.convert(URL(fileURLWithPath: fixture), to: fileURL) {
+            duration = seconds
+        }
+        #endif
         sync.endTyping(sessionID: Self.boardHoldID)
         library.finishRecording(meetingID, duration: duration, bookmarks: bookmarks, notes: notes)
         onFinished()

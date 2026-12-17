@@ -5,6 +5,12 @@ import XCTest
 /// contains "Host" and one whose name contains "Guest", with
 /// `TEST_RUNNER_AGENDA_SHARED_RENDEZVOUS=<empty folder>` (the host writes
 /// its join code there, as the guest would scan it). Skipped otherwise.
+///
+/// When two UI-test runners won't run at once (a busy Mac), run only the
+/// host here and launch the guest app directly on the second simulator
+/// with DEBUG arguments: `-agenda.labs.sharedMeetings YES
+/// -AgendaSharedJoinCodeFile <folder>/code.txt -AgendaSharedJoinName Blake
+/// -AgendaStopRecordingAfter 45 -AgendaRecordingFixtureAudio <guest.wav>`.
 /// Both record for real (the simulator's microphone), approve each other,
 /// stop, transcribe and swap transcripts over the local network.
 final class SharedMeetingTwoPhoneUITests: XCTestCase {
@@ -25,6 +31,13 @@ final class SharedMeetingTwoPhoneUITests: XCTestCase {
             "-AgendaOpenMeetings", "YES", "-AgendaResetMeetings", "YES",
             "-agenda.labs.sharedMeetings", "YES",
         ]
+        // Optional: `TEST_RUNNER_AGENDA_SHARED_AUDIO=<folder>` with host.wav and
+        // guest.wav, a known conversation each phone "records" in place of
+        // the simulator's silent microphone.
+        if let audio = ProcessInfo.processInfo.environment["AGENDA_SHARED_AUDIO"] {
+            let role = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Guest") ? "guest" : "host"
+            app.launchArguments += ["-AgendaRecordingFixtureAudio", "\(audio)/\(role).wav"]
+        }
         addUIInterruptionMonitor(withDescription: "Permissions") { alert in
             for label in ["Allow", "OK", "Allow While Using App"] where alert.buttons[label].exists {
                 alert.buttons[label].tap()
@@ -99,7 +112,7 @@ final class SharedMeetingTwoPhoneUITests: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Join Avery’s meeting?"].exists)
         name.tap()
-        name.typeText("Blake")
+        name.typeText("Blake\n")
         shot("2-guest-consent")
         app.buttons["shared-agree"].tap()
         nudge()

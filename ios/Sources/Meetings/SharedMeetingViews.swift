@@ -38,8 +38,13 @@ struct SharedMeetingBanner: View {
         case .approving(let name, _): return "\(name) wants to join"
         case .waitingForHost: return "Waiting for \(who) to let you in"
         case .connected:
-            if shared.sentTranscript && !shared.receivedTranscript { return "Shared with \(who) · waiting for their transcript" }
-            return "Recording, shared with \(who) · transcripts only, never audio"
+            if shared.sentTranscript { return "Sent your transcript to \(who) · waiting for theirs" }
+            if shared.receivedTranscript { return "Got \(who)’s transcript · sending yours once it’s ready" }
+            switch shared.localMeeting?.phase {
+            case .recording, nil: return "Recording, shared with \(who) · transcripts only, never audio"
+            case .failed: return "Shared with \(who) · this recording couldn’t be transcribed, so there’s nothing to send yet"
+            default: return "Shared with \(who) · swapping transcripts once this one is ready"
+            }
         case .finished: return "Transcripts swapped with \(who)"
         case .failed(let message): return message
         }
@@ -108,8 +113,7 @@ struct SharedMeetingHostSheet: View {
                 case .approving(let guestName, let fingerprint):
                     Section {
                         Text("\(guestName) wants to join").font(.headline)
-                        LabeledContent("Their code", value: fingerprint)
-                            .font(.body.monospaced())
+                        LabeledContent("Their code") { Text(fingerprint).font(.body.monospaced()) }
                             .accessibilityIdentifier("shared-guest-fingerprint")
                         Button("Let them join") { shared.approve(); dismiss() }
                             .accessibilityIdentifier("shared-approve")
@@ -228,9 +232,9 @@ struct SharedMeetingJoinSheet: View {
         Section {
             TextField("Your name", text: $name)
                 .textInputAutocapitalization(.words)
+                .submitLabel(.done)
                 .accessibilityIdentifier("shared-guest-name")
-            LabeledContent("Your code", value: library.shared.myFingerprint)
-                .font(.body.monospaced())
+            LabeledContent("Your code") { Text(library.shared.myFingerprint).font(.body.monospaced()) }
                 .accessibilityIdentifier("shared-my-fingerprint")
         } footer: {
             Text("\(invite.hostName) will see your name and this code, and checks it before letting you in.")

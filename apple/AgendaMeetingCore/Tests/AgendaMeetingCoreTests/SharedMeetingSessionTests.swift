@@ -237,6 +237,19 @@ final class SharedMeetingSessionTests: XCTestCase {
         XCTAssertFalse(flat.speakers.contains { $0.isSender })
     }
 
+    func testFiledTranscriptKeepsWordSpacingForBareTokens() {
+        // Some recognizers emit "Thanks", "for" with no leading spaces.
+        var (transcript, _) = SharedMeetingFixtures.recording(owner: 1, ownerName: "Blake")
+        transcript.words = transcript.words?.map {
+            MeetingWord(text: $0.text.trimmingCharacters(in: .whitespaces), start: $0.start, end: $0.end)
+        }
+        let filed = SharedTranscript(transcript: transcript, meetingID: meetingID, senderID: guestID.id, senderName: "Blake")
+            .meetingTranscript(sessionID: "s", title: "t", locale: "en_US")
+        XCTAssertEqual(filed.turns.first?.text, SharedMeetingFixtures.script[0].text)
+        XCTAssertEqual(filed.recordedOn, "shared")
+        XCTAssertEqual(filed.turns.count, 4)
+    }
+
     func testLargeTranscriptIsSplitAndReassembled() throws {
         let (host, guest) = try joined()
         var big = shared(by: guestID, owner: 1, name: "Blake")
