@@ -17,6 +17,10 @@ final class WebViewState: ObservableObject {
     /// Swift->JS calls.
     weak var webView: WKWebView? = nil
 
+    /// Answers the board's Settings drawer ("This Mac" section) through
+    /// `NativeSettingsBridge`. Set by AgendaApp once its controllers exist.
+    var settingsHost: NativeSettingsHost? = nil
+
     func reload() {
         loadError = nil
         webView?.reload()
@@ -153,6 +157,14 @@ struct WebView: NSViewRepresentable {
         )
         config.userContentController.addUserScript(userScript)
         config.userContentController.add(context.coordinator.clipboardBridge, name: clipboardBridgeMessageHandlerName)
+        // The board's Settings drawer reads and changes this Mac's settings
+        // (sync, launch at login, updates) here when `settings_in_one_place`
+        // is on; the page shows nothing extra without this handler.
+        config.userContentController.addScriptMessageHandler(
+            NativeSettingsBridge(host: { [weak state] in state?.settingsHost }),
+            contentWorld: .page,
+            name: NativeSettingsBridge.name
+        )
         // The board's round Record button opens the native recorder.
         if MeetingHelperRunner.isSupported {
             config.userContentController.addUserScript(WKUserScript(

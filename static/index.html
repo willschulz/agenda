@@ -450,6 +450,9 @@
   }
   /* Feature switches (features.py): Features and Labs groups, Learn more */
   #setting-features[hidden], #setting-labs[hidden] { display: none; }
+  /* Labs "Settings in one place": the Mac app's own settings (native bridge only) */
+  #setting-this-mac[hidden], #setting-about[hidden], #setting-this-mac [hidden] { display: none; }
+  #setting-this-mac .feature-row { margin-bottom: 14px; }
   .feature-list { display: flex; flex-direction: column; gap: 14px; }
   .feature-row { display: flex; flex-direction: column; gap: 4px; }
   .feature-row .search-toggle-label { text-transform: none; font-weight: 400; }
@@ -3412,6 +3415,42 @@
     </div>
     <p class="settings-hint">Alternate uses neutral grey surfaces, one sans-serif typeface and a blue accent. Saved on this device only, like the theme.</p>
   </div>
+  <!-- Labs "Settings in one place": shown only inside the Mac app (the
+       agendaSettings bridge) with the switch on; filled by refreshThisMac(). -->
+  <div class="settings-group" style="margin-top:20px" id="setting-this-mac" hidden>
+    <label>This Mac</label>
+    <div class="feature-row">
+      <label class="search-toggle-label">
+        <input type="checkbox" id="setting-mac-sync" /> Sync with iPhone and iPad
+      </label>
+      <p class="settings-hint">Keeps a copy of your board and meeting recordings in your own
+        private iCloud so Agenda for iPhone can show and edit it. Your Mac stays the master copy.
+        <span id="setting-mac-sync-status"></span></p>
+    </div>
+    <div class="feature-row">
+      <label class="search-toggle-label">
+        <input type="checkbox" id="setting-mac-login" /> Launch Agenda at login
+      </label>
+      <p class="settings-hint" id="setting-mac-login-status"></p>
+      <div><button id="setting-mac-login-items" class="rows-btn small ghost" type="button" hidden>Open Login Items Settings</button></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="rows-btn small" type="button" data-mac-action="checkForUpdates" id="setting-mac-updates">Check for Updates…</button>
+      <button class="rows-btn small" type="button" data-mac-action="revealBackups">Reveal Backups in Finder</button>
+      <button class="rows-btn small" type="button" data-mac-action="revealAgentPack">Reveal Agent Integration Pack…</button>
+      <button class="rows-btn small" type="button" data-mac-action="reportProblem">Report a Problem…</button>
+    </div>
+    <p class="settings-hint" style="margin-top:6px">Agenda keeps automatic local snapshots. Problem reports
+      open the public support tracker with version and basic diagnostics prefilled; local logs are
+      never attached automatically.</p>
+    <p class="settings-hint" style="margin-top:6px">Agenda uses Apple Intelligence on this Mac for concise
+      todo titles and Pulse insights when available, and works without a model or network connection.</p>
+  </div>
+  <div class="settings-group" style="margin-top:20px" id="setting-about" hidden>
+    <label>About</label>
+    <p class="settings-hint" id="setting-about-version"></p>
+    <p class="settings-hint" id="setting-about-address"></p>
+  </div>
 </aside>
 <div id="settings-backdrop" class="hidden"></div>
 
@@ -3680,7 +3719,83 @@ function renderFeatureSettings() {
     group.hidden = items.length === 0;
     list.replaceChildren(...items.map(renderFeatureRow));
   }
+  // Show or hide "This Mac" as soon as the switch changes; ask the Mac app
+  // for its values only while the drawer is open.
+  if (!settingsInOnePlaceActive()) renderThisMac(null);
+  else if (!document.getElementById('settings-pane')?.classList.contains('hidden')) {
+    refreshThisMac().catch(() => {});
+  }
 }
+
+// Labs "Settings in one place" (docs/features/settings_in_one_place.md).
+// Inside the Mac app, window.webkit.messageHandlers.agendaSettings answers
+// with this Mac's settings (NativeSettingsBridge.swift); every reply is the
+// full current state. In a browser there's no bridge and nothing shows.
+function agendaNativeSettingsBridge() {
+  try { return window.webkit?.messageHandlers?.agendaSettings || null; } catch { return null; }
+}
+
+function settingsInOnePlaceActive() {
+  return !!agendaNativeSettingsBridge() && agendaFeature('settings_in_one_place') === true;
+}
+
+async function nativeSettingsRequest(message) {
+  const bridge = agendaNativeSettingsBridge();
+  if (!bridge) return null;
+  return await bridge.postMessage(message);
+}
+
+function renderThisMac(state) {
+  const group = document.getElementById('setting-this-mac');
+  const about = document.getElementById('setting-about');
+  if (!group || !about) return;
+  const show = !!state && settingsInOnePlaceActive();
+  group.hidden = !show;
+  about.hidden = !show;
+  if (!show) return;
+  const sync = state.sync || {};
+  const syncBox = document.getElementById('setting-mac-sync');
+  syncBox.checked = sync.enabled === true;
+  syncBox.disabled = sync.available !== true;
+  document.getElementById('setting-mac-sync-status').textContent =
+    sync.available !== true ? 'Not available in this build.'
+      : (sync.enabled && sync.status ? `Status: ${sync.status}.` : '');
+  const login = state.launchAtLogin || {};
+  const loginBox = document.getElementById('setting-mac-login');
+  loginBox.checked = login.enabled === true;
+  loginBox.disabled = login.available !== true;
+  document.getElementById('setting-mac-login-status').textContent = login.message || '';
+  document.getElementById('setting-mac-login-items').hidden = login.needsApproval !== true;
+  document.getElementById('setting-mac-updates').disabled = state.canCheckForUpdates !== true;
+  document.getElementById('setting-about-version').textContent =
+    `Agenda ${state.version} (${state.build})`;
+  document.getElementById('setting-about-address').textContent =
+    `Local data: ${state.localAddress || 'Starting…'}`;
+}
+
+async function refreshThisMac(message = { action: 'state' }) {
+  if (!settingsInOnePlaceActive()) { renderThisMac(null); return; }
+  try {
+    renderThisMac(await nativeSettingsRequest(message));
+  } catch (err) {
+    toast(`Couldn't reach this Mac's settings: ${err.message || err}`);
+    if (message.action !== 'state') refreshThisMac().catch(() => {});
+  }
+}
+
+(function wireThisMacSettings() {
+  const syncBox = document.getElementById('setting-mac-sync');
+  const loginBox = document.getElementById('setting-mac-login');
+  if (!syncBox || !loginBox) return;
+  syncBox.addEventListener('change', () =>
+    refreshThisMac({ action: 'setSync', value: syncBox.checked }));
+  loginBox.addEventListener('change', () =>
+    refreshThisMac({ action: 'setLaunchAtLogin', value: loginBox.checked }));
+  document.getElementById('setting-mac-login-items').addEventListener('click', () =>
+    refreshThisMac({ action: 'openLoginItems' }));
+  document.querySelectorAll('[data-mac-action]').forEach(b => b.addEventListener('click', () =>
+    refreshThisMac({ action: b.dataset.macAction })));
+})();
 
 function renderFeatureRow(f) {
   const value = agendaFeature(f.key);
@@ -9242,6 +9357,7 @@ function scrollToCompletedTodo(todo, project) {
     applyBoardSortButtons();
     pane.classList.remove('hidden');
     backdrop.classList.remove('hidden');
+    refreshThisMac().catch(() => {});
   }
   function closeSettings() {
     pane.classList.add('hidden');
@@ -9250,6 +9366,13 @@ function scrollToCompletedTodo(todo, project) {
 
   btn.addEventListener('click', () =>
     pane.classList.contains('hidden') ? openSettings() : closeSettings());
+  // Agenda ▸ Settings… (⌘,) in the Mac app calls this; true means the
+  // drawer took it, false sends the Mac app to its own Settings window.
+  window.agendaOpenSettings = function () {
+    if (!settingsInOnePlaceActive()) return false;
+    if (pane.classList.contains('hidden')) openSettings();
+    return true;
+  };
   closeBtn.addEventListener('click', closeSettings);
   backdrop.addEventListener('click', closeSettings);
   document.addEventListener('keydown', e => {

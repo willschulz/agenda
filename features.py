@@ -59,7 +59,21 @@ class Feature:
 # ---------------------------------------------------------------------------
 # The registry. Add new switches here (see the module docstring).
 # ---------------------------------------------------------------------------
-FEATURES: tuple[Feature, ...] = ()
+FEATURES: tuple[Feature, ...] = (
+    Feature(
+        key="settings_in_one_place",
+        label="Settings in one place",
+        summary=("In the Mac app, puts the app's own settings (sync with iPhone and iPad, "
+                 "launch at login, updates, backups) in this Settings panel, and makes "
+                 "Agenda > Settings… open it."),
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="settings_in_one_place.md",
+        contributors=("willschulz",),
+    ),
+)
 
 
 def registry() -> tuple[Feature, ...]:
