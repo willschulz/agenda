@@ -103,27 +103,58 @@ class SensitiveMeetingsTests(unittest.TestCase):
     # -- off -----------------------------------------------------------------
 
     def test_sensitive_meetings_off_unchanged(self):
+        """Switch off and nothing marked: exactly as before the feature."""
         mid = self._meeting()
-        before = self._snapshot(mid)
-        # Off: no sensitive key anywhere, the usual review, and marking refused.
-        self.assertNotIn("sensitive", before["meeting"])
-        self.assertNotIn("sensitive", before["pending"]["meetings"][0])
+        snap = self._snapshot(mid)
+        self.assertNotIn("sensitive", snap["meeting"])
+        self.assertTrue(all("sensitive" not in m for m in snap["list"]["meetings"]))
+        self.assertNotIn("sensitive", snap["pending"]["meetings"][0])
+        self.assertNotIn("marked sensitive", snap["pending"]["meetings"][0]["prompt"])
         self.assertEqual(
-            before["review"]["workflow"],
+            snap["review"]["workflow"],
             agenda_mcp.MEETING_REVIEW_WORKFLOW.replace("{meeting_id}", str(mid)),
         )
-        self.assertNotIn("sensitive", before["review"]["meeting"])
+        self.assertNotIn("sensitive", snap["review"]["meeting"])
+        self.assertNotIn("sensitive", snap["get_meeting"])
+        # Marking needs the switch on.
         with self.assertRaises(HTTPException) as err:
             self._mark(mid)
         self.assertEqual(err.exception.status_code, 409)
+        self.assertEqual(self._snapshot(mid), snap)
 
-        # A mark stored while the switch was on is kept, but ignored while off.
+    def test_mark_holds_with_switch_off_until_unmarked(self):
+        """A mark is a meeting-level decision: turning the switch off keeps
+        enforcing it, leaves unmarked meetings as before, and the meeting
+        can still be unmarked on its own."""
+        mid = self._meeting()
+        other = self._meeting(day=3)
+        before_other = self._snapshot(other)
         self._switch(True)
         self._mark(mid)
         self._switch(False)
-        self.assertIsNotNone(self.conn.execute(
-            "SELECT sensitive_at FROM meetings WHERE id = ?", (mid,)).fetchone()[0])
-        self.assertEqual(self._snapshot(mid), before)
+
+        self.assertTrue(asyncio.run(main.get_meeting(mid))["sensitive"])
+        review = self.agenda.start_meeting_review(mid)
+        self.assertTrue(review["workflow"].startswith("This meeting is marked SENSITIVE"))
+        self.assertIn("sensitive", review["meeting"])
+        pending = {p["meeting_id"]: p for p in asyncio.run(main.pending_meeting_reviews())["meetings"]}
+        self.assertTrue(pending[mid]["sensitive"])
+        self.assertIn("marked sensitive", pending[mid]["prompt"])
+        listed = {m["id"]: m for m in asyncio.run(main.list_meetings(limit=50))["meetings"]}
+        self.assertTrue(listed[mid]["sensitive"])
+        # The unmarked meeting is untouched (the list differs only by the marked one).
+        after_other = self._snapshot(other)
+        self.assertEqual(after_other["meeting"], before_other["meeting"])
+        self.assertEqual(after_other["review"], before_other["review"])
+
+        # Unmarking works with the switch off, and then it's as before.
+        got = self._mark(mid, False)
+        self.assertNotIn("sensitive", got)
+        self.assertNotIn("sensitive", asyncio.run(main.get_meeting(mid)))
+        self.assertEqual(
+            self.agenda.start_meeting_review(mid)["workflow"],
+            agenda_mcp.MEETING_REVIEW_WORKFLOW.replace("{meeting_id}", str(mid)),
+        )
 
     # -- on ------------------------------------------------------------------
 

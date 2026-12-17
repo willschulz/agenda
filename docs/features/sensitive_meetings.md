@@ -53,10 +53,14 @@ sensitive** next to its date. Click **Unmark sensitive** to undo it.
 
 ## Turning it off
 
-Switch it off in the same place. Agenda goes back to exactly how it was:
-the labels and buttons disappear, and agents get the usual review
-instructions **for every meeting, including ones you marked**. The marks
-themselves are kept, and they work again if you turn the switch back on.
+Switch it off in the same place. You can no longer mark new meetings,
+and meetings you never marked look and work exactly as before.
+
+**Meetings you already marked stay sensitive.** Marking a meeting is a
+decision about that meeting, so the switch doesn't undo it: the label
+stays, agents still get the stricter instructions, and the meeting keeps
+its **Unmark sensitive** button. To make a meeting ordinary again, unmark
+it there, one meeting at a time.
 
 ## Agent appendix
 
@@ -68,12 +72,14 @@ themselves are kept, and they work again if you turn the switch back on.
   `static/index.html`; `meeting_store.sensitive_enabled(conn)` (which calls
   `features.effective_value`) on the server
 - **API:** `PUT /api/meetings/{id}/sensitive {"sensitive": true|false}`
-  (409 while the switch is off; marks or unmarks the meeting and every
-  recording `meeting_store.overlaps` links to it). While on, meeting objects
-  from `GET /api/meetings`, `GET /api/meetings/{id}` and
+  (marks or unmarks the meeting and every recording `meeting_store.overlaps`
+  links to it; marking is refused with 409 while the switch is off,
+  unmarking always works). While on, meeting objects from
+  `GET /api/meetings`, `GET /api/meetings/{id}` and
   `GET /api/meeting-reviews/pending` carry `sensitive: bool`; a meeting
-  counts as sensitive when it, or a recording linked to it, is marked. While
-  off, that key is absent.
+  counts as sensitive when it, or a recording linked to it, is marked.
+  While off, only sensitive meetings carry it (`sensitive: true`); for the
+  others the key is absent, as before the feature.
 - **MCP:** `start_meeting_review` on a sensitive meeting puts
   `SENSITIVE_REVIEW_RULES` before the workflow and replaces step 7 (the
   shareable summary page) with `SENSITIVE_STEP_7`
@@ -89,10 +95,13 @@ themselves are kept, and they work again if you turn the switch back on.
   when it was marked), added by `meeting_store.migrate` like the other
   `LATER_COLUMNS`. Meetings aren't part of iCloud sync, so the column
   stays on the Mac. Unmarking sets it back to NULL; turning the switch off
-  leaves it alone.
-- **Invariants:** with the switch off, meeting API responses, the pending
-  review prompt and the MCP review workflow are byte-for-byte what they
-  were. Marking never deletes or rewrites meeting content. No project
+  leaves it, and its effect, alone.
+- **Invariants:** a mark is a per-meeting decision (maintainer's call): the
+  switch only offers marking, and turning it off never lifts a mark. With
+  the switch off and no marks, meeting API responses, the pending review
+  prompt and the MCP review workflow are byte-for-byte what they were; a
+  marked meeting is still treated as sensitive everywhere and can still be
+  unmarked. Marking never deletes or rewrites meeting content. No project
   defaults: a meeting is sensitive only when the user marks it.
 - **Not covered (by design, for now):** the iPhone doesn't see the mark,
   and the mark can't block shared meetings, which happen on the phones

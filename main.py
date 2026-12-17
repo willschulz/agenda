@@ -3832,9 +3832,10 @@ class MeetingSensitive(BaseModel):
 async def set_meeting_sensitive(meeting_id: int, payload: MeetingSensitive):
     """Mark a meeting sensitive, or unmark it (Labs switch
     sensitive_meetings). Applies to every recording of the same meeting.
-    Only the mark changes; nothing is deleted."""
+    Only the mark changes; nothing is deleted. Unmarking works with the
+    switch off too: a mark is undone meeting by meeting, never by the switch."""
     conn = db.get_conn()
-    if not meeting_store.sensitive_enabled(conn):
+    if payload.sensitive and not meeting_store.sensitive_enabled(conn):
         raise HTTPException(
             status_code=409,
             detail="Sensitive meetings is off: turn it on in Settings under Labs first",

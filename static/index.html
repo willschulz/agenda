@@ -4434,7 +4434,8 @@ function renderMeetingModal(m) {
     m.sensitive ? el('div', {}, ['Marked sensitive: Agenda tells the agent to keep the review on your board (no summary page, nothing shared). The agent still reads the transcript, so it reaches that agent\'s AI provider like any conversation.']) : null,
   ]);
   // Sensitive meetings (Labs switch): mark or unmark; nothing is deleted.
-  const sensitiveOn = agendaFeature('sensitive_meetings') && 'sensitive' in m;
+  // A marked meeting keeps its mark and its Unmark button with the switch off.
+  const sensitiveOn = m.sensitive === true || (agendaFeature('sensitive_meetings') && 'sensitive' in m);
   const sensitiveToggle = sensitiveOn ? el('button', {
     type: 'button', class: 'meeting-link',
     title: m.sensitive ? 'Let agents treat this meeting like any other' : 'Keep reviews of this meeting on your own board',

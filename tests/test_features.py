@@ -141,6 +141,16 @@ class RegistryValidationTests(FixtureCase):
                          "registered twice", "default 1 isn't a valid value"):
             self.assertIn(expected, problems)
 
+    def test_contributors_are_github_handles_listed_once(self):
+        def entry(*who):
+            return (features.Feature(key="credit", label="L", summary="S", kind="bool", default=False,
+                                     scope="board", stage="labs", doc="fixture_compact_cards.md",
+                                     contributors=who),)
+        self.assertEqual(features.validate_registry(entry("octocat", "a-b1"), self.docs), [])
+        for bad in (("Agenda maintainers",), ("@octocat",), ("-x",), ("a--b",), ("x" * 40,)):
+            self.assertIn("must be a GitHub handle", "\n".join(features.validate_registry(entry(*bad), self.docs)), bad)
+        self.assertIn("listed twice", "\n".join(features.validate_registry(entry("octocat", "octocat"), self.docs)))
+
     def test_walker_flags_a_switch_with_no_off_test(self):
         orphan = features.Feature(
             key="fixture_no_test_here", label="L", summary="S", kind="bool", default=False,

@@ -23,6 +23,8 @@ from typing import Any, Union
 DOCS_DIR = Path(__file__).resolve().parent / "docs" / "features"
 APPENDIX_HEADING = re.compile(r"^##\s+Agent appendix\b", re.IGNORECASE | re.MULTILINE)
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
+# GitHub's rule for user names: letters, digits, single hyphens, 1-39 characters.
+HANDLE_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
 SCOPES = ("board", "device")
 STAGES = ("labs", "stable")
 
@@ -47,7 +49,9 @@ class Feature:
     doc: str
     """File name under docs/features/, for example "show_calendar.md"."""
     contributors: tuple[str, ...] = field(default_factory=tuple)
-    """Names or GitHub handles of the people who built it."""
+    """GitHub handles of the people who built it, one entry per person
+    (just the handle, no "@", no names or notes): Settings shows them as
+    "Contributed by ...". Credit each contributor once, nothing more."""
     mode_labels: tuple[str, ...] = field(default_factory=tuple)
     """Optional button labels for modes, in the same order as kind."""
 
@@ -70,7 +74,7 @@ FEATURES: tuple[Feature, ...] = (
         scope="board",
         stage="labs",
         doc="sensitive_meetings.md",
-        contributors=("Agenda maintainers",),
+        contributors=("willschulz",),
     ),
 )
 
@@ -130,6 +134,11 @@ def validate_registry(features: tuple[Feature, ...] | None = None,
             problems.append(f"{name}: doc docs/features/{f.doc} doesn't exist")
         if not f.contributors:
             problems.append(f"{name}: list at least one contributor")
+        for who in f.contributors:
+            if not isinstance(who, str) or not HANDLE_PATTERN.match(who):
+                problems.append(f"{name}: contributor {who!r} must be a GitHub handle, like octocat")
+        if len(set(f.contributors)) != len(f.contributors):
+            problems.append(f"{name}: a contributor is listed twice")
     return problems
 
 

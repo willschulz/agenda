@@ -112,7 +112,8 @@ For agents, the rules in detail:
   plain-language sentence), `kind` (`"bool"` or a tuple of modes),
   `default`, `scope` (`"board"`: stored in the board's database;
   `"device"`: stored per browser), `stage` (`"labs"` or `"stable"`), `doc`
-  (`<key>.md`), and `contributors`.
+  (`<key>.md`), and `contributors` (the GitHub handle of each person who
+  built it, once each, for example `("octocat",)`).
 - Read it with `agendaFeature('<key>')` in `static/index.html`, or
   `features.effective_value(conn, '<key>')` on the server. The Settings
   rows and `GET`/`PATCH /api/features` come from the registry, so don't add

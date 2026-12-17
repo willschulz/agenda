@@ -188,8 +188,10 @@ SENSITIVE_FEATURE = "sensitive_meetings"
 
 
 def sensitive_enabled(conn: sqlite3.Connection) -> bool:
-    """Whether the Sensitive meetings switch is on. Off, nothing about a
-    meeting's mark is shown or acted on (its stored mark is kept)."""
+    """Whether the Sensitive meetings switch is on: it offers marking.
+    A mark is the user's decision about that meeting, so it holds whatever
+    the switch says: with the switch off, marked meetings stay sensitive
+    (and can be unmarked one by one) and unmarked ones look as before."""
     import features  # local: features is a leaf module, keep imports one-way
     try:
         return features.effective_value(conn, SENSITIVE_FEATURE) is True
@@ -484,7 +486,8 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
         ).fetchall()
     }
     links = overlaps(conn)
-    sensitive = sensitive_ids(conn, links) if sensitive_enabled(conn) else None
+    sensitive = sensitive_ids(conn, links)
+    every = sensitive_enabled(conn)
     out = []
     for members in _recording_groups(rows, links):
         start = members[0]
@@ -514,11 +517,10 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
             "duration_seconds": max((rows[m]["duration_seconds"] or 0) for m in members),
             "sources": sources,
         }
-        if sensitive is None:
-            entry["prompt"] = review_prompt(main, sources)
-        else:
-            entry["sensitive"] = any(m in sensitive for m in members)
-            entry["prompt"] = review_prompt(main, sources, sensitive=entry["sensitive"])
+        marked = any(m in sensitive for m in members)
+        if every or marked:
+            entry["sensitive"] = marked
+        entry["prompt"] = review_prompt(main, sources, sensitive=marked)
         out.append(entry)
         if len(out) >= limit:
             break
@@ -721,8 +723,9 @@ def get(conn: sqlite3.Connection, meeting_id: int, *, full: bool = True) -> Opti
     links = overlaps(conn)
     d["overlaps"] = links.get(d["id"], [])
     _apply_group_review(d, reviewed_with(conn, links))
-    if sensitive_enabled(conn):
-        d["sensitive"] = d["id"] in sensitive_ids(conn, links)
+    marked = d["id"] in sensitive_ids(conn, links)
+    if marked or sensitive_enabled(conn):
+        d["sensitive"] = marked
     if full:
         said = "\n".join(row[k] or "" for k in ("transcript", "notes_text", "chat_text"))
         d["known_corrections"] = known_corrections(conn, meeting_id, said)
@@ -819,12 +822,13 @@ def list_meetings(
     params.append(max(1, min(int(limit), 500)))
     rows = conn.execute(sql, params).fetchall()
     tag_map = tags(conn, [int(r["id"]) for r in rows])
-    sensitive = sensitive_ids(conn, overlap_map) if sensitive_enabled(conn) else None
+    sensitive = sensitive_ids(conn, overlap_map)
+    every = sensitive_enabled(conn)
     out = []
     for r in rows:
         d = _row_to_dict(r, tag_map[int(r["id"])], False)
         d["overlaps"] = overlap_map.get(d["id"], [])
-        if sensitive is not None:
+        if every or d["id"] in sensitive:
             d["sensitive"] = d["id"] in sensitive
         out.append(_apply_group_review(d, via))
     return out
