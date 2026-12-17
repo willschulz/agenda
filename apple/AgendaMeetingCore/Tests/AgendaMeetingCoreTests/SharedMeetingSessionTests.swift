@@ -221,6 +221,22 @@ final class SharedMeetingSessionTests: XCTestCase {
         XCTAssertEqual(fromGuest.speakers.map(\.label).sorted(), ["Blake", "Speaker 2"])
     }
 
+    func testWithoutAVoiceProfileTheLoudestVoiceIsTheSender() {
+        var (transcript, levels) = SharedMeetingFixtures.recording(owner: 1, ownerName: "Blake")
+        for index in transcript.speakers.indices {
+            transcript.speakers[index].isOwner = false
+            transcript.speakers[index].label = "Speaker \(index + 1)"
+        }
+        let shared = SharedTranscript(transcript: transcript, meetingID: meetingID, senderID: guestID.id,
+                                      senderName: "Blake", levels: levels)
+        XCTAssertEqual(shared.speakers.first { $0.isSender }?.key, "G1")
+        XCTAssertEqual(shared.speakers.first { $0.isSender }?.label, "Blake")
+        // Without levels (or with no clear difference), nobody is named.
+        let flat = SharedTranscript(transcript: transcript, meetingID: meetingID, senderID: guestID.id,
+                                    senderName: "Blake", levels: [])
+        XCTAssertFalse(flat.speakers.contains { $0.isSender })
+    }
+
     func testLargeTranscriptIsSplitAndReassembled() throws {
         let (host, guest) = try joined()
         var big = shared(by: guestID, owner: 1, name: "Blake")

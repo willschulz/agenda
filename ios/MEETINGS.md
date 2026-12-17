@@ -144,6 +144,18 @@ edited text. What one recording heard before another started (or after
 it stopped) is simply that recording's, and two speakers who are both a
 device's owner with the same name are one person.
 
+## Sharing a meeting with someone else's iPhone (Labs)
+
+With **Settings › Labs › Shared meetings** on, two people can each record
+the same in-person meeting on their own iPhones: one shows a code
+(**Invite someone in the room** while recording), the other scans it
+(**Join someone's meeting…**), both agree, and once both have transcribed,
+the phones swap transcripts (never audio) over the local network,
+encrypted. Each files the other's transcript as another recording of the
+meeting, which their own Mac combines with both people named. See
+`docs/features/shared_meetings.md` and
+`apple/AgendaMeetingCore/SHARED_MEETINGS.md`.
+
 ## Privacy
 
 - Audio is transcribed and separated on the iPhone. It goes nowhere unless

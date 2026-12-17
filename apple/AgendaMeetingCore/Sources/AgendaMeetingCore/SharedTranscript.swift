@@ -45,9 +45,14 @@ public struct SharedTranscript: Codable, Equatable, Sendable {
         let (w, s) = Self.wordsWithSpeakers(transcript)
         words = w
         wordSpeakers = s
+        // The sender's voice: the one this device's voice profile matched,
+        // else the one it heard clearly loudest (the phone sits in front
+        // of its owner).
+        let senderKey = transcript.speakers.first(where: \.isOwner)?.key
+            ?? Self.loudest(words: w, speakers: s, levels: levels, rate: levelRate)
         var number = 0
         speakers = transcript.speakers.map { speaker in
-            if speaker.isOwner { return Speaker(key: speaker.key, label: senderName, isSender: true) }
+            if speaker.key == senderKey { return Speaker(key: speaker.key, label: senderName, isSender: true) }
             number += 1
             return Speaker(key: speaker.key, label: "Speaker \(number + 1)", isSender: false)
         }
@@ -99,6 +104,23 @@ public struct SharedTranscript: Codable, Equatable, Sendable {
         transcript.words = words
         transcript.refreshSpeakingSeconds()
         return transcript
+    }
+
+    /// The speaker whose words were loudest on average, if at least 3 dB
+    /// louder than every other speaker with 5 or more words.
+    static func loudest(words: [MeetingWord], speakers: [String], levels: [Float], rate: Double) -> String? {
+        guard !levels.isEmpty, rate > 0 else { return nil }
+        var totals: [String: (Double, Int)] = [:]
+        for (word, key) in zip(words, speakers) {
+            let a = max(0, Int(word.start * rate)), b = min(levels.count, max(a + 1, Int(word.end * rate)))
+            guard a < b else { continue }
+            let mean = levels[a..<b].reduce(0, +) / Float(b - a)
+            totals[key, default: (0, 0)].0 += Double(mean)
+            totals[key, default: (0, 0)].1 += 1
+        }
+        let ranked = totals.filter { $0.value.1 >= 5 }.mapValues { $0.0 / Double($0.1) }.sorted { $0.value > $1.value }
+        guard let top = ranked.first, ranked.count >= 2, top.value - ranked[1].value >= 3 else { return nil }
+        return top.key
     }
 
     /// Words with a speaker each: the recognizer's timed words assigned to

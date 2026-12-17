@@ -29,6 +29,8 @@ struct MeetingsHomeView: View {
     @State private var importing = false
     @State private var showingSettings = false
     @State private var path: [String] = []
+    @AppStorage(SharedMeetingsLab.key) private var sharedMeetingsLab = false
+    @State private var joiningShared = false
 
     struct RecordingSession: Identifiable {
         let id: String
@@ -48,6 +50,18 @@ struct MeetingsHomeView: View {
                     )
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
+                    if sharedMeetingsLab {
+                        Button {
+                            joiningShared = true
+                        } label: {
+                            Label("Join someone’s meeting…", systemImage: "qrcode.viewfinder")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .foregroundStyle(AgendaPalette.accent)
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("join-shared-meeting")
+                    }
                 }
                 Section {
                     MeetingDraftFields(draft: $draft, titlePlaceholder: "Title")
@@ -146,6 +160,11 @@ struct MeetingsHomeView: View {
             .sheet(isPresented: $showingSettings) {
                 MeetingSettingsView()
             }
+            .sheet(isPresented: $joiningShared) {
+                SharedMeetingJoinSheet { invite, name in
+                    Task { await start(sharedWith: invite, name: name) }
+                }
+            }
             .onAppear {
                 if draft.projectID == nil { draft.projectID = preselectedProjectID }
                 library.link.watch(true)
@@ -241,6 +260,33 @@ struct MeetingsHomeView: View {
             live: true,
             joiningSession: session?.sessionID
         )
+        recording = RecordingSession(id: meeting.id, url: url, draft: draft)
+        draft = MeetingDraft(projectID: preselectedProjectID)
+    }
+
+    /// Labs: joining another person's shared meeting starts recording here,
+    /// in their session, then connects to their phone.
+    private func start(sharedWith invite: SharedMeetingInvite, name: String) async {
+        guard await MeetingRecorder.requestPermission() else {
+            problem = "Agenda needs microphone access. Turn it on in Settings > Agenda > Microphone."
+            return
+        }
+        problem = nil
+        draft.commitPendingName()
+        if draft.title.trimmingCharacters(in: .whitespaces).isEmpty { draft.title = "Meeting with \(invite.hostName)" }
+        if draft.attendees.isEmpty { draft.attendees = [invite.hostName] }
+        if draft.mode == .justMe { draft.select(.oneOnOne) }
+        let (meeting, url) = library.beginRecording(
+            title: draftTitle,
+            projectStableID: draft.projectID,
+            moreProjectStableIDs: draft.moreProjectIDs,
+            projectName: projectName,
+            attendees: draft.attendees,
+            expectedSpeakers: draft.expectedSpeakers,
+            live: true,
+            joiningSession: invite.meetingID
+        )
+        library.shared.join(invite, localMeetingID: meeting.id, name: name)
         recording = RecordingSession(id: meeting.id, url: url, draft: draft)
         draft = MeetingDraft(projectID: preselectedProjectID)
     }
@@ -504,6 +550,7 @@ struct RecordingView: View {
     @State private var confirmingStop = false
     @State private var startError: String?
     @State private var editingDetails = false
+    @AppStorage(SharedMeetingsLab.key) private var sharedMeetingsLab = false
     @FocusState private var notesFocused: Bool
 
     var body: some View {
@@ -525,6 +572,9 @@ struct RecordingView: View {
             }
             .foregroundStyle(AgendaPalette.accent)
             .accessibilityIdentifier("recording-details")
+            if sharedMeetingsLab {
+                SharedMeetingRecordingControls(shared: library.shared, meetingID: meetingID)
+            }
             RecordingClock(meter: recorder.meter)
             RecordingLevelMeter(meter: recorder.meter)
             Text(stateText)

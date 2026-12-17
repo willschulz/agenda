@@ -10,6 +10,7 @@ struct MeetingSettingsView: View {
     @State private var downloading = false
     @State private var downloadError: String?
     @State private var confirmingReset = false
+    @AppStorage(SharedMeetingsLab.key) private var sharedMeetingsLab = false
 
     static let locales: [(String, String)] = [
         ("en_US", "English (US)"), ("en_GB", "English (UK)"), ("en_AU", "English (Australia)"),
@@ -102,6 +103,18 @@ struct MeetingSettingsView: View {
                     Text("Filing on your Mac")
                 } footer: {
                     Text("Transcripts travel to Agenda on your Mac through your own private iCloud, and land in the project's meetings folder with a note on the project. Audio is about 14 MB an hour; the Mac removes it from iCloud once it's copied.")
+                }
+
+                Section {
+                    Toggle("Shared meetings", isOn: $sharedMeetingsLab)
+                        .accessibilityIdentifier("labs-shared-meetings")
+                        .onChange(of: sharedMeetingsLab) { _, on in
+                            if !on { library.shared.end() }
+                        }
+                } header: {
+                    Text("Labs")
+                } footer: {
+                    Text("Record a meeting together with someone else's iPhone in the same room: one of you shows a code, the other scans it, and afterwards your phones swap transcripts (never audio) over the local network, encrypted. Each of you keeps your own copy; nothing from your board is shared. Experimental.")
                 }
             }
             .navigationTitle("Meeting settings")

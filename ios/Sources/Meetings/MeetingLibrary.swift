@@ -71,8 +71,12 @@ final class MeetingLibrary: ObservableObject {
     /// Recording together with the user's other devices, and their shared
     /// voice profile.
     let link = MeetingDeviceLink()
+    /// Labs: a meeting shared with someone else's iPhone in the room
+    /// (`SharedMeetingController`). Idle unless that switch is on and used.
+    let shared = SharedMeetingController()
 
     init() {
+        shared.library = self
         reload()
         recoverInterruptedWork()
         Task { await syncVoiceProfile() }
@@ -637,6 +641,12 @@ final class MeetingLibrary: ObservableObject {
         } else {
             meetings.insert(meeting, at: 0)
         }
+        if shared.isActive { shared.meetingSaved(meeting) }
+    }
+
+    /// Saves a recording another person's phone shared (`addSharedRecording`).
+    func storeShared(_ meeting: StoredMeeting) {
+        save(meeting)
     }
 }
 
