@@ -85,6 +85,11 @@ user can choose to turn on or off.
   showing that, plus tests of the feature with the switch on.
 - **Name the switch after what the user sees**, for example "Show
   calendar", not the name of a function in the code.
+- **Fixes aren't features.** A bug fix, or a change the maintainer decides
+  on to fix something confusing (for example, keeping all settings in one
+  place), ships to everyone without a switch. Making a fix optional would
+  leave people unsure how their app behaves. If you aren't sure whether
+  your change is a fix or a feature, ask in the issue or PR.
 
 ### Where switches live
 

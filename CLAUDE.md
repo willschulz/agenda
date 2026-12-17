@@ -123,6 +123,10 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
   the default; never replace or remove it.
 - With the switch off, the app behaves exactly as before. Test that.
   Turning a feature off hides it and never deletes its data.
+- Fixes are not features: a bug fix, or a change the maintainer decides on
+  to fix something confusing (one place for all settings, say), ships to
+  everyone with no switch. Don't wrap those in `features.py`. If you can't
+  tell whether a change is a fix or a feature, ask the user.
 - Register the switch in `features.py`, nowhere else. That one entry gives
   it a row in Settings (under **Features**, or **Labs** while it's
   experimental), storage, and `GET`/`PATCH /api/features`. No migration,
