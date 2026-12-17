@@ -558,4 +558,143 @@ final class AgendaCloudKitBatchingTests: XCTestCase {
         XCTAssertTrue(agendaBatches([Int]()).isEmpty)
         XCTAssertEqual(agendaBatches(Array(0..<800)).map(\.count), [400, 400])
     }
+
+    private func ids(_ count: Int) -> [CKRecord.ID] {
+        (0..<count).map { CKRecord.ID(recordName: "r\($0)") }
+    }
+
+    private func rateLimited(_ seconds: Double?) -> CKError {
+        var info: [String: Any] = [:]
+        if let seconds { info[CKErrorRetryAfterKey] = seconds }
+        return CKError(.requestRateLimited, userInfo: info)
+    }
+
+    private func found(
+        _ batch: [CKRecord.ID]
+    ) -> [CKRecord.ID: Result<CKRecord, Error>] {
+        Dictionary(uniqueKeysWithValues: batch.map {
+            ($0, .success(CKRecord(recordType: "T", recordID: $0)))
+        })
+    }
+
+    /// Agenda todo 1403: a 429 on batch 2 of 5 waits the hinted time,
+    /// retries that batch, and the call completes with every record.
+    func testThrottledBatchRetriesAfterHintAndKeepsOthers() async throws {
+        let all = ids(5 * 400)
+        var calls: [Int] = []
+        var slept: [TimeInterval] = []
+        var failedOnce = false
+        let merged = try await agendaBatchedWithThrottleRetry(
+            all,
+            id: { $0 },
+            sleep: { slept.append($0) }
+        ) { batch in
+            calls.append(batch.count)
+            if batch.first?.recordName == "r400", !failedOnce {
+                failedOnce = true
+                throw self.rateLimited(7)
+            }
+            return self.found(batch)
+        }
+        XCTAssertEqual(merged.count, all.count)
+        XCTAssertEqual(calls, [400, 400, 400, 400, 400, 400])
+        XCTAssertEqual(slept, [7])
+    }
+
+    func testOnlyThrottledItemsAreRetried() async throws {
+        let all = ids(3)
+        var calls: [[String]] = []
+        var slept: [TimeInterval] = []
+        let merged = try await agendaBatchedWithThrottleRetry(
+            all,
+            id: { $0 },
+            sleep: { slept.append($0) }
+        ) { batch in
+            calls.append(batch.map(\.recordName))
+            var result = self.found(batch)
+            if calls.count == 1 {
+                result[all[1]] = .failure(self.rateLimited(nil))
+                result[all[2]] = .failure(CKError(.unknownItem))
+            }
+            return result
+        }
+        XCTAssertEqual(calls, [["r0", "r1", "r2"], ["r1"]])
+        XCTAssertEqual(slept, [5])  // fallback when no hint
+        XCTAssertNotNil(try? merged[all[1]]?.get())
+        // Non-throttle per-item failures are returned as they were.
+        XCTAssertThrowsError(try merged[all[2]]!.get())
+    }
+
+    func testThrottleInsidePartialFailureIsRetried() async throws {
+        var calls = 0
+        var slept: [TimeInterval] = []
+        let partial = CKError(.partialFailure, userInfo: [
+            CKPartialErrorsByItemIDKey: [
+                CKRecord.ID(recordName: "r0"): rateLimited(13),
+            ],
+        ])
+        XCTAssertTrue(agendaErrorIsThrottle(partial))
+        XCTAssertEqual(agendaRetryAfterSeconds(partial), 13)
+        _ = try await agendaBatchedWithThrottleRetry(
+            ids(2),
+            id: { $0 },
+            sleep: { slept.append($0) }
+        ) { batch in
+            calls += 1
+            if calls == 1 { throw partial }
+            return self.found(batch)
+        }
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(slept, [13])
+    }
+
+    func testThrottleGivesUpPastLimitsAndOtherErrorsAreNotRetried() async {
+        // A hint longer than maxDelay is thrown at once for the caller to
+        // back off its next cycle.
+        var calls = 0
+        do {
+            _ = try await agendaBatchedWithThrottleRetry(
+                ids(1), id: { $0 }, sleep: { _ in XCTFail("no wait") }
+            ) { _ in
+                calls += 1
+                throw self.rateLimited(300)
+            }
+            XCTFail("expected throw")
+        } catch {
+            XCTAssertEqual(agendaRetryAfterSeconds(error), 300)
+        }
+        XCTAssertEqual(calls, 1)
+
+        // Attempts run out.
+        calls = 0
+        var slept: [TimeInterval] = []
+        do {
+            _ = try await agendaBatchedWithThrottleRetry(
+                ids(1), id: { $0 }, sleep: { slept.append($0) }
+            ) { _ in
+                calls += 1
+                throw self.rateLimited(1)
+            }
+            XCTFail("expected throw")
+        } catch {
+            XCTAssertTrue(agendaErrorIsThrottle(error))
+        }
+        XCTAssertEqual(calls, AgendaCloudKitThrottlePolicy.standard.maxAttempts)
+        XCTAssertEqual(slept.count, calls - 1)
+
+        // Anything else is not retried.
+        calls = 0
+        do {
+            _ = try await agendaBatchedWithThrottleRetry(
+                ids(1), id: { $0 }, sleep: { _ in XCTFail("no wait") }
+            ) { _ in
+                calls += 1
+                throw CKError(.networkFailure)
+            }
+            XCTFail("expected throw")
+        } catch {
+            XCTAssertFalse(agendaErrorIsThrottle(error))
+        }
+        XCTAssertEqual(calls, 1)
+    }
 }

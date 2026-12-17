@@ -10,9 +10,12 @@ private actor MockAgendaCloudDatabase: AgendaCloudDatabaseAccess {
     var failMissingSaves = false
     var zoneMissing = false
     var savedRecordNames: [String] = []
+    var fetchError: Error?
+    var saveMissingError: Error?
 
     func records(for ids: [CKRecord.ID]) async throws -> AgendaRecordResults {
-        Dictionary(
+        if let fetchError { throw fetchError }
+        return Dictionary(
             uniqueKeysWithValues: ids.compactMap { id in
                 fetched[id].map { (id, $0) }
             }
@@ -29,7 +32,8 @@ private actor MockAgendaCloudDatabase: AgendaCloudDatabaseAccess {
     }
 
     func saveMissing(_ records: [CKRecord]) async throws -> AgendaRecordResults {
-        Dictionary(
+        if let saveMissingError { throw saveMissingError }
+        return Dictionary(
             uniqueKeysWithValues: records.map { record in
                 if zoneMissing {
                     return (
@@ -50,6 +54,14 @@ private actor MockAgendaCloudDatabase: AgendaCloudDatabaseAccess {
                 return (record.recordID, .success(record))
             }
         )
+    }
+
+    func setFetchError(_ error: Error?) {
+        fetchError = error
+    }
+
+    func setSaveMissingError(_ error: Error?) {
+        saveMissingError = error
     }
 
     func setZoneMissing(_ missing: Bool) {
@@ -800,6 +812,117 @@ final class CloudKitQueueReconciliationTests: XCTestCase {
 
         let pending = try await restartedStore.pendingCanonicalRecords()
         XCTAssertTrue(pending.isEmpty)
+    }
+
+    private func rateLimited(_ seconds: Double) -> CKError {
+        CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: seconds])
+    }
+
+    /// Agenda todo 1403: a throttled tombstone fetch is not fatal; the
+    /// coordinator records how long to stay quiet.
+    func testThrottledTombstonePublishDefersInsteadOfThrowing() async throws {
+        let fixture = try makeFixture()
+        let tombstone = AgendaTombstoneRecord(
+            entityKind: .todo,
+            stableID: "deleted-todo",
+            revision: 2,
+            deletedAt: "2026-08-14T12:00:00+00:00"
+        )
+        await fixture.database.setFetchError(rateLimited(56))
+
+        try await fixture.coordinator.publishTombstonesDirectly(
+            [tombstone],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+
+        XCTAssertTrue(fixture.coordinator.isThrottled)
+        let until = try XCTUnwrap(fixture.coordinator.throttledUntil)
+        XCTAssertGreaterThan(until.timeIntervalSinceNow, 50)
+        let savedNames = await fixture.database.savedNames()
+        XCTAssertTrue(savedNames.isEmpty)
+    }
+
+    /// A first seed cut short by throttling leaves the manifest alone (the
+    /// iPhone would otherwise look for records that aren't there); once
+    /// the canonical is on the server, the manifest is published.
+    func testManifestWaitsUntilItsRecordsAreOnServer() async throws {
+        let fixture = try makeFixture()
+        await fixture.database.setFailure(
+            cloudError(.unknownItem),
+            for: fixture.record.recordID
+        )
+        await fixture.database.setSaveMissingError(rateLimited(7))
+
+        try await fixture.coordinator.publishChangedCanonicalsDirectly(
+            [fixture.canonical],
+            results: [],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+        XCTAssertTrue(fixture.coordinator.isThrottled)
+        await fixture.coordinator.publishCanonicalManifest(
+            [fixture.canonical],
+            tombstones: [],
+            results: [],
+            store: fixture.store
+        )
+        var savedNames = await fixture.database.savedNames()
+        XCTAssertTrue(savedNames.isEmpty)
+
+        await fixture.database.setSaveMissingError(nil)
+        try await fixture.coordinator.publishChangedCanonicalsDirectly(
+            [fixture.canonical],
+            results: [],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+        await fixture.coordinator.publishCanonicalManifest(
+            [fixture.canonical],
+            tombstones: [],
+            results: [],
+            store: fixture.store
+        )
+        savedNames = await fixture.database.savedNames()
+        XCTAssertEqual(savedNames, [
+            fixture.record.recordID.recordName,
+            AgendaCloudRecord.canonicalManifestID.recordName,
+        ])
+    }
+
+    func testManifestWaitsForUnpublishedTombstone() async throws {
+        let fixture = try makeFixture()
+        let tombstone = AgendaTombstoneRecord(
+            entityKind: .todo,
+            stableID: "todo-1",
+            revision: 2,
+            deletedAt: "2026-08-14T12:00:00+00:00"
+        )
+        await fixture.store.recordSavesSucceeded([fixture.record])
+
+        await fixture.coordinator.publishCanonicalManifest(
+            [fixture.canonical],
+            tombstones: [tombstone],
+            results: [],
+            store: fixture.store
+        )
+        var savedNames = await fixture.database.savedNames()
+        XCTAssertTrue(savedNames.isEmpty)
+
+        await fixture.store.recordSavesSucceeded([
+            try AgendaCloudRecord.tombstone(tombstone),
+        ])
+        await fixture.coordinator.publishCanonicalManifest(
+            [fixture.canonical],
+            tombstones: [tombstone],
+            results: [],
+            store: fixture.store
+        )
+        savedNames = await fixture.database.savedNames()
+        XCTAssertEqual(
+            savedNames,
+            [AgendaCloudRecord.canonicalManifestID.recordName]
+        )
     }
 
     private func makeFixture() throws -> (

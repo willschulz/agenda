@@ -318,6 +318,22 @@ actor MacAgendaCloudStore: AgendaCloudSyncStore {
         }
     }
 
+    /// How many manifest entries name a record this store hasn't seen on
+    /// the server (saved by, or fetched into, this Mac this session).
+    func manifestEntriesNotOnServer(
+        _ entries: [AgendaCanonicalManifestEntry]
+    ) -> Int {
+        entries.filter { entry in
+            let name = AgendaCloudRecord.stateRecordID(for: entry).recordName
+            if entry.deleted {
+                return !publishedTombstones.contains(
+                    String(name.dropFirst("tombstone-".count))
+                )
+            }
+            return !publishedSchema2.contains(name)
+        }.count
+    }
+
     func unpublishedTombstoneRecords(
         _ values: [AgendaTombstoneRecord]
     ) -> [CKRecord] {
@@ -454,6 +470,10 @@ final class CloudKitCoordinator: ObservableObject {
     /// Bumped by each start and stop; a cycle from an older generation
     /// doesn't restart polling or clear the in-progress flag.
     private var generation = 0
+    /// Set when CloudKit asks Agenda to slow down (HTTP 429 and kin): no
+    /// cycle talks to iCloud again before this time. Re-sending while
+    /// throttled lengthens the throttle.
+    private(set) var throttledUntil: Date?
 
     init(database: (any AgendaCloudDatabaseAccess)? = nil) {
         self.database = database ?? LiveAgendaCloudDatabase(
@@ -522,17 +542,20 @@ final class CloudKitCoordinator: ObservableObject {
                     into: store,
                     engine: engine
                 )
+                try stopIfThrottled()
                 try await publishChangedCanonicalsDirectly(
                     canonicals,
                     results: results,
                     into: store,
                     engine: engine
                 )
+                try stopIfThrottled()
                 try await publishTombstonesDirectly(
                     tombstones,
                     into: store,
                     engine: engine
                 )
+                try stopIfThrottled()
                 await publishCanonicalManifest(
                     canonicals,
                     tombstones: tombstones,
@@ -562,6 +585,10 @@ final class CloudKitCoordinator: ObservableObject {
                 if agendaErrorIsZoneMissing(error) {
                     await store.markZoneNeeded()
                 }
+                if error is AgendaCloudCycleThrottled || noteThrottle(error) {
+                    reportThrottledCycle()
+                    return
+                }
                 status = "CloudKit unavailable; local Agenda is unaffected"
                 NSLog("Agenda CloudKit startup failed: %@", error.localizedDescription)
             }
@@ -571,7 +598,8 @@ final class CloudKitCoordinator: ObservableObject {
     func syncNow() {
         guard
             let engine, let store, let localAPI,
-            !syncInProgress
+            !syncInProgress,
+            !isThrottled
         else { return }
         syncInProgress = true
         NSLog("Agenda CloudKit: checking for remote changes")
@@ -602,17 +630,20 @@ final class CloudKitCoordinator: ObservableObject {
                     into: store,
                     engine: engine
                 )
+                try stopIfThrottled()
                 try await publishChangedCanonicalsDirectly(
                     canonicals,
                     results: results,
                     into: store,
                     engine: engine
                 )
+                try stopIfThrottled()
                 try await publishTombstonesDirectly(
                     tombstones,
                     into: store,
                     engine: engine
                 )
+                try stopIfThrottled()
                 await publishCanonicalManifest(
                     canonicals,
                     tombstones: tombstones,
@@ -635,6 +666,10 @@ final class CloudKitCoordinator: ObservableObject {
             } catch {
                 if agendaErrorIsZoneMissing(error) {
                     await store.markZoneNeeded()
+                }
+                if error is AgendaCloudCycleThrottled || noteThrottle(error) {
+                    reportThrottledCycle()
+                    return
                 }
                 status = "CloudKit check failed; local Agenda is unaffected"
                 NSLog("Agenda CloudKit check failed: %@", error.localizedDescription)
@@ -659,6 +694,39 @@ final class CloudKitCoordinator: ObservableObject {
 
     deinit {
         pollTask?.cancel()
+    }
+
+    var isThrottled: Bool {
+        throttledUntil.map { $0 > Date() } ?? false
+    }
+
+    /// Records CloudKit's "slow down" (with its retry-after hint, or a
+    /// minute without one) and returns true; false for any other error.
+    @discardableResult
+    func noteThrottle(_ error: Error) -> Bool {
+        guard agendaErrorIsThrottle(error) else { return false }
+        let wait = max(agendaRetryAfterSeconds(error) ?? 60, 5)
+        let until = Date().addingTimeInterval(wait)
+        if throttledUntil.map({ $0 < until }) ?? true {
+            throttledUntil = until
+        }
+        return true
+    }
+
+    /// Ends a cycle that CloudKit throttled before anything else is sent.
+    /// The manifest is not published from a cycle that stopped here; it
+    /// goes out once every record it lists is on the server.
+    private func stopIfThrottled() throws {
+        if isThrottled { throw AgendaCloudCycleThrottled() }
+    }
+
+    private func reportThrottledCycle() {
+        let wait = max(throttledUntil?.timeIntervalSinceNow ?? 0, 0)
+        status = "iCloud asked Agenda to slow down; continuing shortly"
+        NSLog(
+            "Agenda CloudKit cycle throttled; next try in %.0f s",
+            wait
+        )
     }
 
     func recreateZoneIfNeeded(
@@ -979,6 +1047,7 @@ final class CloudKitCoordinator: ObservableObject {
             }
             NSLog("Agenda CloudKit canonical reconciliation: %@", report.summary)
         } catch {
+            noteThrottle(error)
             report.retrying += records.count
             NSLog(
                 "Agenda CloudKit canonical batch publish failed: %@",
@@ -1014,6 +1083,9 @@ final class CloudKitCoordinator: ObservableObject {
         } catch where agendaErrorIsZoneMissing(error) {
             await deferForMissingZone(store, what: "tombstone fetch")
             return
+        } catch where noteThrottle(error) {
+            deferForThrottle(what: "tombstone fetch", error)
+            return
         }
         var missing: [CKRecord] = []
         for local in records {
@@ -1023,6 +1095,10 @@ final class CloudKitCoordinator: ObservableObject {
             if case .failure(let error) = result,
                agendaErrorIsZoneMissing(error) {
                 await deferForMissingZone(store, what: "tombstone fetch")
+                return
+            }
+            if case .failure(let error) = result, noteThrottle(error) {
+                deferForThrottle(what: "tombstone fetch", error)
                 return
             }
             do {
@@ -1046,6 +1122,9 @@ final class CloudKitCoordinator: ObservableObject {
         } catch where agendaErrorIsZoneMissing(error) {
             await deferForMissingZone(store, what: "tombstone save")
             return
+        } catch where noteThrottle(error) {
+            deferForThrottle(what: "tombstone save", error)
+            return
         }
         for local in missing {
             guard let result = saved[local.recordID] else {
@@ -1054,6 +1133,10 @@ final class CloudKitCoordinator: ObservableObject {
             if case .failure(let error) = result,
                agendaErrorIsZoneMissing(error) {
                 await deferForMissingZone(store, what: "tombstone save")
+                return
+            }
+            if case .failure(let error) = result, noteThrottle(error) {
+                deferForThrottle(what: "tombstone save", error)
                 return
             }
             let record = try result.get()
@@ -1077,6 +1160,8 @@ final class CloudKitCoordinator: ObservableObject {
         } catch {
             if agendaErrorIsZoneMissing(error) {
                 await deferForMissingZone(store, what: "result publish")
+            } else if noteThrottle(error) {
+                deferForThrottle(what: "result publish", error)
             } else {
                 NSLog(
                     "Agenda CloudKit direct result publish failed: %@",
@@ -1128,6 +1213,14 @@ final class CloudKitCoordinator: ObservableObject {
         NSLog(
             "Agenda CloudKit %@ found no zone; it will be created next cycle",
             what
+        )
+    }
+
+    private func deferForThrottle(what: String, _ error: Error) {
+        NSLog(
+            "Agenda CloudKit %@ throttled; it resumes next cycle: %@",
+            what,
+            error.localizedDescription
         )
     }
 
@@ -1260,6 +1353,20 @@ final class CloudKitCoordinator: ObservableObject {
             canonicals: eligibleCanonicals,
             tombstones: tombstones
         )
+        // The iPhone fetches the record behind every entry and treats a
+        // missing one as "Mac hasn't published yet" for the whole cycle, so
+        // a manifest naming records not on the server yet (a first seed cut
+        // short by throttling) would hide everything. Keep the previous
+        // manifest until every listed record is on the server.
+        let unpublished = await store.manifestEntriesNotOnServer(entries)
+        guard unpublished == 0 else {
+            NSLog(
+                "Agenda CloudKit canonical manifest deferred: %d of %d record(s) not yet on the server",
+                unpublished,
+                entries.count
+            )
+            return
+        }
         do {
             let existing = try? await database.records(
                 for: [AgendaCloudRecord.canonicalManifestID]
@@ -1365,7 +1472,9 @@ final class CloudKitCoordinator: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                // Every 30 s, or once CloudKit's retry-after has passed.
+                let throttleWait = self?.throttledUntil?.timeIntervalSinceNow ?? 0
+                try? await Task.sleep(for: .seconds(max(30, throttleWait + 1)))
                 guard !Task.isCancelled else { return }
                 self?.syncNow()
             }
@@ -1388,3 +1497,6 @@ func agendaErrorIsZoneMissing(_ error: Error) -> Bool {
         return false
     }
 }
+
+/// Thrown inside a sync cycle to stop it once CloudKit has throttled Agenda.
+struct AgendaCloudCycleThrottled: Error {}
