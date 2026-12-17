@@ -45,6 +45,11 @@ struct SharedMeetingBanner: View {
             case .failed: return "Shared with \(who) · this recording couldn’t be transcribed, so there’s nothing to send yet"
             default: return "Shared with \(who) · swapping transcripts once this one is ready"
             }
+        case .waitingToSwap:
+            if shared.sentTranscript && !shared.receivedTranscript {
+                return "Waiting for \(who)’s transcript: open Agenda near them"
+            }
+            return "Waiting to swap with \(who): open Agenda near them"
         case .finished: return "Transcripts swapped with \(who)"
         case .failed(let message): return message
         }
@@ -307,7 +312,10 @@ struct SharedMeetingRecordingControls: View {
 
     var body: some View {
         Group {
-            if shared.phase == .idle {
+            if shared.phase != .idle, shared.localMeetingID == meetingID {
+                Button { showingHost = isHost } label: { SharedMeetingBanner(shared: shared) }
+                    .buttonStyle(.plain)
+            } else if shared.canStartNew {
                 Button {
                     showingHost = true
                 } label: {
@@ -316,9 +324,6 @@ struct SharedMeetingRecordingControls: View {
                 }
                 .foregroundStyle(AgendaPalette.accent)
                 .accessibilityIdentifier("shared-invite")
-            } else if shared.localMeetingID == meetingID {
-                Button { showingHost = isHost } label: { SharedMeetingBanner(shared: shared) }
-                    .buttonStyle(.plain)
             }
         }
         .sheet(isPresented: $showingHost) {

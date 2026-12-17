@@ -17,6 +17,14 @@ enum SharedMeetingsLab {
 /// transcript received is filed as another recording of the same meeting,
 /// so the Mac combines it like any other device's. Lives on the
 /// `MeetingLibrary`, so it outlasts the screens that start it.
+///
+/// Swapping later (stage 2): once both have joined, each phone keeps a
+/// pairing record (`SharedMeetingPairing`, in the keychain, 24 hours). If
+/// the link drops, the app is relaunched, or one phone transcribes long
+/// after the other, the host listens on its reconnect service and the
+/// guest keeps dialing it while Agenda is open, and they finish the swap
+/// where it stopped. The record is wiped once the swap is done, when either
+/// person stops sharing, or when the meeting is deleted or shredded.
 @MainActor
 final class SharedMeetingController: ObservableObject {
     enum Phase: Equatable {
@@ -27,8 +35,11 @@ final class SharedMeetingController: ObservableObject {
         case approving(name: String, fingerprint: String)
         /// Guest: agreed, waiting for the host to approve.
         case waitingForHost
-        /// Both agreed; recording, then transcribing.
+        /// Both agreed and linked; recording, then transcribing.
         case connected
+        /// Both agreed, but the phones aren't linked right now: the swap
+        /// finishes when they're near each other with Agenda open.
+        case waitingToSwap
         /// Both transcripts exchanged.
         case finished
         case failed(String)
@@ -43,21 +54,30 @@ final class SharedMeetingController: ObservableObject {
     @Published private(set) var receivedTranscript = false
 
     weak var library: MeetingLibrary?
-    /// Tests: where the guest connects instead of the Bonjour service, and
-    /// whether the host advertises one.
+    /// Tests: where the guest connects instead of the Bonjour service (the
+    /// join and the reconnect), and whether the host advertises one.
     var endpointOverride: NWEndpoint?
     var advertise = true
     var identityStore: ParticipantIdentityStore
+    var pairingStore: SharedMeetingPairingStore
+    /// Seconds between the guest's reconnect attempts (tests shorten them).
+    var retryDelays: [Double] = [2, 5, 10, 20, 30]
 
     private var host: SharedMeetingHost?
     private var guest: SharedMeetingGuest?
     private var pending: SharedMeetingHost.PendingGuest?
     private var listener: SharedMeetingListener?
     private var connection: SharedMeetingConnection?
+    private var swap: SharedMeetingSwap?
+    private var retryTask: Task<Void, Never>?
+    private var expiryTask: Task<Void, Never>?
+    private var attempt = 0
     private var sharing = false
 
-    init(identityStore: ParticipantIdentityStore = SharedMeetingController.defaultIdentityStore()) {
+    init(identityStore: ParticipantIdentityStore = SharedMeetingController.defaultIdentityStore(),
+         pairingStore: SharedMeetingPairingStore = SharedMeetingController.defaultPairingStore()) {
         self.identityStore = identityStore
+        self.pairingStore = pairingStore
     }
 
     /// The Data Protection keychain. Unsigned simulator builds have none:
@@ -70,9 +90,28 @@ final class SharedMeetingController: ObservableObject {
         return keychain
     }
 
+    /// Pairing records: the Data Protection keychain, this device only.
+    /// Unsigned simulator builds (only) keep them in memory for the run.
+    nonisolated static func defaultPairingStore() -> SharedMeetingPairingStore {
+        let keychain = KeychainSharedMeetingPairingStore()
+        #if targetEnvironment(simulator)
+        if keychain.probe() != .ok { return MemorySharedMeetingPairingStore() }
+        #endif
+        return keychain
+    }
+
     var isActive: Bool { phase != .idle }
     var localMeeting: StoredMeeting? { localMeetingID.flatMap { library?.meeting($0) } }
-    var isShared: Bool { [.connected, .finished].contains(phase) }
+    var isShared: Bool { [.connected, .waitingToSwap, .finished].contains(phase) }
+
+    /// Whether a new share can start (none is being set up or linked now;
+    /// a swap still waiting stays stored and resumes on the next launch).
+    var canStartNew: Bool {
+        switch phase {
+        case .idle, .waitingToSwap, .finished, .failed: return true
+        default: return false
+        }
+    }
 
     func myIdentity() throws -> MeetingIdentity {
         try identityStore.identity() ?? identityStore.createIdentity()
@@ -103,7 +142,8 @@ final class SharedMeetingController: ObservableObject {
         }
     }
 
-    /// The port the host listens on (tests).
+    /// The port the host listens on, for the join and then the reconnect
+    /// (tests).
     private(set) var listeningPort: UInt16?
 
     private func listenerEvent(_ event: SharedMeetingListener.Event) {
@@ -115,22 +155,24 @@ final class SharedMeetingController: ObservableObject {
         case .connection(let incoming):
             // One guest per code: later connections are turned away.
             guard connection == nil else { return incoming.cancel() }
-            connection = incoming
-            incoming.start { [weak self] event in
-                MainActor.assumeIsolated { self?.linkEvent(event) }
-            }
+            adopt(incoming)
         }
     }
 
     func approve() {
-        guard let host, let pending, let connection else { return }
+        guard let host, let pending, let connection, let localMeetingID else { return }
         do {
             connection.send(try host.admit(pending))
             peerName = pending.name
             self.pending = nil
             listener?.cancel()
             listener = nil
+            let swap = try SharedMeetingSwap(pairing: try host.pairing(with: pending.card.id, localRef: localMeetingID),
+                                             identity: try myIdentity(), store: pairingStore)
+            self.swap = swap
+            connection.send(try swap.status())
             connected(consents: host.consentLog)
+            listenForReconnect()
         } catch {
             fail("Couldn't let them join: \(error)")
         }
@@ -169,7 +211,7 @@ final class SharedMeetingController: ObservableObject {
             link.start { [weak self] event in
                 MainActor.assumeIsolated {
                     if case .ready = event { link.send(hello) }
-                    self?.linkEvent(event)
+                    self?.linkEvent(event, from: link)
                 }
             }
         } catch {
@@ -177,27 +219,163 @@ final class SharedMeetingController: ObservableObject {
         }
     }
 
+    // MARK: Reconnecting
+
+    /// After a relaunch: picks up a swap left unfinished (the oldest still
+    /// within its 24 hours whose meeting is still here). Off: does nothing.
+    func resumePending(now: Date = Date()) {
+        guard SharedMeetingsLab.enabled, phase == .idle, let library else { return }
+        for record in pairingStore.purgeExpired(now: now) {
+            guard let local = library.meeting(record.localRef), local.shreddedAt == nil else {
+                try? pairingStore.delete(meetingID: record.meetingID)
+                continue
+            }
+            guard let identity = try? identityStore.identity(),
+                  let swap = try? SharedMeetingSwap(pairing: record, identity: identity, store: pairingStore, now: now)
+            else {
+                try? pairingStore.delete(meetingID: record.meetingID)
+                continue
+            }
+            self.swap = swap
+            localMeetingID = record.localRef
+            peerName = record.peerName
+            receivedTranscript = record.received
+            sentTranscript = record.delivered
+            phase = record.isDone ? .finished : .waitingToSwap
+            watchExpiry()
+            if record.isHost { listenForReconnect() } else { dial() }
+            meetingSaved(local)
+            return
+        }
+    }
+
+    /// Host: listens on the reconnect service until the guest leaves or
+    /// the pairing expires. A new link replaces a stale one.
+    private func listenForReconnect() {
+        guard let swap, swap.pairing.isHost, listener == nil else { return }
+        watchExpiry()
+        do {
+            let listener = try SharedMeetingListener(pairing: swap.pairing, advertise: advertise, queue: .main)
+            listener.start { [weak self] event in
+                MainActor.assumeIsolated { self?.reconnectEvent(event) }
+            }
+            self.listener = listener
+        } catch {
+            retryLater()
+        }
+    }
+
+    private func reconnectEvent(_ event: SharedMeetingListener.Event) {
+        switch event {
+        case .ready(let port):
+            listeningPort = port
+        case .failed:
+            listener?.cancel()
+            listener = nil
+            retryLater()
+        case .connection(let incoming):
+            guard swap != nil else { return incoming.cancel() }
+            connection?.cancel()
+            swap?.linkClosed()
+            adopt(incoming)
+        }
+    }
+
+    /// Guest: dials the host's reconnect service.
+    private func dial() {
+        guard let swap, !swap.pairing.isHost, connection == nil else { return }
+        guard !swap.pairing.isExpired() else { return expire() }
+        watchExpiry()
+        let link = SharedMeetingConnection(pairing: swap.pairing, endpoint: endpointOverride, queue: .main)
+        connection = link
+        link.start { [weak self] event in
+            MainActor.assumeIsolated { self?.linkEvent(event, from: link) }
+        }
+    }
+
+    /// Tries again after a pause that grows to 30 seconds: the guest dials,
+    /// the host restarts its listener if it stopped.
+    private func retryLater() {
+        guard swap != nil, retryTask == nil else { return }
+        let delay = retryDelays[min(attempt, retryDelays.count - 1)]
+        attempt += 1
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.retryTask = nil
+            if self.swap?.pairing.isHost == true { self.listenForReconnect() } else { self.dial() }
+        }
+    }
+
+    private func watchExpiry() {
+        guard expiryTask == nil, let expiresAt = swap?.pairing.expiresAt else { return }
+        expiryTask = Task { [weak self] in
+            let seconds = max(0, expiresAt.timeIntervalSinceNow)
+            try? await Task.sleep(nanoseconds: UInt64(min(seconds, 48 * 3600) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.expire()
+        }
+    }
+
+    /// The 24 hours ran out: the pairing goes; what was swapped stays.
+    private func expire() {
+        guard let swap else { return }
+        let done = swap.pairing.isDone
+        swap.forget()
+        self.swap = nil
+        stopNetwork()
+        phase = done ? .finished
+            : .failed("The time to swap with \(peerName ?? "the other phone") ran out. Your own recording is kept as usual.")
+    }
+
     // MARK: Messages
 
-    private func linkEvent(_ event: SharedMeetingConnection.Event) {
+    private func adopt(_ incoming: SharedMeetingConnection) {
+        connection = incoming
+        incoming.start { [weak self] event in
+            MainActor.assumeIsolated { self?.linkEvent(event, from: incoming) }
+        }
+    }
+
+    private func linkEvent(_ event: SharedMeetingConnection.Event, from link: SharedMeetingConnection) {
+        // Only the current link counts (the host may have replaced it).
+        guard link === connection else { return }
         switch event {
         case .ready:
-            break
+            guard let swap else { break }
+            attempt = 0
+            if let status = try? swap.status() { link.send(status) }
+            if phase == .waitingToSwap { phase = .connected }
         case .closed:
             connection = nil
+            swap?.linkClosed()
             switch phase {
             case .approving:
                 pending = nil
                 phase = .inviting
             case .waitingForHost:
                 fail("Couldn't reach \(peerName ?? "the host"). Both phones need to be on the same Wi-Fi or near each other.")
-            case .connected where !(sentTranscript && receivedTranscript):
-                fail("The link to \(peerName ?? "the other phone") closed before the transcripts were shared. Your own recording is kept as usual.")
+            case .connected, .waitingToSwap:
+                if swap != nil {
+                    phase = .waitingToSwap
+                    retryLater()
+                } else {
+                    fail("The link to \(peerName ?? "the other phone") closed before the transcripts were shared. Your own recording is kept as usual.")
+                }
             default:
                 break
             }
         case .message(let message):
-            do { try handle(message) } catch { fail("Refused a message: \(error)") }
+            do {
+                try handle(message)
+            } catch {
+                if swap != nil {
+                    // Refused: drop this link; the next one starts afresh.
+                    link.cancel()
+                } else {
+                    fail("Refused a message: \(error)")
+                }
+            }
         }
     }
 
@@ -209,23 +387,62 @@ final class SharedMeetingController: ObservableObject {
             self.pending = pending
             phase = .approving(name: pending.name, fingerprint: pending.fingerprint)
         case .welcome(let welcome):
-            guard let guest else { throw MeetingTrustError.notAdmitted }
+            guard let guest, let localMeetingID else { throw MeetingTrustError.notAdmitted }
             try guest.receive(welcome)
+            let swap = try SharedMeetingSwap(pairing: try guest.pairing(localRef: localMeetingID),
+                                             identity: try myIdentity(), store: pairingStore)
+            self.swap = swap
+            connection?.send(try swap.status())
             connected(consents: guest.consentLog)
+            watchExpiry()
         case .declined:
             guest?.declined()
             fail("\(peerName ?? "The host") didn't let this iPhone join.")
         case .rekey(let envelope):
             try guest?.receive(rekey: envelope)
+        case .resume(let status):
+            guard let swap else { throw MeetingTrustError.notAdmitted }
+            send(try swap.receive(status))
+            settle()
         case .chunk(let chunk):
-            let shared: SharedTranscript?
-            if let host { shared = try host.receive(chunk) } else { shared = try guest?.receive(chunk) }
-            if let shared { received(shared) }
+            guard let swap else { throw MeetingTrustError.notAdmitted }
+            if let shared = try swap.receive(chunk) {
+                received(shared)
+                connection?.send(try swap.status())
+                settle()
+            }
         case .leave(let leave):
-            _ = try host?.receive(leave)
-            connection?.cancel()
-            connection = nil
-            if sentTranscript && receivedTranscript { phase = .finished }
+            guard let swap else { return }
+            try swap.receive(leave)
+            let done = swap.pairing.isDone
+            self.swap = nil
+            stopNetwork()
+            phase = done ? .finished
+                : .failed("\(peerName ?? "The other person") stopped sharing. Your own recording is kept as usual.")
+        }
+    }
+
+    private func send(_ messages: [SharedMeetingMessage]) {
+        guard let connection, !messages.isEmpty else { return }
+        messages.forEach(connection.send)
+        sentTranscript = true
+    }
+
+    /// Mirrors the swap's state; once both transcripts have crossed, the
+    /// guest leaves (which wipes both pairings) and the host waits for it.
+    private func settle() {
+        guard let swap else { return }
+        receivedTranscript = swap.pairing.received
+        if swap.pairing.delivered { sentTranscript = true }
+        guard swap.pairing.isDone else { return }
+        phase = .finished
+        if !swap.pairing.isHost {
+            if let leave = try? swap.leave() { connection?.send(leave) }
+            self.swap = nil
+            retryTask?.cancel()
+            retryTask = nil
+            expiryTask?.cancel()
+            expiryTask = nil
         }
     }
 
@@ -242,13 +459,14 @@ final class SharedMeetingController: ObservableObject {
     }
 
     /// Called by the library whenever a meeting is saved: once this
-    /// session's own recording is transcribed, share it.
+    /// session's own recording is transcribed, seal it and send what the
+    /// other phone lacks (now, or when the phones next meet).
     func meetingSaved(_ meeting: StoredMeeting) {
-        guard meeting.id == localMeetingID, phase == .connected, !sentTranscript, !sharing,
-              meeting.phase == .ready, let transcript = meeting.transcript, let invite else { return }
+        guard meeting.id == localMeetingID, let swap, !swap.hasTranscriptReady, !swap.pairing.delivered, !sharing,
+              meeting.phase == .ready, let transcript = meeting.transcript else { return }
         sharing = true
         let audio = MeetingFiles.url(meeting, file: meeting.workingAudioFile)
-        let name = host?.name ?? guest?.name ?? ""
+        let name = swap.pairing.myName
         Task {
             let identity = try? myIdentity()
             // Loudness only, from the recording; the audio stays here.
@@ -257,14 +475,14 @@ final class SharedMeetingController: ObservableObject {
                 return (try? MeetingAudioAligner.levels(fileURL: audio)) ?? []
             }.value
             sharing = false
-            guard let identity, phase == .connected, let connection else { return }
-            let shared = SharedTranscript(transcript: transcript, meetingID: invite.meetingID, senderID: identity.id,
+            guard let identity, let swap = self.swap, !swap.hasTranscriptReady else { return }
+            let shared = SharedTranscript(transcript: transcript, meetingID: swap.meetingID, senderID: identity.id,
                                           senderName: name, levels: levels, levelRate: MeetingAudioAligner.frameRate)
             do {
-                let messages = try host?.seal(shared) ?? guest?.seal(shared) ?? []
-                messages.forEach(connection.send)
-                sentTranscript = true
-                finishIfDone()
+                send(try swap.prepare(shared))
+                settle()
+            } catch MeetingTrustError.expired {
+                expire()
             } catch {
                 fail("Couldn't share the transcript: \(error)")
             }
@@ -272,45 +490,72 @@ final class SharedMeetingController: ObservableObject {
     }
 
     private func received(_ shared: SharedTranscript) {
-        guard !receivedTranscript, let localMeetingID, let library, let local = library.meeting(localMeetingID),
-              let sessionID = invite?.meetingID else { return }
+        guard let localMeetingID, let library, let local = library.meeting(localMeetingID),
+              let sessionID = swap?.meetingID else { return }
         receivedTranscript = true
+        // Never filed twice (say, if the app stopped right after filing it).
+        let filedID = "shared-\(sessionID)-\(shared.senderID)"
+        guard !library.meetings.contains(where: { $0.transcript?.meetingID == filedID }) else { return }
         library.addSharedRecording(shared, alongside: local, sessionID: sessionID)
-        finishIfDone()
     }
 
-    /// The guest leaves once both transcripts have crossed, which tells the
-    /// host to close and start a new key epoch.
-    private func finishIfDone() {
-        guard sentTranscript && receivedTranscript else { return }
-        if let guest, let connection, let leave = try? guest.leave() {
-            connection.send(leave)
-        }
-        phase = .finished
-    }
-
-    /// Stops sharing (the person ended it, or the meeting was discarded).
+    /// Stops sharing (the person ended it, or the meeting was discarded):
+    /// tells the other phone if linked, and wipes the pairing.
     func end() {
-        if let guest, guest.state == .joined, let leave = try? guest.leave() { connection?.send(leave) }
+        if let swap {
+            if let leave = try? swap.leave() { connection?.send(leave) }
+        } else if let guest, guest.state == .joined, let leave = try? guest.leave() {
+            connection?.send(leave)
+        }
         reset()
     }
 
+    /// The Labs switch turned off: stop, and wipe every stored pairing.
+    func turnedOff() {
+        end()
+        pairingStore.deleteAll()
+    }
+
+    /// The meeting `id` was deleted or shredded on this iPhone: stop
+    /// sharing it and wipe its pairing.
+    func forget(localMeetingID id: String) {
+        guard SharedMeetingsLab.enabled || isActive else { return }
+        if localMeetingID == id { end() }
+        for record in (try? pairingStore.all()) ?? [] where record.localRef == id {
+            try? pairingStore.delete(meetingID: record.meetingID)
+        }
+    }
+
     private func fail(_ message: String) {
-        listener?.cancel()
-        listener = nil
-        connection?.cancel()
-        connection = nil
+        stopNetwork()
         phase = .failed(message)
     }
 
-    private func reset() {
+    private func stopNetwork() {
         listener?.cancel()
-        connection?.cancel()
         listener = nil
+        connection?.cancel()
         connection = nil
+        retryTask?.cancel()
+        retryTask = nil
+        expiryTask?.cancel()
+        expiryTask = nil
+        attempt = 0
+    }
+
+    /// Tests: the link drops (as when the phones move apart).
+    func dropLinkForTesting() {
+        connection?.cancel()
+    }
+
+    /// Stops everything in memory, as quitting the app does. A stored
+    /// pairing stays (tests use this to stand in for a relaunch).
+    func reset() {
+        stopNetwork()
         host = nil
         guest = nil
         pending = nil
+        swap = nil
         invite = nil
         peerName = nil
         localMeetingID = nil

@@ -80,6 +80,7 @@ final class MeetingLibrary: ObservableObject {
         reload()
         recoverInterruptedWork()
         Task { await syncVoiceProfile() }
+        shared.resumePending()
     }
 
     func reload() {
@@ -373,6 +374,7 @@ final class MeetingLibrary: ObservableObject {
     }
 
     func delete(_ id: String) {
+        shared.forget(localMeetingID: id)
         MeetingFiles.delete(id)
         meetings.removeAll { $0.id == id }
     }
@@ -607,6 +609,7 @@ final class MeetingLibrary: ObservableObject {
     /// Mac's shredding age): delete the raw content here and keep a stub.
     /// Bookmarks go with the times they point into.
     private func shredLocally(_ meeting: inout StoredMeeting, at date: Date) {
+        shared.forget(localMeetingID: meeting.id)
         MeetingFiles.deleteRawFiles(meeting.id)
         if let keyName = meeting.shadowKeyName {
             // Its sealed copy too; the key goes when the Mac destroys it.

@@ -1,10 +1,11 @@
 # Shared meetings: identities and meeting keys
 
-Status: stage 1. Two people in the same room can share a meeting from
+Status: stage 2. Two people in the same room can share a meeting from
 their iPhones (Labs switch, off by default; see
-`docs/features/shared_meetings.md`). Identities and key envelopes below are
-the stage 0 groundwork; "Stage 1" at the end describes the QR code, the
-local link and the sealed transcripts. Nothing changes how a meeting that
+`docs/features/shared_meetings.md`), and finish swapping transcripts later
+if the phones lose each other. Identities and key envelopes below are the
+stage 0 groundwork; "Stage 1" describes the QR code, the local link and the
+sealed transcripts; "Stage 2" at the end describes swapping later. Nothing changes how a meeting that
 isn't shared is recorded, synced or shredded.
 
 ## In plain words
@@ -91,7 +92,8 @@ canonical bytes, trusted-peer records).
 
 Every signature is Ed25519 over: `lp("agenda-meeting-trust-v1") ‖
 lp(purpose) ‖ lp(field1) ‖ …`, where `lp(x)` = UInt32 big-endian length ‖
-x. Purposes: `card`, `key-envelope`, `join`. A signature for one purpose
+x. Purposes: `card`, `key-envelope`, `join`, `consent`,
+`transcript-chunk`, `leave`, `resume`. A signature for one purpose
 never verifies for another. Add new purposes rather than reusing one; bump
 the context string only for a new layout.
 
@@ -167,8 +169,8 @@ nonce (≥ 16 bytes) in each QR code and accepts each nonce once; checked by
 - Format changes get a new tag (`AGID2`, `AGKE2`) and keep reading the old
   one until a migration is decided; the pinned fingerprint vector stays.
 - Not yet designed here: relays (beyond the room), remembered
-  participants and removing their trust, and how shared keys are stored and
-  shredded on each device (stage 1 keeps meeting keys in memory only).
+  participants and removing their trust. Stage 2 stores a shared meeting's
+  key only in its pairing record (keychain, this device only, ≤ 24 h).
 
 ## Stage 1: two people by QR
 
@@ -261,3 +263,94 @@ completes when all its pieces have arrived.
   everything later is sealed under an epoch they never received.
 - No audio type exists in the protocol; the shared transcript's keys are
   pinned by a test.
+
+## Stage 2: swapping later
+
+Code: `SharedMeetingSwap.swift` (`SharedMeetingPairing`, the pairing stores,
+`SharedMeetingSwap`), reconnect parameters in `SharedMeetingLink.swift`;
+tests in `SharedMeetingSwapTests.swift` (protocol) and
+`SharedMeetingLinkTests.testSwapResumesAfterTheLinkDrops` (loopback, the
+relay cut mid-transfer). The iPhone side is `SharedMeetingController`.
+
+### Pairing record (`agenda-shared-pairing-1`)
+
+Made by each side right after the welcome (`SharedMeetingHost.pairing(with:
+localRef:)`, `SharedMeetingGuest.pairing(localRef:)`): meeting id, role,
+own participant id and name, the other's card and name, epoch and its
+32-byte meeting key, `localRef` (the app's id for its own recording),
+createdAt, expiresAt (createdAt + 24 h), `nextSeq` (own), `peerFloor` (the
+other's last seq taken, once complete), `received`, `delivered`. JSON, a
+few hundred bytes; no transcript.
+
+Stores: `MemorySharedMeetingPairingStore` (tests, unsigned simulator
+builds) and `KeychainSharedMeetingPairingStore`: Data Protection keychain,
+generic password, service `Agenda shared meeting pairing`, account =
+meeting id, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`,
+`kSecAttrSynchronizable = false`. `probe()` writes and deletes a probe item
+(an unsigned build's lookup succeeds but its write fails with
+`errSecMissingEntitlement`). Never the login keychain, a file, the database
+or a log.
+
+### Reconnect link
+
+- PSK = HKDF-SHA256(ikm: meeting key, salt
+  `agenda-shared-meeting-resume-v1`, info: `MeetingTrust.message(.resume,
+  [meeting id, epoch UInt32])`, 32 bytes). Same TLS settings and PSK
+  identity (`agenda-meet-1`) as a join, so the network can't tell the two
+  apart. The QR code's link secret plays no part: a photo of the code can't
+  open a reconnect.
+- The host listens on Bonjour name `agenda-` + hex(HKDF-SHA256(meeting key,
+  salt `agenda-shared-meeting-resume-name-v1`, info meeting id, 6 bytes)),
+  from approval until the guest leaves or the pairing expires; a new
+  incoming link replaces the old one. The guest dials it, retrying every
+  2, 5, 10, 20, then 30 s while Agenda is open.
+
+### Resume status (`resume`)
+
+Fields signed with purpose `resume`: meeting id, sender id, epoch UInt32,
+complete (one byte), transfer id, held piece indices (UInt32 BE each).
+Each side sends one at the start of every link, and again when the other's
+transcript completes (that status is the delivery receipt). Checks: not
+left, not expired, meeting, sender is the paired peer, signature, epoch is
+the pairing's (`staleEpoch` otherwise).
+
+### Swap rules (`SharedMeetingSwap`)
+
+- `prepare` seals the own transcript once into an outbox (memory only;
+  after a relaunch it is resealed as a new transfer, with `nextSeq` carried
+  on from the record so numbers keep rising). Never resealed once
+  delivered.
+- On a status: if complete, mark delivered; else send the outbox pieces
+  not held (by index, when the transfer id matches; all, when it doesn't)
+  and not yet sent on this link.
+- On a chunk: refused once the transcript is in (`replayed`); otherwise
+  stage 1's checks (seq above the last taken: the in-memory one, or
+  `peerFloor` after a relaunch). A new transfer from the same sender drops
+  the old partial one.
+- When both `received` and `delivered`: the guest sends a signed `leave`
+  and wipes; the host wipes on that leave (or at expiry). Either side
+  leaving early (`end`, delete, shred, switch off) sends a leave if linked
+  and wipes; the other refuses everything after it (`left`).
+- The receiving app files a transcript once: it skips filing if a meeting
+  with transcript id `shared-<session>-<sender>` already exists.
+
+### Invariants (stage 2)
+
+- Nothing is exchanged on a reconnect that wasn't consented to at join:
+  same consent log, same terms, same epoch.
+- No chunk is opened after a leave, for another epoch, after the
+  transcript is complete, or with an expired pairing.
+- The pairing is the only stored secret; it never leaves the device and is
+  wiped at the end of the swap, on leave, delete, shred, switch-off or
+  expiry.
+- Wire compatibility: a stage-1 app can't decode `resume` and drops the
+  link; both people need this version (Labs, so acceptable).
+
+### Not decided here (forced by this stage)
+
+- More than one unfinished swap at a time: the iPhone resumes the oldest
+  after a relaunch; others wait until the next launch (or expire).
+- More than two people: the host-listens/guest-dials split and the single
+  peer per pairing assume two.
+- There is no "stop waiting" button on a waiting meeting; deleting the
+  meeting or turning the switch off stops it.

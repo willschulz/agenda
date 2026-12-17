@@ -30,9 +30,18 @@ How to use it:
    transcripts, and each files the other's as another recording of the same
    meeting.
 
-Keep Agenda open on both phones, near each other, until both say
-"Transcripts swapped". For now both people need to be in the same room, on
-the same Wi-Fi or close enough for the phones to reach each other directly.
+You don't have to stay together until the end. If the phones lose each
+other (someone walks out, a phone locks, Agenda is closed, or one phone
+takes much longer to transcribe), the banner says **Waiting to swap with
+Avery: open Agenda near them**. The next time both of you have Agenda open
+near each other, on the same Wi-Fi or close enough for the phones to reach
+each other directly, they find each other on their own and finish, sending
+only what's still missing. The banner then says **Transcripts swapped**.
+There is no sending over the internet: the phones have to meet again.
+
+Each phone waits for at most 24 hours. After that, or as soon as the swap
+is done, it forgets how to reach the other phone. Deleting the meeting on
+your phone, or turning the switch off, also stops the wait for good.
 
 Things to know before you share:
 
@@ -40,7 +49,8 @@ Things to know before you share:
   people you'd trust with the transcript.
 - Anyone who sees the code could try to join, which is why the person who
   showed it approves each person by name and code.
-- A code works once, for 15 minutes.
+- A code works once, for 15 minutes. Reconnecting later doesn't use the
+  code at all, so a photo of it is no help to anyone afterwards.
 
 ## How to turn it on
 
@@ -51,7 +61,8 @@ Each iPhone chooses for itself; both people need it on.
 
 Switch it off in the same place. Meetings work exactly as before, and the
 join buttons disappear. Turning it off during a shared meeting stops the
-sharing; recordings already swapped stay where they are.
+sharing, and each phone forgets any swap still waiting; recordings
+already swapped stay where they are.
 
 ## Agent appendix
 
@@ -65,11 +76,12 @@ sharing; recordings already swapped stay where they are.
 - **Off test:** `test_shared_meetings_off_unchanged` in
   `ios/Tests/SharedMeetingsTests.swift`: off by default, the controller
   stays idle, a meeting transcribed as usual adds no recording and stores
-  no consent file.
+  no consent file, and a stored pairing is neither resumed nor touched.
 - **Files:** `apple/AgendaMeetingCore/Sources/AgendaMeetingCore/`
   `SharedMeetingInvite.swift` (QR code), `SharedMeetingSession.swift`
   (protocol and consent), `SharedTranscript.swift` (what is shared, sealed
-  chunks), `SharedMeetingLink.swift` (local network); `ios/Sources/Meetings/`
+  chunks), `SharedMeetingLink.swift` (local network), `SharedMeetingSwap.swift`
+  (stage 2: pairing records and finishing the swap later); `ios/Sources/Meetings/`
   `SharedMeetingController.swift`, `SharedMeetingViews.swift`, small hooks
   in `MeetingLibrary.swift`, `MeetingsHomeView.swift`,
   `MeetingDetailView.swift`, `MeetingSettingsView.swift`; `ios/Info.plist`
@@ -78,8 +90,11 @@ sharing; recordings already swapped stay where they are.
 - **Data it stores:** per participant identity in the Data Protection
   keychain (from stage 0, this device only); `shared-consent.json` (the
   signed consent log) in the meeting's folder; the other person's transcript
-  as a new meeting (`recordedOn: "shared"`, same `sessionID`). Nothing is
-  deleted when the switch is turned off.
+  as a new meeting (`recordedOn: "shared"`, same `sessionID`); while a swap
+  is unfinished, a pairing record per shared meeting in the Data Protection
+  keychain (service `Agenda shared meeting pairing`, account = meeting id,
+  this device only, at most 24 hours). Turning the switch off deletes the
+  pairing records (unfinished swaps stop) and nothing else.
 - **Formats and protocol:** see
   `apple/AgendaMeetingCore/SHARED_MEETINGS.md` ("Stage 1").
 
@@ -97,6 +112,12 @@ sharing; recordings already swapped stay where they are.
 - Nothing is sealed or opened before both signed consents exist (the
   guest's in its hello, the host's in its welcome). Leaving is signed; the
   host then starts a new key epoch the leaver never gets.
+- Swapping later reuses what joining established, never the QR code: the
+  reconnect link's TLS key and the host's reconnect Bonjour name are both
+  derived from the meeting key, which only the two participants hold. Each
+  side opens every reconnect with a signed status (what it already holds),
+  and the other resends only the missing pieces, with sequence numbers that
+  keep rising across links and relaunches.
 
 ### Threat notes
 
@@ -112,3 +133,20 @@ sharing; recordings already swapped stay where they are.
 - The transcript received is stored and sent to the receiver's own Mac like
   their own recordings: in plaintext at rest under iOS Data Protection, as
   for every meeting today.
+- Stored pairing material (stage 2) is the meeting key, the other person's
+  card and name, and counters; no transcript. Someone who can read it (an
+  unlocked, compromised phone) could reconnect as that phone within the 24
+  hours, but only to the other participant, and it can't read more than
+  that phone already holds. It is kept in the keychain only on this device
+  (`AfterFirstUnlockThisDeviceOnly`, never synced to iCloud Keychain or
+  restored to another device), and wiped when the swap is done, when either
+  person stops sharing (a signed leave), when the meeting is deleted or
+  shredded on that phone, when the switch is turned off, or after 24 hours.
+  A keychain item survives deleting the app; the 24-hour limit bounds that.
+- If one person stops sharing while the phones are apart, the other phone
+  only learns it when they meet again; until then (at most 24 hours) it keeps
+  waiting, and its host keeps listening while Agenda is open.
+- While a swap waits, the host's phone advertises a Bonjour name on the
+  local network. The name is random-looking and fixed for that meeting, so
+  someone on the same network could see that the same phone is waiting
+  over time; it doesn't reveal who or which meeting.

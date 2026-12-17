@@ -109,7 +109,7 @@ struct MeetingSettingsView: View {
                     Toggle("Shared meetings", isOn: $sharedMeetingsLab)
                         .accessibilityIdentifier("labs-shared-meetings")
                         .onChange(of: sharedMeetingsLab) { _, on in
-                            if !on { library.shared.end() }
+                            if !on { library.shared.turnedOff() }
                         }
                 } header: {
                     Text("Labs")
