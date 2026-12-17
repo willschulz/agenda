@@ -42,7 +42,7 @@ targets:
         INFOPLIST_KEY_NSMicrophoneUsageDescription: Agenda records meetings you start, so it can transcribe them on this iPhone.
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: Agenda transcribes your meeting recordings on this iPhone. Audio isn't sent to Apple or anyone else.
         MARKETING_VERSION: 0.1.0
-        CURRENT_PROJECT_VERSION: 1
+        CURRENT_PROJECT_VERSION: 2
         SWIFT_VERSION: 5.0
       configs:
         Debug:
