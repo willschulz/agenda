@@ -80,6 +80,8 @@ final class MobileSyncController: ObservableObject {
     private var pathMonitor: NWPathMonitor?
     /// The last network state seen, so only a change acts.
     private var networkReachable = true
+    /// Sync checks under way (the first one, polling, pull to refresh).
+    private var cyclesRunning = 0
 #if DEBUG
     private var previewSeeded = false
 #endif
@@ -216,6 +218,38 @@ final class MobileSyncController: ObservableObject {
         }
     }
 
+    /// Pull to refresh: one sync check now, unless one is already running
+    /// (then it does nothing). Returns once the check is done or after
+    /// `maxWait`, whichever comes first: when iCloud is throttling, a check
+    /// can take minutes, and the status line shows the rest of it.
+    func refresh(maxWait: Duration = .seconds(4)) async {
+#if DEBUG
+        if AgendaPreviewData.isEnabled {
+            // Preview data: nothing to fetch; hold the spinner a moment.
+            try? await Task.sleep(for: .seconds(2))
+            return
+        }
+#endif
+        guard let engine else {
+            start()
+            return
+        }
+        guard cyclesRunning == 0 else { return }
+        status = "Checking private iCloud…"
+        // Its own task, so the check carries on after the gesture ends.
+        Task {
+            do {
+                try await runSyncCycle(engine: engine)
+            } catch {
+                noteFailure(error)
+            }
+        }
+        let deadline = ContinuousClock.now + maxWait
+        repeat {
+            try? await Task.sleep(for: .milliseconds(150))
+        } while cyclesRunning > 0 && ContinuousClock.now < deadline && !Task.isCancelled
+    }
+
     private func startPolling() {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
@@ -238,6 +272,8 @@ final class MobileSyncController: ObservableObject {
     /// the remaining steps still run, so mutation results and board order
     /// keep arriving while held work waits, and the status names the reason.
     private func runSyncCycle(engine: AgendaSyncEngine) async throws {
+        cyclesRunning += 1
+        defer { cyclesRunning -= 1 }
         try await flushPending(engine: engine)
         try await engine.fetchNow()
         var rejection: AgendaSyncCycleRejected?

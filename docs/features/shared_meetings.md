@@ -40,8 +40,10 @@ only what's still missing. The banner then says **Transcripts swapped**.
 There is no sending over the internet: the phones have to meet again.
 
 Each phone waits for at most 24 hours. After that, or as soon as the swap
-is done, it forgets how to reach the other phone. Deleting the meeting on
-your phone, or turning the switch off, also stops the wait for good.
+is done, it forgets how to reach the other phone. To give up sooner, open
+the meeting and tap **Stop waiting**: your phone forgets the pairing, and
+your own recording and transcript stay. Deleting the meeting on your phone,
+or turning the switch off, also stops the wait for good.
 The 24-hour limit is deliberate: it may be lengthened if people often meet
 again days later, but not before real use shows that.
 
@@ -177,7 +179,8 @@ already swapped stay where they are.
   that phone already holds. It is kept in the keychain only on this device
   (`AfterFirstUnlockThisDeviceOnly`, never synced to iCloud Keychain or
   restored to another device), and wiped when the swap is done, when either
-  person stops sharing (a signed leave), when the meeting is deleted or
+  person stops sharing or taps Stop waiting (a signed leave, sent if the
+  phones are linked at that moment), when the meeting is deleted or
   shredded on that phone, when the switch is turned off, or after 24 hours.
   A keychain item survives deleting the app; the 24-hour limit bounds that.
 - If one person stops sharing while the phones are apart, the other phone

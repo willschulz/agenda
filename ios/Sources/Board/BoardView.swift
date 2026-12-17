@@ -92,6 +92,8 @@ struct AgendaBoardView: View {
     @EnvironmentObject private var board: AgendaBoardController
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let presentation: AgendaBoardPresentation
+    /// Pull to refresh: a sync check (the board doesn't observe sync itself).
+    var refresh: () async -> Void = {}
 
     @AppStorage("agenda.mobile.boardZoom") private var storedZoom = 1.0
     /// The pinch in progress. Only the small views that draw it read it, so
@@ -194,6 +196,7 @@ struct AgendaBoardView: View {
                 )
             }
             .scrollIndicators(.hidden)
+            .refreshable { await refresh() }
             .scrollDisabled(isPinching)
             .scrollClipDisabled()
             .environment(\.agendaBoardScale, scale)
