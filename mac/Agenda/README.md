@@ -18,7 +18,17 @@ ambiguity about which copy is authoritative. Optional iCloud sync (signed
 builds only) replicates through CloudKit without changing that: the local
 database stays authoritative.
 
-Settings exposes two local controls:
+Settings exposes these controls:
+
+- **Sync with iPhone and iPad** — off unless you turn it on. When on, Agenda
+  keeps a copy of your board and meeting recordings in your own private
+  iCloud, so Agenda for iPhone can show and edit it; your Mac stays the master
+  copy. It appears only in the official app (builds with the iCloud
+  entitlement), takes effect right away, and turning it off just stops
+  syncing: nothing is deleted, here or in iCloud. A Mac that already synced
+  with an earlier version starts with it on, so an update doesn't cut its
+  iPhone off. The choice is stored in the app's preferences
+  (`AgendaSyncWithiPhone`; see `CloudSyncPreference.swift`).
 
 - **On-device intelligence** — on macOS 26+, Agenda uses Apple’s on-device
   Foundation Models framework for concise todo titles and Pulse insights when

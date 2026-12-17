@@ -116,15 +116,9 @@ final class MeetingRecorderController: ObservableObject {
 
     /// Called once the local server is up. Recovers recordings interrupted
     /// by a quit or crash and files anything still waiting.
-    func configure(localAPI: URL) {
+    func configure(localAPI: URL, cloudSync: Bool) {
         self.localAPI = localAPI
-        if cloud == nil, !AgendaRuntime.isSandbox, LocalServerController.hasAgendaCloudKitEntitlement() {
-            cloud = MeetingSessionCloud(containerIdentifier: agendaCloudContainerIdentifier)
-            Task { await syncVoiceProfile() }
-            // Watch while Agenda runs, so the board's record button can
-            // offer Join without the recorder window being open.
-            watchForOtherDevices(true)
-        }
+        setCloudSync(cloudSync)
         for var recording in recordings where recording.state == .recording || recording.state == .processing {
             guard current?.id != recording.id else { continue }
             if recording.state == .recording {
@@ -585,10 +579,40 @@ final class MeetingRecorderController: ObservableObject {
         }
     }
 
+    /// Whether Agenda itself counts as a watcher (see `watchForOtherDevices`).
+    private var appWatching = false
+
+    /// Settings > "Sync with iPhone and iPad": joining recordings on other
+    /// devices and the shared voice profile go through iCloud, so they
+    /// follow the switch. Off only stops using iCloud; nothing is deleted.
+    func setCloudSync(_ on: Bool) {
+        let allowed = on && !AgendaRuntime.isSandbox && LocalServerController.hasAgendaCloudKitEntitlement()
+        if allowed, cloud == nil {
+            cloud = MeetingSessionCloud(containerIdentifier: agendaCloudContainerIdentifier)
+            Task { await syncVoiceProfile() }
+            // Watch while Agenda runs, so the board's record button can
+            // offer Join without the recorder window being open.
+            if !appWatching {
+                appWatching = true
+                watchers += 1
+            }
+            updateWatchTask()
+        } else if !allowed, cloud != nil {
+            cloud = nil
+            watchTask?.cancel()
+            watchTask = nil
+            joinable = []
+        }
+    }
+
     /// Every 15 s while anyone watches (Agenda itself while it runs, and
     /// the recorder window), looks for recordings on other devices to join.
     func watchForOtherDevices(_ on: Bool) {
-        watchers += on ? 1 : -1
+        watchers = max(0, watchers + (on ? 1 : -1))
+        updateWatchTask()
+    }
+
+    private func updateWatchTask() {
         guard cloud != nil else { return }
         if watchers > 0, watchTask == nil {
             watchTask = Task { [weak self] in
@@ -597,8 +621,7 @@ final class MeetingRecorderController: ObservableObject {
                     try? await Task.sleep(for: .seconds(15))
                 }
             }
-        } else if watchers <= 0 {
-            watchers = 0
+        } else if watchers == 0 {
             watchTask?.cancel()
             watchTask = nil
         }
@@ -610,6 +633,11 @@ final class MeetingRecorderController: ObservableObject {
             return
         }
         let list = (try? await cloud.liveSessions()) ?? []
+        // Sync may have been switched off while this was fetching.
+        guard self.cloud != nil else {
+            joinable = []
+            return
+        }
         joinable = MeetingLiveSessions.joinable(list, excludingDevice: deviceID)
     }
 

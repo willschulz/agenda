@@ -271,6 +271,7 @@ struct ContentView: View {
                 + "synced through your own private iCloud. Install Agenda on your Mac, "
                 + "sign in to iCloud there with this Apple ID, and open it once while online."
             )
+            Text("In Agenda for Mac, open Settings and turn on “Sync with iPhone and iPad”.")
         } actions: {
             Link(
                 "Get Agenda for Mac",

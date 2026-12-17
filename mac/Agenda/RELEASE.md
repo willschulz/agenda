@@ -136,6 +136,13 @@ container entitlement before constructing `CKContainer`; ad-hoc `install.sh`
 and normal non-sync release builds skip the CloudKit coordinator while keeping
 the localhost app fully functional.
 
+Even an iCloud-entitled build syncs only when the user turns on **Settings →
+Sync with iPhone and iPad**. It is off for new installs, and on for a Mac that
+already has sync state from an earlier version (an existing
+`Application Support/Agenda/CloudKit/engine-state.json` or meetings change
+token), so shipping the Production entitlement doesn't start syncing anyone
+who didn't ask for it, and doesn't stop anyone who already was.
+
 ## Step 2 — Verify before publishing
 
 ```bash

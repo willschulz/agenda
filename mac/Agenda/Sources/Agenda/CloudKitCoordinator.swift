@@ -437,6 +437,12 @@ final class CloudKitCoordinator: ObservableObject {
     private var publishedUsageHashes: [String: String] = [:]
     private var usageSummaryFetchedAt: Date?
     private let database: any AgendaCloudDatabaseAccess
+    /// The cycle (startup or a check) now running, so a restart can wait
+    /// for it instead of running a second engine over the same state.
+    private var cycleTask: Task<Void, Never>?
+    /// Bumped by each start and stop; a cycle from an older generation
+    /// doesn't restart polling or clear the in-progress flag.
+    private var generation = 0
 
     init(database: (any AgendaCloudDatabaseAccess)? = nil) {
         self.database = database ?? LiveAgendaCloudDatabase(
@@ -455,11 +461,20 @@ final class CloudKitCoordinator: ObservableObject {
         self.store = store
         self.engine = engine
         syncInProgress = true
-        Task {
+        generation += 1
+        let myGeneration = generation
+        let previous = cycleTask
+        cycleTask = Task {
             defer {
-                syncInProgress = false
-                startPolling()
+                if generation == myGeneration {
+                    syncInProgress = false
+                    startPolling()
+                }
             }
+            // A cycle left over from before sync was last switched off
+            // finishes first (it holds the same on-disk sync state).
+            await previous?.value
+            guard generation == myGeneration else { return }
             do {
                 await engine.start(automaticallySync: false)
                 let initialSnapshot = try await fetchSnapshot(localAPI: localAPI)
@@ -543,8 +558,11 @@ final class CloudKitCoordinator: ObservableObject {
         else { return }
         syncInProgress = true
         NSLog("Agenda CloudKit: checking for remote changes")
-        Task {
-            defer { syncInProgress = false }
+        let myGeneration = generation
+        cycleTask = Task {
+            defer {
+                if generation == myGeneration { syncInProgress = false }
+            }
             do {
                 try await engine.fetchNow()
                 try await recreateZoneIfNeeded(store: store)
@@ -600,6 +618,21 @@ final class CloudKitCoordinator: ObservableObject {
                 status = "CloudKit check failed; local Agenda is unaffected"
             }
         }
+    }
+
+    /// Settings > "Sync with iPhone and iPad" switched off: stops polling
+    /// and drops the engine. A cycle already running finishes on its own
+    /// (as it would if Agenda quit); nothing in iCloud or on this Mac is
+    /// deleted or reset, so `start` later picks up where this left off.
+    func stop() {
+        generation += 1
+        pollTask?.cancel()
+        pollTask = nil
+        engine = nil
+        store = nil
+        localAPI = nil
+        syncInProgress = false
+        status = "Sync with iPhone and iPad is off"
     }
 
     deinit {

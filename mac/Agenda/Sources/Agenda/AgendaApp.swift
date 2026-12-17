@@ -167,6 +167,22 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+            // Only builds that can sync (the official app) show the switch.
+            if serverController.cloudSyncAvailable {
+                Section("iPhone and iPad") {
+                    Toggle(
+                        "Sync with iPhone and iPad",
+                        isOn: Binding(
+                            get: { serverController.cloudSyncEnabled },
+                            set: { serverController.setCloudSyncEnabled($0) }
+                        )
+                    )
+                    Text("Keeps a copy of your board and meeting recordings in your own private iCloud so Agenda for iPhone can show and edit it. Your Mac stays the master copy.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section("Data and support") {
                 Button("Check for Updates…") {
                     updater.checkForUpdates()

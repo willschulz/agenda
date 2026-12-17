@@ -52,7 +52,8 @@ roles, or certificate creation can still hold up availability.
 
 - **Beta description:** Native offline Agenda viewer using the tester's private
   iCloud database. This pilot validates private Mac/iPhone synchronization.
-- **What to test:** Confirm projects and todos appear after the first sync.
+- **What to test:** In Agenda for Mac, turn on Settings → Sync with iPhone and
+  iPad. Confirm projects and todos appear after the first sync.
   Turn on Airplane Mode and relaunch to confirm the cached board stays
   readable. Edit only the todo inside `CloudKit Sync Test`, then confirm it
   appears in Agenda on the matching Mac. Don't put sensitive information in
@@ -67,7 +68,10 @@ roles, or certificate creation can still hold up availability.
 ## Tester setup
 
 1. Install the approved Production-entitled Mac build and launch it while
-   signed into the tester's own iCloud account.
+   signed into the tester's own iCloud account. Then open Agenda → Settings
+   and turn on **Sync with iPhone and iPad**: it's off on a new install, and
+   the iPhone shows "Waiting for your Mac" until it's on. (A Mac that synced
+   with an earlier version keeps syncing; the switch starts on there.)
 2. Confirm the tester's local SQLite database and localhost API keep working
    when CloudKit is unavailable.
 3. Install the internal TestFlight build under the same iCloud account.
