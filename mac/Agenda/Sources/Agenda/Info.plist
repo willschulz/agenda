@@ -52,6 +52,12 @@
 
     <key>NSMicrophoneUsageDescription</key>
     <string>Agenda records meetings you start from Record a Meeting. The audio stays on this Mac and is transcribed on this Mac.</string>
+    <!-- Record a Meeting, "Also record this Mac's audio": a Core Audio
+         process tap (macOS 14.2 or later). macOS shows this text when it
+         asks to allow System Audio Recording, the first time the recorder
+         starts with that option on. No entitlement beyond audio-input. -->
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Agenda records this Mac's audio only when you turn on "Also record this Mac's audio" for a meeting, so the other people on a call are transcribed too. The audio stays on this Mac and is transcribed on this Mac.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Agenda transcribes meetings you record with on-device speech recognition. The audio isn't sent anywhere.</string>
 

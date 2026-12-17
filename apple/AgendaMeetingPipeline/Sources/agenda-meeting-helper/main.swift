@@ -40,6 +40,102 @@ let noModelsMessage =
     + "and Agenda for Mac doesn't download them. A recording of the same meeting "
     + "from Agenda for iPhone can supply speaker labels."
 
+/// Transcribes the microphone and this Mac's audio separately, measures
+/// how late the microphone hears the speakers (for leaving out echoes) and
+/// writes one transcript with the Mac's audio as remote speakers.
+func processCall(
+    job: MeetingHelperJob,
+    request: MeetingProcessingRequest,
+    systemURL: URL,
+    artifactsURL: URL,
+    progress: @escaping MeetingProcessor.Progress
+) async {
+    let processor = MeetingProcessor()
+    var systemRequest = request
+    systemRequest.audioURL = systemURL
+    systemRequest.ownerProfile = nil
+    let systemArtifactsURL = job.systemArtifactsPath.map { URL(fileURLWithPath: $0) }
+        ?? artifactsURL.deletingLastPathComponent().appendingPathComponent("system-artifacts.json")
+    func saved(_ url: URL) -> MeetingProcessingArtifacts? {
+        guard job.reuseArtifacts, let data = try? Data(contentsOf: url) else { return nil }
+        return try? MeetingCloudRecord.decoder().decode(MeetingProcessingArtifacts.self, from: data)
+    }
+    do {
+        var local: MeetingProcessingArtifacts
+        if let reused = saved(artifactsURL) {
+            local = reused
+        } else {
+            local = try await processor.transcribe(request, progress: progress)
+            try MeetingCloudRecord.encoder().encode(local).write(to: artifactsURL, options: .atomic)
+        }
+        var remote: MeetingProcessingArtifacts
+        if let reused = saved(systemArtifactsURL) {
+            remote = reused
+        } else {
+            remote = try await processor.transcribe(systemRequest) { stage, fraction in
+                progress(stage == .transcribing ? .transcribingSystemAudio : stage, fraction)
+            }
+            try MeetingCloudRecord.encoder().encode(remote).write(to: systemArtifactsURL, options: .atomic)
+        }
+
+        // Speakers. One-on-one or just me: the microphone is the owner and
+        // the Mac's audio one remote voice, so the models aren't needed. A
+        // group: separate each stream if the models are on this Mac.
+        let group = job.expectedSpeakers == nil
+        let models = MeetingDiarizer.modelsLookInstalled()
+        local.diarization = nil
+        local.diarizationError = nil
+        remote.diarization = nil
+        remote.diarizationError = nil
+        if group, models {
+            local = await processor.separateSpeakers(request, artifacts: local, progress: progress)
+            systemRequest.expectedSpeakers = nil
+            remote = await processor.separateSpeakers(systemRequest, artifacts: remote, progress: progress)
+        }
+        try MeetingCloudRecord.encoder().encode(local).write(to: artifactsURL, options: .atomic)
+        try MeetingCloudRecord.encoder().encode(remote).write(to: systemArtifactsURL, options: .atomic)
+
+        // How much later the microphone hears the speakers than the Mac
+        // plays them: the lag where the two loudness envelopes match. With
+        // headphones they don't match, and nothing is echo anyway (chance
+        // overlaps between unrelated speech score about 0.4).
+        progress(.assembling, 0)
+        var echoLag: Double?
+        if let micLevels = try? MeetingAudioAligner.levels(fileURL: request.audioURL),
+           let systemLevels = try? MeetingAudioAligner.levels(fileURL: systemURL),
+           let offset = MeetingAudioAligner.offset(reference: micLevels, other: systemLevels, prior: 0.1, window: 1),
+           offset.score >= 0.5, offset.seconds >= -0.2 {
+            echoLag = offset.seconds
+        }
+        var (transcript, echoWords) = MeetingProcessor.assembleCall(
+            request, local: local, remote: remote, echoLag: echoLag
+        )
+        if group, !models {
+            transcript.warnings.append(
+                "Voices on the call weren't told apart: the speaker models aren't installed on this Mac."
+            )
+        }
+        if remote.words.isEmpty {
+            transcript.warnings.append(
+                "Nothing was heard in this Mac's audio. If a call was playing, check that Agenda is allowed "
+                + "in System Settings → Privacy & Security → Screen & System Audio Recording."
+            )
+        }
+        let markdown = MeetingMarkdown.render(transcript)
+        try MeetingCloudRecord.encoder()
+            .encode(MeetingCloudRecord.Payload(transcript: transcript, markdown: markdown))
+            .write(to: URL(fileURLWithPath: job.outputPath), options: .atomic)
+        let lag = echoLag.map { String(format: ", echo lag %.2f s", $0) } ?? ""
+        emit(MeetingHelperEvent(
+            kind: "done",
+            message: "\(transcript.wordCount) words, \(transcript.speakers.count) speaker(s), "
+                + "\(echoWords) echoed word(s) left out\(lag)"
+        ))
+    } catch {
+        fail(error.localizedDescription)
+    }
+}
+
 var arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else {
     fail("usage: agenda-meeting-helper status | process <job.json> | enroll <clip> <name> <out.json>", code: 2)
@@ -106,6 +202,14 @@ case "process":
         emit(MeetingHelperEvent(kind: "progress", stage: stage.rawValue, fraction: fraction))
     }
     let artifactsURL = URL(fileURLWithPath: job.artifactsPath)
+    // A call: this Mac's own audio was recorded beside the microphone.
+    if let systemPath = job.systemAudioPath, FileManager.default.fileExists(atPath: systemPath) {
+        await processCall(
+            job: job, request: request, systemURL: URL(fileURLWithPath: systemPath),
+            artifactsURL: artifactsURL, progress: progress
+        )
+        break
+    }
     do {
         var artifacts: MeetingProcessingArtifacts
         if job.reuseArtifacts,

@@ -45,6 +45,10 @@ let package = Package(
             name: "agenda-meeting-helper",
             dependencies: ["AgendaMeetingPipeline", "AgendaMeetingCore"]
         ),
+        .testTarget(
+            name: "AgendaMeetingPipelineTests",
+            dependencies: ["AgendaMeetingPipeline", "AgendaMeetingCore"]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )
