@@ -24,5 +24,7 @@
 	<string>Scan the code on another person's iPhone to join their shared meeting.</string>
 	<key>AgendaCloudKitEnvironment</key>
 	<string>$(AGENDA_CLOUDKIT_ENVIRONMENT)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>

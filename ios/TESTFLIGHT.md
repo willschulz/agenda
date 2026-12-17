@@ -61,6 +61,9 @@ roles, or certificate creation can still hold up availability.
 - **Feedback email:** use the App Store Connect account contact.
 - **Export compliance:** no custom or non-exempt encryption; networking uses
   Apple's CloudKit/HTTPS stack.
+  `Info.plist` sets `ITSAppUsesNonExemptEncryption` to false so each upload
+  skips the compliance question; revisit it if a non-Apple crypto library is
+  ever bundled (today only CryptoKit and Network.framework TLS are used).
 - **Sign-in:** no Agenda sign-in. The tester must be signed into iCloud.
 - **Privacy:** CloudKit private database only. No cross-user sharing, tracking,
   analytics, or developer collection.
