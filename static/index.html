@@ -1206,6 +1206,12 @@
   .meeting-hint { color: var(--text-faint); font-size: 12px; margin-top: 6px; }
   .meeting-review-hint { margin-top: 16px; font-size: 12px; color: var(--text-muted); background: var(--bg-row); border: 1px solid var(--border-soft); border-radius: 6px; padding: 8px 10px; line-height: 1.5; }
   .meeting-review-hint code { font-size: 11px; }
+  /* Sensitive meetings (Labs): neutral, quiet, and unlike the other marks. */
+  .meeting-sensitive {
+    font-size: 11px; font-weight: 600; color: var(--text-muted); background: var(--bg-row);
+    border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; letter-spacing: .02em;
+  }
+  .meeting-row-title .meeting-sensitive { font-size: 10px; font-weight: 600; }
   .meeting-video { margin-top: 8px; font-size: 12px; color: var(--text-muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
   .meeting-link { border: none; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--link); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
   .meeting-link:hover { color: var(--link-hover); }
@@ -4425,7 +4431,22 @@ function renderMeetingModal(m) {
     '", or run ',
     el('code', {}, ['/mcp__agenda__meeting_review']),
     '. You answer its questions first; then it records decisions, lab notes and todos.',
+    m.sensitive ? el('div', {}, ['Marked sensitive: Agenda tells the agent to keep the review on your board (no summary page, nothing shared). The agent still reads the transcript, so it reaches that agent\'s AI provider like any conversation.']) : null,
   ]);
+  // Sensitive meetings (Labs switch): mark or unmark; nothing is deleted.
+  const sensitiveOn = agendaFeature('sensitive_meetings') && 'sensitive' in m;
+  const sensitiveToggle = sensitiveOn ? el('button', {
+    type: 'button', class: 'meeting-link',
+    title: m.sensitive ? 'Let agents treat this meeting like any other' : 'Keep reviews of this meeting on your own board',
+    onclick: async () => {
+      try { await api('PUT', `/api/meetings/${m.id}/sensitive`, { sensitive: !m.sensitive }); }
+      catch (err) { toast(err.message); return; }
+      toast(m.sensitive ? 'No longer sensitive' : 'Marked sensitive');
+      refreshMeetingModal();
+      if (document.getElementById('meetings-modal').open) renderMeetingsList();
+      renderProjectMeetings();
+    },
+  }, [m.sensitive ? 'Unmark sensitive' : 'Mark sensitive']) : null;
 
   const fixes = m.corrections_applied || [];
   let transcript = null;
@@ -4539,7 +4560,11 @@ function renderMeetingModal(m) {
   }, ['Shred recording now…']);
 
   body.replaceChildren(...[
-    el('div', { class: 'meeting-meta' }, [meta, reviewed ? el('span', { class: 'meeting-reviewed' }, ['Reviewed']) : null, shredNow]),
+    el('div', { class: 'meeting-meta' }, [
+      meta, reviewed ? el('span', { class: 'meeting-reviewed' }, ['Reviewed']) : null,
+      m.sensitive ? el('span', { class: 'meeting-sensitive', title: 'Its review stays on your board' }, ['Sensitive']) : null,
+      sensitiveToggle, shredNow,
+    ]),
     shredLine,
     overlapLine,
     videoLine,
@@ -4631,6 +4656,7 @@ function _meetingRow(m) {
       el('span', { class: 'meeting-row-title' }, [
         m.review_status === 'reviewed' ? null : el('span', { class: 'meeting-new-dot', title: 'Not reviewed yet' }),
         m.title,
+        m.sensitive ? el('span', { class: 'meeting-sensitive', title: 'Sensitive: its review stays on your board' }, ['Sensitive']) : null,
       ]),
       el('span', { class: 'meeting-row-meta' }, [
         [_meetingWhen(m), people, m.shredded_at ? 'recording shredded' : null].filter(Boolean).join(' · '),

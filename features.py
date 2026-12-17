@@ -59,7 +59,20 @@ class Feature:
 # ---------------------------------------------------------------------------
 # The registry. Add new switches here (see the module docstring).
 # ---------------------------------------------------------------------------
-FEATURES: tuple[Feature, ...] = ()
+FEATURES: tuple[Feature, ...] = (
+    Feature(
+        key="sensitive_meetings",
+        label="Sensitive meetings",
+        summary="Lets you mark a meeting sensitive, so an agent reviewing it keeps "
+                "everything on your own board: no summary page, nothing shared.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="sensitive_meetings.md",
+        contributors=("Agenda maintainers",),
+    ),
+)
 
 
 def registry() -> tuple[Feature, ...]:

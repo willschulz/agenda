@@ -3824,6 +3824,27 @@ async def restore_meeting(meeting_id: int):
     return {"ok": True}
 
 
+class MeetingSensitive(BaseModel):
+    sensitive: bool
+
+
+@app.put("/api/meetings/{meeting_id}/sensitive")
+async def set_meeting_sensitive(meeting_id: int, payload: MeetingSensitive):
+    """Mark a meeting sensitive, or unmark it (Labs switch
+    sensitive_meetings). Applies to every recording of the same meeting.
+    Only the mark changes; nothing is deleted."""
+    conn = db.get_conn()
+    if not meeting_store.sensitive_enabled(conn):
+        raise HTTPException(
+            status_code=409,
+            detail="Sensitive meetings is off: turn it on in Settings under Labs first",
+        )
+    _meeting_or_404(conn, meeting_id, full=False)
+    meeting_store.set_sensitive(conn, meeting_id, payload.sensitive)
+    _notify_change()
+    return meeting_store.get(conn, meeting_id, full=False)
+
+
 @app.get("/api/meeting-trash")
 async def meeting_trash():
     """Meetings in Agenda's trash, with when each is removed for good."""

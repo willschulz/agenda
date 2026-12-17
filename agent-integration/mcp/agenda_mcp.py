@@ -235,6 +235,39 @@ non-standard phrase that has no good plain substitute.
    anything else, to attendees on the user's behalf.
 """
 
+# A meeting the user marked sensitive (Labs switch sensitive_meetings):
+# the review stays on their own board. Replaces step 7 above and is put in
+# front of the steps, so it is read first.
+SENSITIVE_REVIEW_RULES = """This meeting is marked SENSITIVE. Keep the whole review on the user's own
+Agenda board:
+- No summary page, artifact, document or other published or shareable
+  copy, and no share links. Skip step 7 entirely; don't offer it.
+- Put nothing from the meeting into other tools or services: no web
+  searches, connectors, email, chat, calendars, tickets or relays. The
+  only writes are the Agenda tools in step 5 (review, notes, todos, tags).
+- Sub-agents in step 6 get only the facts their task needs, follow these
+  same rules, and are told the meeting is sensitive.
+- Never send anything to attendees or anyone else.
+Tell the user at the start of your reply that the meeting is marked
+sensitive and the review stays on their board. Be accurate if asked: this
+review still runs through you, so the transcript reaches your model
+provider as any conversation does; the mark limits what happens next.
+"""
+
+SENSITIVE_STEP_7 = """7. No summary page: this meeting is marked sensitive. If the user asks for
+   one, remind them it is marked sensitive and that they can unmark it in
+   Agenda (the meeting's dialog) first if they really want one.
+"""
+
+
+def _sensitive_workflow(workflow: str) -> str:
+    """The review steps for a sensitive meeting: the rules first, and
+    step 7 (the shareable page) replaced."""
+    cut = workflow.find("7. Optional: offer a shareable summary page")
+    if cut != -1:
+        workflow = workflow[:cut] + SENSITIVE_STEP_7
+    return SENSITIVE_REVIEW_RULES + "\n" + workflow
+
 
 class AgendaError(Exception):
     """A failure to report back to the agent as a tool error."""
@@ -806,6 +839,12 @@ class Agenda:
         for key in ("decisions", "action_items", "ideas", "open_questions"):
             if m.get(key):
                 out[key] = m[key]
+        if m.get("sensitive"):
+            # Only present while the Labs switch is on and the user marked it.
+            out["sensitive"] = (
+                "marked sensitive by the user: keep everything from this meeting on their "
+                "own Agenda board; no summary pages, publishing, share links or other tools"
+            )
         return out
 
     def meeting_shred_trial(self) -> Any:
@@ -990,9 +1029,12 @@ class Agenda:
                 }
             meeting_id = pending[0]["id"]
         m = self.client.get(f"/api/meetings/{meeting_id}")
+        workflow = MEETING_REVIEW_WORKFLOW.replace("{meeting_id}", str(meeting_id))
+        if m.get("sensitive"):
+            workflow = _sensitive_workflow(workflow)
         return {
             "meeting": self._meeting_brief(m),
-            "workflow": MEETING_REVIEW_WORKFLOW.replace("{meeting_id}", str(meeting_id)),
+            "workflow": workflow,
         }
 
 
