@@ -45,6 +45,7 @@ import meeting_crypto_trial
 import meeting_drop
 import meeting_shred
 import meeting_store
+import meeting_unfiled
 import sync_recovery
 import sync_tombstones
 import todo_structure
@@ -3162,6 +3163,11 @@ async def import_meeting(payload: MeetingImport):
         meeting_shred.cloud_restrip(conn, payload.meeting_id)
         return {"folder": "", "files": [], "created": False, "skipped": True, "shredded": True,
                 "meeting_id": shredded, "project_id": None}
+    if payload.source == "mac" and meeting_unfiled.was_shredded(conn, payload.meeting_id):
+        # Shredded while it was an unfiled recording: a recorder that still
+        # had it in memory mustn't file it after all.
+        return {"folder": "", "files": [], "created": False, "skipped": True, "shredded": True,
+                "meeting_id": None, "project_id": None}
     root = meetings.default_base()
     try:
         result = meetings.file_meeting(
@@ -3821,10 +3827,16 @@ def purge_trashed_meetings(now: Optional[datetime] = None) -> int:
             removed += 1
             continue
         folder = Path(item["folder"] or "")
+        raw = meeting_shred.raw_content(conn, item["id"], **_shred_paths())
         try:
             inside = folder.is_dir() and folder.resolve().is_relative_to(base) and folder.resolve() != base
             if inside:
                 _move_to_trash(folder)
+            # The recorder's working folders go with it, so nothing of the
+            # meeting is left behind in Agenda once its row is gone.
+            for working in raw.recording_folders if raw is not None else []:
+                if working.is_dir():
+                    _move_to_trash(working)
         except OSError as exc:
             log.warning("meeting M%s: could not move its folder to the Trash: %s", item["id"], exc)
             continue
@@ -3861,6 +3873,10 @@ def shred_due_meetings(now: Optional[datetime] = None) -> list[int]:
     done = meeting_shred.run_due(conn, now=now, log=log, **_shred_paths())
     if done:
         log.info("shredded the raw content of %d meeting(s): %s", len(done), done)
+        _notify_change()
+    unfiled = meeting_unfiled.run_due(conn, _shred_paths()["recordings_dir"], now=now, log=log)
+    if unfiled:
+        log.info("shredded %d recording(s) that were never filed", len(unfiled))
         _notify_change()
     return done
 
@@ -3926,7 +3942,80 @@ async def meeting_shred_preview(enabled: Optional[bool] = None, days_after_revie
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     items = [i for i in meeting_shred.plan(conn, policy=policy) if not (i["trashed"] and i["status"] == "shredded")]
-    return {"settings": policy, "meetings": items}
+    unfiled = meeting_unfiled.plan(conn, _shred_paths()["recordings_dir"], policy=policy)
+    return {"settings": policy, "meetings": items, "unfiled": unfiled}
+
+
+# --- Recordings that never became a meeting (meeting_unfiled.py) -------------
+
+def _unfiled_or_error(call, *args, **kwargs):
+    try:
+        return call(*args, **kwargs)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="no unfiled recording by that name")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except meeting_shred.ShredError as exc:
+        raise HTTPException(status_code=507, detail=str(exc))
+
+
+@app.get("/api/unfiled-recordings")
+async def unfiled_recordings():
+    """Recordings made on this Mac that never became a meeting (failed,
+    interrupted, left behind), with when each is shredded."""
+    conn = db.get_conn()
+    policy = meeting_shred.settings(conn)
+    items = await asyncio.to_thread(meeting_unfiled.plan, conn, _shred_paths()["recordings_dir"])
+    return {
+        "recordings": items,
+        "keep_days": meeting_unfiled.keep_days(policy),
+        "auto_shred": policy["enabled"] or not meeting_unfiled.AUTO_SHRED_ONLY_WHILE_SHREDDING_ON,
+        "shredded": meeting_unfiled.shredded(conn, limit=20),
+    }
+
+
+@app.post("/api/unfiled-recordings/{name}/retry")
+async def retry_unfiled_recording(name: str):
+    """Transcribe it again: the Mac recorder picks it up."""
+    conn = db.get_conn()
+    _unfiled_or_error(meeting_unfiled.retry, conn, _shred_paths()["recordings_dir"], name)
+    _notify_change()
+    return {"ok": True}
+
+
+@app.post("/api/unfiled-recordings/{name}/file")
+async def file_unfiled_recording(name: str):
+    """File it as a meeting without a transcript (audio only). It then
+    belongs to that meeting: shredded, trashed and backed up with it."""
+    conn = db.get_conn()
+    recordings_dir = _shred_paths()["recordings_dir"]
+    request = _unfiled_or_error(meeting_unfiled.filing_request, conn, recordings_dir, name)
+    result = await import_meeting(MeetingImport(source="mac", **request))
+    if result.get("shredded"):
+        raise HTTPException(status_code=409, detail="this recording was shredded")
+    await asyncio.to_thread(
+        meeting_unfiled.mark_filed, recordings_dir, name,
+        folder=result.get("folder") or "", meeting_id=result.get("meeting_id"), revision=request["revision"],
+    )
+    _notify_change()
+    return result
+
+
+class UnfiledShredNow(BaseModel):
+    confirm: bool = False
+
+
+@app.post("/api/unfiled-recordings/{name}/shred")
+async def shred_unfiled_recording(name: str, payload: UnfiledShredNow):
+    """Delete an unfiled recording for good (asks for confirm: true)."""
+    if not payload.confirm:
+        raise HTTPException(status_code=422, detail="shredding can't be undone: send confirm: true")
+    conn = db.get_conn()
+    out = await asyncio.to_thread(
+        _unfiled_or_error, meeting_unfiled.shred, conn, _shred_paths()["recordings_dir"], name,
+    )
+    _notify_change()
+    return out
 
 
 class MeetingShredNow(BaseModel):

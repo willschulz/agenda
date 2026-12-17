@@ -24,6 +24,7 @@ from typing import Iterator
 import meeting_crypto_trial
 import meeting_shred
 import meeting_store
+import meeting_unfiled
 
 DB_PATH = Path(os.environ.get(
     "AGENDA_DB_PATH",
@@ -1091,6 +1092,7 @@ def init_schema() -> None:
     meeting_store.migrate(conn)
     meeting_shred.migrate(conn)
     meeting_crypto_trial.migrate(conn)
+    meeting_unfiled.migrate(conn)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 

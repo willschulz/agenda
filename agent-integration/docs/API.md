@@ -21,7 +21,8 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `POST` | `/api/meetings/<id>/restore` | Take a meeting back out of the trash |
 | `GET` | `/api/meeting-trash` | Meetings in the trash, each with `days_left` and `removed_after` |
 | `GET` / `PATCH` | `/api/meeting-shred/settings` | Shredding of raw meeting content: `enabled`, `days_after_review` (unreviewed meetings go `max(30, days_after_review)` days after they took place) |
-| `GET` | `/api/meeting-shred/preview` | Dry run: every meeting with `status` and the `shred_on` date, under the current settings or the `enabled` / `days_after_review` given |
+| `GET` | `/api/meeting-shred/preview` | Dry run: every meeting with `status` and the `shred_on` date, under the current settings or the `enabled` / `days_after_review` given; `unfiled` lists recordings that never became a meeting the same way |
+| `GET` | `/api/unfiled-recordings` | Recordings made on this Mac that never became a meeting (transcription failed, Agenda stopped mid-recording, left behind by a removed meeting), with `kind`, `status` and `shred_on`. While shredding is on they are shredded `max(30, days_after_review)` days after their last change. `POST /api/unfiled-recordings/{name}/retry` (transcribe again), `/file` (file as audio only), `/shred` with `{"confirm": true}` |
 | `POST` | `/api/meetings/<id>/shred` | Shred one meeting's raw recording and transcript now (`{"confirm": true}`); the review stays. Can't be undone |
 | `GET` / `PATCH` | `/api/meeting-shred/trial` | Crypto-shredding trial: report (`verdict`, meetings, devices, `would_be_losses`, `coverage_gaps`, `switch_bar`); `PATCH {"enabled": true}` switches it on. `/trial/work`, `/trial/member` and `/trial/report` are for the Mac app's shadow worker |
 | `DELETE` | `/api/meetings/<id>` | Remove a meeting from Agenda now (its files stay on disk) |

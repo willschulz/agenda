@@ -376,6 +376,24 @@ def _secure_write(conn: sqlite3.Connection, statements: Iterable[tuple[str, tupl
             pass
 
 
+def remove_path(path: Path) -> None:
+    """Delete a folder (or one file) of raw content for good: not to the
+    Trash. The one place shredding removes files, for meetings and for
+    recordings that never became one (``meeting_unfiled``). Raises
+    ShredError if anything is left."""
+    if path.is_symlink():
+        raise ShredError(f"refusing to follow a link: {path}")
+    if not path.exists():
+        return
+    try:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except OSError as exc:
+        raise ShredError(f"could not delete {path}: {exc}") from exc
+
+
 def shred(
     conn: sqlite3.Connection,
     meeting_id: int,
@@ -409,12 +427,7 @@ def shred(
         except Exception:  # noqa: BLE001 - a hook may never stop a shred
             logging.getLogger(__name__).exception("meeting M%s: before-shred hook failed", meeting_id)
     for folder in ([raw.folder] if raw.folder is not None else []) + raw.recording_folders:
-        if not folder.exists():
-            continue
-        try:
-            shutil.rmtree(folder)
-        except OSError as exc:
-            raise ShredError(f"could not delete {folder}: {exc}") from exc
+        remove_path(folder)
     policy = settings(conn)
     tombstone = {
         "shredded_at": _iso(now),

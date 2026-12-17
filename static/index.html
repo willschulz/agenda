@@ -1124,6 +1124,16 @@
     font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-faint);
   }
   .meeting-trash-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; opacity: .75; }
+  /* Recordings that never became a meeting: above the meetings, until
+     they are retried, filed or shredded. */
+  .meeting-unfiled-head {
+    padding: 8px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em;
+    text-transform: uppercase; color: var(--text-faint);
+  }
+  .meeting-unfiled-head span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .meeting-unfiled-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; flex-wrap: wrap; }
+  .meeting-unfiled-actions { display: flex; gap: 6px; flex: none; }
+  .meeting-unfiled-end { border-bottom: 1px solid var(--border); margin: 6px 0 4px; list-style: none; }
   .meetings-shred { padding: 2px 20px 6px; font-size: 12px; color: var(--text-muted); }
   .meetings-shred-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
   .meetings-shred-form { display: grid; gap: 8px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
@@ -4360,6 +4370,56 @@ function _meetingRow(m) {
 }
 
 let _meetingsSearchTimer = null;
+// Recordings made on this Mac that never became a meeting (transcription
+// failed, Agenda stopped mid-recording, a meeting removed but its files
+// left): listed above the meetings with Retry, File anyway and Shred, and
+// shredded on the date shown while meeting shredding is on.
+function _unfiledRows(data) {
+  if (!data || !data.recordings.length) return [];
+  const fmt = d => new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const inApp = !!window.webkit?.messageHandlers?.agendaRecordMeeting;
+  const after = async (message) => {
+    // The Mac recorder re-reads its recordings (a retry starts at once).
+    try { window.webkit?.messageHandlers?.agendaRecordMeeting?.postMessage('recordings'); } catch {}
+    toast(message);
+    renderMeetingsList();
+  };
+  const act = (r, what, label, cls) => el('button', { type: 'button', class: `btn-sm${cls ? ` ${cls}` : ''}`, onclick: async () => {
+    const path = `/api/unfiled-recordings/${encodeURIComponent(r.name)}/${what}`;
+    if (what === 'shred') {
+      if (!confirm(`Shred “${r.title}” now? Its audio and anything transcribed from it are deleted for good. This can't be undone.`)) return;
+      try { await api('POST', path, { confirm: true }); } catch (err) { toast(err.message); return; }
+      return after(`Shredded “${r.title}”`);
+    }
+    try { await api('POST', path); } catch (err) { toast(err.message); return; }
+    after(what === 'retry' ? `Transcribing “${r.title}” again` : `Filed “${r.title}” without a transcript`);
+  } }, [label]);
+  const head = data.auto_shred
+    ? `Shredded ${data.keep_days} days after their last change unless filed`
+    : 'Kept until you file or shred them';
+  return [
+    el('li', { class: 'meeting-unfiled-head' }, ['Not filed · ', el('span', {}, [head])]),
+    ...data.recordings.map(r => el('li', { class: 'meeting-unfiled-row' }, [
+      el('span', { class: 'meeting-trash-text' }, [
+        el('span', { class: 'meeting-row-title' }, [r.title]),
+        el('span', { class: 'meeting-row-meta' }, [
+          [_meetingWhen(r), _meetingLength(r), r.problem || r.reason_label].filter(Boolean).join(' · '),
+        ]),
+        el('span', { class: 'meeting-row-tags' }, [
+          r.status === 'off' ? 'Kept until you shred it'
+            : r.status === 'due' ? 'To be shredded at the next check' : `To be shredded ${fmt(r.shred_on)}`,
+        ]),
+      ]),
+      el('span', { class: 'meeting-unfiled-actions' }, [
+        r.can_retry && inApp ? act(r, 'retry', 'Retry') : null,
+        r.can_file ? act(r, 'file', 'File anyway') : null,
+        act(r, 'shred', 'Shred…', 'btn-danger'),
+      ]),
+    ])),
+    el('li', { class: 'meeting-unfiled-end', 'aria-hidden': 'true' }),
+  ];
+}
+
 async function renderMeetingsList() {
   const q = document.getElementById('meetings-search').value.trim();
   const pid = document.getElementById('meetings-project').value;
@@ -4369,7 +4429,11 @@ async function renderMeetingsList() {
   const list = document.getElementById('meetings-list');
   let data;
   try { data = await api('GET', `/api/meetings?${params}`); } catch (err) { toast(err.message); return; }
-  list.replaceChildren(...(data.meetings.length
+  let unfiled = null;
+  if (!q && !pid) {
+    try { unfiled = await api('GET', '/api/unfiled-recordings'); } catch {}
+  }
+  list.replaceChildren(..._unfiledRows(unfiled), ...(data.meetings.length
     ? data.meetings.map(_meetingRow)
     : [el('li', { class: 'meeting-empty' }, [q || pid
         ? 'No meetings match.'
@@ -4499,10 +4563,14 @@ async function renderMeetingShred(expanded = false) {
     note.textContent = on.checked
       ? `Unreviewed meetings go ${Math.max(cur.unreviewed_min_days, n)} days after they took place. Nothing is shredded in the first ${cur.grace_hours} hours after turning this on.`
       : 'Off: nothing is shredded. With it on, these dates would apply:';
+    const unfiled = (p.unfiled || []).map(i => el('li', {}, [
+      el('span', {}, [`${i.title} (not filed)`]),
+      el('span', {}, [i.status === 'due' ? 'next check' : fmt(i.shred_on)]),
+    ]));
     preview.replaceChildren(...(pending.length ? pending.map(i => el('li', {}, [
       el('span', {}, [`M${i.meeting_id} ${i.title}`]),
       el('span', {}, [`${i.status === 'due' ? 'next check' : fmt(i.shred_on)}${i.reason === 'unreviewed' ? ' (not reviewed)' : ''}`]),
-    ])) : [el('li', {}, ['No meetings to shred.'])]));
+    ])) : (unfiled.length ? [] : [el('li', {}, ['No meetings to shred.'])])), ...unfiled);
   }
   on.addEventListener('change', refresh);
   days.addEventListener('input', refresh);

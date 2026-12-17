@@ -622,7 +622,9 @@ extension Notification.Name {
 /// `window.webkit.messageHandlers.agendaRecordMeeting`: {"open": rect}
 /// shows the recorder under the button at `rect`; "state" (sent when the
 /// page loads) re-sends whether a recording is running and whether one
-/// elsewhere can be joined, so the button shows both after a reload too.
+/// elsewhere can be joined, so the button shows both after a reload too;
+/// "recordings" (sent by the meetings list) re-reads the recorder's
+/// recordings from disk.
 final class RecordMeetingBridge: NSObject, WKScriptMessageHandler {
     static let name = "agendaRecordMeeting"
 
@@ -636,8 +638,14 @@ final class RecordMeetingBridge: NSObject, WKScriptMessageHandler {
                 MeetingRecorderPopover.shared.toggle(from: webView, rect: rect)
                 return
             }
-            guard (body as? String) == "state" else { return }
             let controller = MeetingRecorderController.shared
+            if (body as? String) == "recordings" {
+                // The meetings list retried, filed or shredded an unfiled
+                // recording.
+                controller.reloadFromDisk()
+                return
+            }
+            guard (body as? String) == "state" else { return }
             let on = controller.recorderState != .idle
             _ = try? await message.webView?.evaluateJavaScript("window.agendaSetRecording && window.agendaSetRecording(\(on))")
             let name = controller.joinable.first.map { "\"\($0.deviceName.replacingOccurrences(of: "\"", with: ""))\"" } ?? "null"

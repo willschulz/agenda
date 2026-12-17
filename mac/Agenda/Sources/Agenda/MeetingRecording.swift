@@ -90,14 +90,17 @@ enum MacRecordingStore {
     static var profileURL: URL { root.appendingPathComponent("voice-profile.json") }
 
     static func save(_ recording: MacRecording) {
-        // A filed recording whose folder is gone was shredded by Agenda:
-        // don't bring the folder back.
-        if recording.state == .filed,
-           !FileManager.default.fileExists(atPath: root.appendingPathComponent(recording.id, isDirectory: true).path) {
-            return
-        }
+        // A recording whose folder is gone was shredded by Agenda (with its
+        // meeting, or unfiled): don't bring the folder back. A new
+        // recording's folder exists once the microphone starts writing.
+        if !exists(recording.id) { return }
         guard let data = try? MeetingCloudRecord.encoder().encode(recording) else { return }
         try? data.write(to: metaURL(recording.id), options: .atomic)
+    }
+
+    /// Whether the recording's folder is still there (without making it).
+    static func exists(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(id, isDirectory: true).path)
     }
 
     static func loadAll() -> [MacRecording] {

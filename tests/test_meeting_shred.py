@@ -188,7 +188,10 @@ class MeetingShredTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(main.purge_trashed_meetings(now=later), 1)
         self.assertFalse(folder.exists())
         self.assertTrue((self.root / "Trash" / folder.name / "audio.m4a").exists())
-        self.assertTrue(recording.exists())  # the recorder's working folder is left alone
+        # The recorder's working folder goes to the Trash with it, so nothing
+        # of the meeting stays behind in Agenda without a row.
+        self.assertFalse(recording.exists())
+        self.assertTrue((self.root / "Trash" / recording.name).is_dir())
         self.assertIsNone(meeting_store.get(self.conn, mid))  # removed, no tombstone
         self.assertEqual(meeting_shred.cloud_pending(self.conn), [])  # iCloud copy untouched
 

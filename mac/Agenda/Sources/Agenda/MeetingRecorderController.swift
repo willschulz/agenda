@@ -149,6 +149,8 @@ final class MeetingRecorderController: ObservableObject {
         // Also catches meetings filed another way (a dropped Zoom folder).
         reviewTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
             Task { @MainActor in
+                // Retried, filed or shredded from the meetings list.
+                self?.reloadFromDisk()
                 // A dropped recording with no transcript gets one.
                 self?.combines.check()
                 await self?.refreshReviews()
@@ -408,6 +410,11 @@ final class MeetingRecorderController: ObservableObject {
     // MARK: Processing and filing
 
     func retry(_ id: String) {
+        guard MacRecordingStore.exists(id) else {
+            // Shredded from the meetings list meanwhile.
+            reloadFromDisk()
+            return
+        }
         guard var recording = recordings.first(where: { $0.id == id }) else { return }
         recording.state = .recorded
         recording.problem = nil
@@ -418,6 +425,24 @@ final class MeetingRecorderController: ObservableObject {
     func revealInFinder(_ recording: MacRecording) {
         let url = recording.filedFolder.map { URL(fileURLWithPath: $0) } ?? MacRecordingStore.folder(recording.id)
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    /// Takes in what the meetings list changed on disk: a recording it
+    /// queued again (Retry), filed without a transcript (File anyway) or
+    /// shredded (its folder is gone). The running recording and one being
+    /// transcribed are left alone; the list never lets those be touched.
+    func reloadFromDisk() {
+        let disk = MacRecordingStore.loadAll()
+        let onDisk = Dictionary(disk.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var updated = recordings.compactMap { recording -> MacRecording? in
+            if recording.id == current?.id || progress[recording.id] != nil { return recording }
+            return onDisk[recording.id]
+        }
+        let known = Set(updated.map(\.id))
+        updated += disk.filter { !known.contains($0.id) }
+        updated.sort { $0.startedAt > $1.startedAt }
+        if updated != recordings { recordings = updated }
+        startQueue()
     }
 
     private func startQueue() {
