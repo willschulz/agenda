@@ -70,6 +70,31 @@ if [[ "$build" == 1 ]]; then
     "$SCRIPT_DIR/scripts/build-meeting-helper.sh"
 fi
 
+# --- assemble, sign and verify in a staging folder ---
+# Never build into ~/Applications/Agenda.app in place. Agents (Claude Code's
+# statusLine, MCP servers) run the bundled Python from that path at any
+# moment; one that starts while the copy is half-written runs a broken
+# bundle, and on a notarized build Gatekeeper's first-launch scan then calls
+# the app "damaged" and kills it. So the new app is finished and verified
+# next door, on the same volume, and swapped in with two renames.
+STAGE="$HOME/Applications/.agenda-install"
+STAGE_APP="$STAGE/$APP_NAME.app"
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
+
+# assemble-app.sh is shared with the release pipeline.
+echo "==> Assembling $APP_NAME.app in $STAGE…"
+"$SCRIPT_DIR/scripts/assemble-app.sh" "$STAGE_APP"
+
+# --- ad-hoc sign ---
+# No --deep: Apple discourages it for signing because it cannot apply
+# per-binary entitlements, and the vendored Mach-O files already carry valid
+# ad-hoc linker signatures. --deep remains correct for *verification*.
+echo "==> Signing (ad-hoc)…"
+codesign --sign - --force "$STAGE_APP"
+codesign --verify --deep --strict "$STAGE_APP"
+"$SCRIPT_DIR/scripts/check-bundle-bytecode.sh" "$STAGE_APP"
+
 # --- stop running instance ---
 # "AgendaMac" is the pre-rename name; both would contend for port 8552.
 for name in "$BINARY_NAME" "AgendaMac"; do
@@ -99,17 +124,13 @@ if [[ -d "$LEGACY_APP" ]]; then
     rm -rf "$LEGACY_APP"
 fi
 
-# --- assemble bundle (shared with the release pipeline) ---
-echo "==> Assembling $APP_NAME.app in ~/Applications…"
-"$SCRIPT_DIR/scripts/assemble-app.sh" "$APP_DEST"
-
-# --- ad-hoc sign ---
-# No --deep: Apple discourages it for signing because it cannot apply
-# per-binary entitlements, and the vendored Mach-O files already carry valid
-# ad-hoc linker signatures. --deep remains correct for *verification*.
-echo "==> Signing (ad-hoc)…"
-codesign --sign - --force "$APP_DEST"
-codesign --verify --deep --strict "$APP_DEST"
+# --- swap it into place: one rename out, one rename in ---
+OLD="$STAGE/previous-$APP_NAME.app"
+if [[ -e "$APP_DEST" ]]; then
+    mv "$APP_DEST" "$OLD"
+fi
+mv "$STAGE_APP" "$APP_DEST"
+rm -rf "$STAGE"
 
 echo "==> Installed: $APP_DEST"
 echo "==> Launching…"

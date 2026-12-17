@@ -26,6 +26,15 @@ the public releases-only repository `willschulz/agenda-releases`.
 | Sparkle EdDSA private key | Login Keychain account `ed25519` |
 | Public update feed | `https://willschulz.github.io/agenda-releases/appcast.xml` |
 
+## Release cadence
+
+Agenda ships a release about every two weeks, whenever `main` has changes
+users would notice since the last one. Contributors' merged features reach
+people only through a release, so a long gap means nobody outside the
+repository gets them. Weeks with only internal changes (tests, tooling,
+docs) can skip. The maintainer starts each release; `package-release.sh`
+and `publish-release.sh` are never run on anyone else's behalf.
+
 ## One-time setup — Developer ID Application certificate
 
 The keychain currently holds only an **Apple Development** certificate. That is
@@ -207,6 +216,29 @@ gh release view "v$(/usr/libexec/PlistBuddy \
 The first Sparkle-bearing release requires one final manual install for users
 of 0.2.0. Later releases appear through **Agenda → Check for Updates…**.
 
+## Installing a build on a Mac where agents use Agenda
+
+Sparkle and a drag from the DMG are fine for most people. On a Mac where
+Claude Code's statusLine or an Agenda MCP server is set up, those run the
+bundled Python from `~/Applications/Agenda.app` at any moment, so never copy
+a new build into that path in place (`rm -rf` then `ditto`, or `cp -R`). Copy
+it next door, verify it there, and swap it in with two renames on the same
+volume. `install.sh` does this for development builds; for a release build:
+
+```bash
+STAGE="$HOME/Applications/.agenda-install"; rm -rf "$STAGE"; mkdir -p "$STAGE"
+ditto "<mounted DMG or dist/<out>/stage>/Agenda.app" "$STAGE/Agenda.app"
+codesign --verify --deep --strict "$STAGE/Agenda.app" \
+  && scripts/check-bundle-bytecode.sh "$STAGE/Agenda.app"
+# Quit Agenda, then:
+mv ~/Applications/Agenda.app "$STAGE/previous-Agenda.app"   # keep for rollback, or delete
+mv "$STAGE/Agenda.app" ~/Applications/Agenda.app
+open ~/Applications/Agenda.app
+```
+
+Don't run the bundled Python from a stage or `dist/` folder you will copy
+from: it is a check that writes into the bundle (see "damaged" below).
+
 ## Version bumping
 
 Two keys in `Sources/Agenda/Info.plist`, and they do different jobs:
@@ -276,6 +308,18 @@ scripts/check-bundle-bytecode.sh /path/to/Agenda.app
 
 A stage that fails this cannot be repaired in place: rebuild into a new
 `--output` folder.
+
+**"Agenda is damaged" right after installing, though the finished copy
+verifies.** An install race, not a bad build. If anything runs the bundled
+Python (the statusLine, an MCP server restarting) while the new app is still
+being copied into `~/Applications/Agenda.app`, Gatekeeper's first-launch scan
+sees a half-copied bundle (`syspolicyd` logs `-67054` with
+`SecCSResourceMissing` and a `BundleIntegrity` prompt) and kills every later
+process from that path, even after the copy completes. Install by staging and
+renaming, as in "Installing a build on a Mac where agents use Agenda" above.
+To recover, move the bad copy aside and install again that way; the DMG
+itself is fine to reuse. Development (`install.sh`, Apple Development) builds
+don't get this scan, which is why the race went unnoticed until 0.11.0.
 
 **Notarization rejected.** Get the reasons; the submission ID is in the script's
 output:

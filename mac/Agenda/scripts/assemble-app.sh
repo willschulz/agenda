@@ -70,6 +70,32 @@ cp "$AI_HELPER_SRC" "$DEST/Contents/Resources/bin/AgendaAIHelper"
 chmod 755 "$DEST/Contents/Resources/bin/AgendaAIHelper"
 cp "$MEETING_HELPER_SRC" "$DEST/Contents/Resources/bin/AgendaMeetingHelper"
 chmod 755 "$DEST/Contents/Resources/bin/AgendaMeetingHelper"
+
+# The Swift driver links in an absolute rpath into the build machine's
+# toolchain (/Applications/Xcode.app/…/usr/lib/swift-6.2/macosx, or the
+# Command Line Tools equivalent). Nothing loads through it: the Swift runtime
+# comes from /usr/lib/swift by absolute path and Sparkle through
+# @executable_path/../Frameworks. But a shipped binary that searches a
+# developer folder on someone else's Mac is the kind of thing XProtect flags,
+# so drop it from our copies. /usr/bin/install_name_tool on purpose: other
+# copies on PATH (conda's cctools port) leave the binary unsigned, and Apple's
+# re-applies the ad-hoc linker signature, which install.sh relies on for the
+# helpers.
+strip_toolchain_rpaths() {
+    local bin="$1" rp
+    while IFS= read -r rp; do
+        case "$rp" in
+            */Toolchains/*|/Applications/Xcode*|/Library/Developer/*)
+                /usr/bin/install_name_tool -delete_rpath "$rp" "$bin" ;;
+        esac
+    done < <(otool -l "$bin" | awk '$1 == "cmd" { rpath = ($2 == "LC_RPATH") } rpath && $1 == "path" { print $2 }')
+}
+for bin in "$DEST/Contents/MacOS/$BINARY_NAME" \
+           "$DEST/Contents/Resources/bin/AgendaAIHelper" \
+           "$DEST/Contents/Resources/bin/AgendaMeetingHelper"; do
+    strip_toolchain_rpaths "$bin"
+done
+
 cp "$PLIST_SRC" "$DEST/Contents/Info.plist"
 if [[ -f "$ICON_SRC" ]]; then
     cp "$ICON_SRC" "$DEST/Contents/Resources/AppIcon.icns"

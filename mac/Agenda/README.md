@@ -168,7 +168,7 @@ Agenda/
   Sources/AgendaLocalAI/              -- title contract + Foundation Models adapter
   Sources/AgendaAIHelper/             -- one-shot JSON stdin/stdout bridge for Python
   Tests/AgendaLocalAITests/           -- title contract and availability tests
-  install.sh                          -- build -> assemble ~/Applications/Agenda.app -> ad-hoc codesign -> launch
+  install.sh                          -- build -> assemble + ad-hoc codesign + verify in ~/Applications/.agenda-install -> rename into place -> launch
   scripts/assemble-app.sh             -- copies server, frameworks, and agent pack into the app bundle
   scripts/vendor-python.sh            -- pinned relocatable runtime + dependencies
   vendor/python/                      -- generated, gitignored
