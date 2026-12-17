@@ -235,8 +235,9 @@ process: ... have different Team IDs`.** This is library validation rejecting
 the bundled Python extensions. Diagnose it directly:
 
 ```bash
-cd dist/stage/Agenda.app/Contents/Resources/server
-../python/bin/python3 -c 'import uvicorn, fastapi, pydantic_core; print("ok")'
+# On a copy: never run the staged app's own Python (see "damaged" below).
+ditto dist/stage/Agenda.app /tmp/agenda-check/Agenda.app
+/tmp/agenda-check/Agenda.app/Contents/Resources/python/bin/python3 -I -c 'import uvicorn, fastapi, pydantic_core; print("ok")'
 ```
 
 Expected with a real signing identity: `ok`. **This failure is normal and
@@ -253,6 +254,28 @@ If it ever fails with a *real* Developer ID identity, then and only then add to
 <key>com.apple.security.cs.disable-library-validation</key>
 <true/>
 ```
+
+**"Agenda is damaged and can't be opened" on a notarized build that passes
+`spctl`, `stapler validate` and `codesign --verify`.** Something wrote into
+the bundle after it was copied, and Gatekeeper's first-launch check of the
+copy found a broken seal (`log show --predicate 'process == "syspolicyd"'`
+shows `-67054` with `SecCSResourceAdded`/`Altered`). The writer is the bundled
+Python: run from the copy by the statusLine bridge, the MCP server or a manual
+check, it rewrites any stale or missing `.pyc`, and the first few
+(`encodings`, `linecache`) even under `-B`. 0.11.0 build 21 shipped that way,
+because `cp -R` in assembly had made every vendored `.pyc` stale.
+`assemble-app.sh` now precompiles all bundled sources to unchecked-hash
+`.pyc`, `scripts/check-bundle-bytecode.sh` fails the build if any is missing,
+and `package-release.sh` runs a fresh copy's Python and re-verifies that copy
+before it builds the DMG. To check an app by hand:
+
+```bash
+codesign --verify --deep --strict -vv /path/to/Agenda.app   # lists "file modified"
+scripts/check-bundle-bytecode.sh /path/to/Agenda.app
+```
+
+A stage that fails this cannot be repaired in place: rebuild into a new
+`--output` folder.
 
 **Notarization rejected.** Get the reasons; the submission ID is in the script's
 output:

@@ -271,6 +271,38 @@ else
     echo "==> Skipping notarization: $NOTARIZE_SKIP_REASON"
 fi
 
+# --- the bundle must stay sealed once its Python has run ------------------
+# A recipient's first launch is Gatekeeper's full check of a fresh copy, and
+# by then the statusLine bridge or the MCP server may already have run the
+# bundled Python. If that Python writes anything into the bundle (stale or
+# missing .pyc), the seal breaks and Gatekeeper reports "Agenda is damaged".
+# Build 21 of 0.11.0 shipped that way while every check above passed, so
+# reproduce it: copy the app the way an install does, run the copy's Python
+# without -B, and require the copy to still verify. Never run the staged
+# app's own Python for checks: a write would break the stage, and with it
+# the DMG built from it.
+echo "==> Checking that a fresh copy stays sealed after Python runs…"
+"$PKG_DIR/scripts/check-bundle-bytecode.sh" "$APP_PATH"
+FRESH_DIR="$(mktemp -d -t agenda-fresh-copy)"
+trap 'rm -f "$MACHO_LIST"; rm -rf "$FRESH_DIR"' EXIT
+ditto "$APP_PATH" "$FRESH_DIR/$APP_NAME.app"
+# Ad-hoc signatures have no Team ID, so library validation stops the
+# interpreter from loading its extensions (see RELEASE.md); the static
+# check above still covers that build.
+if (( ! ADHOC )); then
+    "$FRESH_DIR/$APP_NAME.app/Contents/Resources/python/bin/python3" -I -c \
+        'import encodings, linecache, json, sqlite3, ssl, asyncio, uvicorn, fastapi, pydantic_core'
+fi
+if ! codesign --verify --deep --strict "$FRESH_DIR/$APP_NAME.app"; then
+    echo "ERROR: running the bundled Python modified a fresh copy of the app." >&2
+    echo "       Gatekeeper would call this build damaged. See RELEASE.md." >&2
+    exit 1
+fi
+if (( NOTARIZE )); then
+    spctl -a -vv -t exec "$FRESH_DIR/$APP_NAME.app/Contents/Resources/python/bin/python3.13"
+fi
+rm -rf "$FRESH_DIR"
+
 # --- build the DMG --------------------------------------------------------
 echo "==> Building DMG…"
 DMG_ROOT="$OUTPUT_DIR/dmg-root"
