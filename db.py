@@ -57,7 +57,9 @@ ROW_LABEL_MAX = 60
 #   6: meetings: screen frames, video retention, transcript originals
 #   7: todos.brief (agent-written markdown pinned atop the todo dialog)
 #   8: sync_revision_fields (which fields each todo revision changed)
-SCHEMA_VERSION = 8
+#   9: feature_flags (switches registered in features.py). New switches
+#      store their values there, so they never need another bump.
+SCHEMA_VERSION = 9
 PRE_MIGRATION_RETENTION = 5
 
 SCHEMA_SQL = f"""
@@ -949,6 +951,18 @@ def _migrate_add_insight_tables(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _migrate_add_feature_flags(conn: sqlite3.Connection) -> None:
+    """Values of the switches registered in features.py, as JSON text.
+    One row per switch that has been changed from its default; rows are
+    never deleted, so turning a feature off keeps its data."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS feature_flags (
+          key    TEXT PRIMARY KEY,
+          value  TEXT NOT NULL
+        )
+    """)
+
+
 def get_settings() -> dict:
     """Return the single settings row as a dict."""
     row = get_conn().execute("SELECT * FROM settings WHERE id = 1").fetchone()
@@ -1088,6 +1102,7 @@ def init_schema() -> None:
     _migrate_add_points_enabled(conn)
     _migrate_add_board_sort(conn)
     _migrate_add_todo_touched(conn)
+    _migrate_add_feature_flags(conn)
     meeting_store.migrate(conn)
     meeting_shred.migrate(conn)
     meeting_crypto_trial.migrate(conn)

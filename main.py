@@ -39,6 +39,7 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 import board_order
 import claude_statusline_setup
 import db
+import features
 import insights as native_insights
 import meetings
 import meeting_crypto_trial
@@ -2438,6 +2439,43 @@ async def patch_settings(payload: SettingsUpdate):
     result = db.patch_settings(data)
     _notify_change()
     return result
+
+
+# ---------------------------------------------------------------------------
+# API: feature switches (features.py is the registry)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/features")
+async def get_features():
+    """Every registered switch with its current value. Device-scope switches
+    report their default: each browser keeps its own choice in localStorage."""
+    return {"features": features.list_features(db.get_conn())}
+
+
+@app.patch("/api/features")
+async def patch_features(request: Request):
+    """Set board-scope switches: {"key": value, ...}. Rejects unknown keys,
+    device-scope keys, and values the registry doesn't allow; writes nothing
+    unless every entry is valid."""
+    try:
+        payload = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="body must be JSON")
+    try:
+        result = features.set_features(db.get_conn(), payload)
+    except features.FeatureError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _notify_change()
+    return {"features": result}
+
+
+@app.get("/api/features/{key}/doc")
+async def get_feature_doc(key: str):
+    """The plain-language half of a switch's docs/features page (Learn more)."""
+    text = features.read_doc(key)
+    if text is None:
+        raise HTTPException(status_code=404, detail=f"no doc for feature {key!r}")
+    return {"key": key, "markdown": text}
 
 
 # ---------------------------------------------------------------------------

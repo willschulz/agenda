@@ -44,6 +44,9 @@ Use an eight-second timeout for reads so a closed app fails quickly.
 | `POST` | `/api/todos/<id>/uncomplete` | Reopen a todo |
 | `POST` | `/api/usage/events` | Submit AI usage (see [`USAGE_EVENTS.md`](USAGE_EVENTS.md)) |
 | `GET` | `/api/rows` | Read the board's rows (priority tiers), top to bottom |
+| `GET` | `/api/features` | Every feature switch: `key`, `label`, `summary`, `kind` (`bool`/`mode`), `modes`, `default`, `scope`, `stage`, `doc`, `contributors`, and the current `value` |
+| `PATCH` | `/api/features` | Set board-scope switches: `{"<key>": <value>, ...}`; unknown keys, device-scope keys, or invalid values are a 400 and nothing is written |
+| `GET` | `/api/features/<key>/doc` | The plain-language half of the switch's `docs/features/` page, as `markdown` |
 
 Todo placement fields:
 
@@ -70,6 +73,16 @@ Rows are user-defined. A project's `category` is a row `key` from
 `GET /api/rows` (or the `rows` list in `GET /api/projects`). Show users the
 row's `label`, never the key. Agents shouldn't rename, add, or delete rows;
 people do that in **Settings → Edit Rows**.
+
+## Feature switches
+
+Optional features are switches listed in `features.py`; Settings shows them
+under **Features**, and experimental ones under **Labs**. A `board`-scope
+switch is stored in the board's database (`value` is current). A
+`device`-scope switch is each device's own choice, kept in the browser's
+`localStorage` key `agenda.features`, so the API reports its `default` with
+`device_scoped: true` and refuses to set it. Change a user's switches only
+when they ask.
 
 ## Health check
 

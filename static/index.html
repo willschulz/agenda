@@ -448,6 +448,41 @@
     margin: 0;
     line-height: 1.5;
   }
+  /* Feature switches (features.py): Features and Labs groups, Learn more */
+  #setting-features[hidden], #setting-labs[hidden] { display: none; }
+  .feature-list { display: flex; flex-direction: column; gap: 14px; }
+  .feature-row { display: flex; flex-direction: column; gap: 4px; }
+  .feature-row .search-toggle-label { text-transform: none; font-weight: 400; }
+  .feature-row-title { font-size: 13px; color: var(--text); }
+  .feature-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+  .feature-learn {
+    background: none; border: none; padding: 0; font: inherit; font-size: 11px;
+    color: var(--accent); cursor: pointer; text-decoration: underline;
+  }
+  #feature-doc-modal {
+    border: none;
+    border-radius: var(--radius);
+    box-shadow: 0 8px 40px rgba(0,0,0,0.18);
+    padding: 0;
+    width: 520px;
+    max-width: calc(100vw - 32px);
+    max-height: 80vh;
+    margin: auto;
+    background: var(--bg-elevated);
+    color: var(--text);
+    overflow: hidden;
+  }
+  #feature-doc-modal[open] { display: flex; flex-direction: column; }
+  #feature-doc-modal::backdrop { background: rgba(0,0,0,0.35); }
+  .feature-doc-body {
+    overflow-y: auto; flex: 1 1 auto; min-height: 0;
+    padding: 12px 20px 20px; font-size: 13px; line-height: 1.55;
+  }
+  .feature-doc-body h1 { display: none; }  /* the dialog header already names it */
+  .feature-doc-body h2 { font-size: 13px; font-weight: 600; margin: 14px 0 4px; }
+  .feature-doc-body p, .feature-doc-body ul, .feature-doc-body ol { margin: 0 0 8px; }
+  .feature-doc-body ul, .feature-doc-body ol { padding-left: 20px; }
+  .feature-doc-body code { font-size: 12px; }
   /* Theme segment control */
   .theme-control {
     display: flex;
@@ -3335,6 +3370,19 @@
     <p class="settings-hint">Rename, add, reorder, or delete the board's rows (priority tiers).
       Deleting a row asks where its projects should go.</p>
   </div>
+  <!-- Filled from GET /api/features (features.py); each group hides when empty. -->
+  <div class="settings-group" style="margin-top:20px" id="setting-features" hidden>
+    <label>Features</label>
+    <p class="settings-hint">Optional features from Agenda's contributors. Turning one off
+      puts things back as they were and keeps anything it saved.</p>
+    <div class="feature-list" id="setting-features-list"></div>
+  </div>
+  <div class="settings-group" style="margin-top:20px" id="setting-labs" hidden>
+    <label>Labs</label>
+    <p class="settings-hint">Experiments, still being tried out. They may change or go away.
+      Turning one off puts things back as they were and keeps anything it saved.</p>
+    <div class="feature-list" id="setting-labs-list"></div>
+  </div>
   <div class="settings-group" style="margin-top:20px">
     <label>Order projects in each row</label>
     <div class="theme-control" id="setting-board-sort">
@@ -3390,6 +3438,14 @@
             aria-label="Close">&#x2715;</button>
   </div>
   <div class="cv-modal-body" id="cv-modal-body"></div>
+</dialog>
+
+<dialog id="feature-doc-modal" aria-labelledby="feature-doc-title">
+  <div class="cv-modal-header">
+    <h2 id="feature-doc-title">About this feature</h2>
+    <button id="feature-doc-close" class="btn-icon" type="button" aria-label="Close">&#x2715;</button>
+  </div>
+  <div class="feature-doc-body" id="feature-doc-body"></div>
 </dialog>
 
 <dialog id="usage-modal" aria-labelledby="usage-title">
@@ -3559,6 +3615,110 @@ let _serverSettings = { daily_goal: 10, vel_goal: 1, retire_hours: 24 };
 
 // Assigned by the settings-pane IIFE; called by reload() when server settings change.
 let _syncSettingsPaneInputs = null;
+
+// Feature switches registered in features.py, as GET /api/features returns
+// them. Populated by reload(). Read a switch with agendaFeature(key).
+let _features = [];
+const FEATURES_STORAGE_KEY = 'agenda.features';  // device-scope choices
+
+function _deviceFeatureValues() {
+  try { return JSON.parse(localStorage.getItem(FEATURES_STORAGE_KEY) || '{}') || {}; }
+  catch { return {}; }
+}
+
+function _featureValueOk(f, v) {
+  return f.kind === 'bool' ? typeof v === 'boolean' : (f.modes || []).includes(v);
+}
+
+/** A feature switch's effective value: the board's (DB) for board scope,
+ *  this browser's localStorage for device scope, else its default. Unknown
+ *  keys read as false, so code behind a switch stays off until it's registered. */
+function agendaFeature(key) {
+  const f = _features.find(x => x.key === key);
+  if (!f) return false;
+  if (f.device_scoped) {
+    const v = _deviceFeatureValues()[key];
+    return _featureValueOk(f, v) ? v : f.default;
+  }
+  return _featureValueOk(f, f.value) ? f.value : f.default;
+}
+
+async function setAgendaFeature(key, value) {
+  const f = _features.find(x => x.key === key);
+  if (!f || !_featureValueOk(f, value)) return;
+  if (f.device_scoped) {
+    const all = _deviceFeatureValues();
+    all[key] = value;
+    localStorage.setItem(FEATURES_STORAGE_KEY, JSON.stringify(all));
+    render();
+  } else {
+    const r = await api('PATCH', '/api/features', { [key]: value });
+    _features = r.features || _features;
+    await reload();
+  }
+  renderFeatureSettings();
+}
+
+function renderFeatureSettings() {
+  const groups = [
+    ['stable', document.getElementById('setting-features'), document.getElementById('setting-features-list')],
+    ['labs', document.getElementById('setting-labs'), document.getElementById('setting-labs-list')],
+  ];
+  for (const [stage, group, list] of groups) {
+    if (!group || !list) continue;
+    const items = _features.filter(f => f.stage === stage);
+    group.hidden = items.length === 0;
+    list.replaceChildren(...items.map(renderFeatureRow));
+  }
+}
+
+function renderFeatureRow(f) {
+  const value = agendaFeature(f.key);
+  const onError = err => { toast(`Couldn't change ${f.label}: ${err.message}`); renderFeatureSettings(); };
+  let control;
+  if (f.kind === 'bool') {
+    const box = el('input', { type: 'checkbox', id: `feature-${f.key}` });
+    box.checked = value === true;
+    box.addEventListener('change', () => setAgendaFeature(f.key, box.checked).catch(onError));
+    control = el('label', { class: 'search-toggle-label' }, [box, ' ' + f.label]);
+  } else {
+    const labels = f.mode_labels || f.modes;
+    const seg = el('div', { class: 'theme-control', role: 'group', 'aria-label': f.label },
+      f.modes.map((mode, i) => {
+        const b = el('button', { type: 'button', class: mode === value ? 'active' : null }, [labels[i] || mode]);
+        b.addEventListener('click', () => {
+          if (mode !== agendaFeature(f.key)) setAgendaFeature(f.key, mode).catch(onError);
+        });
+        return b;
+      }));
+    control = el('div', {}, [el('div', { class: 'feature-row-title' }, [f.label]), seg]);
+  }
+  const learn = el('button', { type: 'button', class: 'feature-learn' }, ['Learn more']);
+  learn.addEventListener('click', () => openFeatureDoc(f));
+  const facts = [];
+  if (f.contributors && f.contributors.length) facts.push('Contributed by ' + f.contributors.join(', '));
+  if (f.device_scoped) facts.push('this device only');
+  const meta = facts.length ? [el('span', {}, [facts.join(' · ')]), learn] : [learn];
+  return el('div', { class: 'feature-row', 'data-feature': f.key }, [
+    control,
+    el('p', { class: 'settings-hint' }, [f.summary]),
+    el('p', { class: 'settings-hint feature-meta' }, meta),
+  ]);
+}
+
+async function openFeatureDoc(f) {
+  const modal = document.getElementById('feature-doc-modal');
+  const body = document.getElementById('feature-doc-body');
+  document.getElementById('feature-doc-title').textContent = f.label;
+  body.textContent = 'Loading…';
+  if (!modal.open) modal.showModal();
+  try {
+    const doc = await api('GET', `/api/features/${encodeURIComponent(f.key)}/doc`);
+    renderSafeMarkdown(body, doc.markdown);
+  } catch {
+    body.textContent = f.summary;
+  }
+}
 
 function loadSettings() {
   let theme = 'auto';
@@ -8404,7 +8564,7 @@ let _reloadQueued = false;
 async function _reloadOnce() {
   setStatus('Loading…');
   try {
-    const [data, statsData, overridesData, settingsData, capabilitiesData, insightsData] = await Promise.all([
+    const [data, statsData, overridesData, settingsData, capabilitiesData, insightsData, featuresData] = await Promise.all([
       api('GET', '/api/projects?include_archived=true&todo_notes=summary'),
       api('GET', `/api/stats?${statsQueryString()}`).catch(() => ({ by_day: {}, accomplishments_by_day: {} })),
       api('GET', '/api/day-overrides').catch(() => ({ dates: [] })),
@@ -8417,6 +8577,7 @@ async function _reloadOnce() {
       })),
       api('GET', `/api/insights?mode=${encodeURIComponent(state.insights.mode)}`)
         .catch(() => ({ insights: [], provider: 'deterministic', needs_refresh: true })),
+      api('GET', '/api/features').catch(() => null),
     ]);
     applyRowDefinitions(data.rows);
     state.boardSort = data.board_sort === 'manual' ? 'manual' : 'activity';
@@ -8443,6 +8604,10 @@ async function _reloadOnce() {
     if (settingsData) {
       _serverSettings = settingsData;
       if (typeof _syncSettingsPaneInputs === 'function') _syncSettingsPaneInputs();
+    }
+    if (featuresData && Array.isArray(featuresData.features)) {
+      _features = featuresData.features;
+      renderFeatureSettings();
     }
     setStatus('');
     render();
@@ -9943,6 +10108,17 @@ setInterval(refreshUsageBadges, 15 * 60 * 1000);
   }
   document.getElementById('settings-btn')?.addEventListener('click', sync);
   sync();
+})();
+
+// ---- Settings: feature switches (renderFeatureSettings) ----------------------
+
+(function initFeatureSettings() {
+  const modal = document.getElementById('feature-doc-modal');
+  document.getElementById('feature-doc-close')?.addEventListener('click', () => modal.close());
+  modal?.addEventListener('click', e => { if (e.target === modal) modal.close(); });
+  // Escape closes the doc, not the Settings pane behind it.
+  modal?.addEventListener('keydown', e => { if (e.key === 'Escape') e.stopPropagation(); });
+  document.getElementById('settings-btn')?.addEventListener('click', renderFeatureSettings);
 })();
 
 // ---- Settings: MCP server setup for agent clients ---------------------------

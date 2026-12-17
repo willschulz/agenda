@@ -3,7 +3,8 @@
 
 ## The switch
 
-<!-- Which setting turns this on or off (or which new mode it adds), and its default.
+<!-- The switch's key in features.py, its default, its scope (board or device), and
+     labs or stable. Link its docs/features/<key>.md page.
      A bug fix with nothing to switch: say so. See CONTRIBUTING.md, "Every feature is a switch". -->
 
 ## Why?

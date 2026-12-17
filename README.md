@@ -257,6 +257,11 @@ board_rows (                       -- the user's rows ("priority tiers")
   position,                        -- top to bottom; top_of_mind is always 0
   created_at, updated_at
 )
+
+feature_flags (                    -- values of the switches in features.py
+  key TEXT PRIMARY KEY,            -- the switch's key; rows are never deleted
+  value TEXT                       -- JSON: true/false or a mode name
+)
 ```
 
 The full schema and migrations live in `db.py` (`SCHEMA_SQL` plus the

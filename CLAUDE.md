@@ -87,6 +87,7 @@ mac/Agenda/scripts/try-first-run.sh --keep   # relaunch, keeping its data
 | Anything you see on the board | `static/index.html` (one file of vanilla HTML/CSS/JS, no build step) |
 | The HTTP API | `main.py` |
 | Stored data | `db.py`: additive, idempotent migrations only |
+| A feature's on/off switch | `features.py` plus `docs/features/<key>.md` |
 | Board ordering / todo hierarchy | `board_order.py`, `todo_structure.py` |
 | The Mac app shell | `mac/Agenda/Sources/Agenda/` (SwiftUI) |
 | Agent setup files users install | `agent-integration/` (rules, docs, API reference) |
@@ -122,11 +123,25 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
   the default; never replace or remove it.
 - With the switch off, the app behaves exactly as before. Test that.
   Turning a feature off hides it and never deletes its data.
-- Copy the pattern of `points_enabled` (on/off) and `board_sort` (modes):
-  a `settings` column added by an additive migration with a
-  `SCHEMA_VERSION` bump, plus `get_settings`/`patch_settings` in `db.py`,
-  `SettingsUpdate` in `main.py`, and a control in the Settings pane of
-  `static/index.html`.
+- Register the switch in `features.py`, nowhere else. That one entry gives
+  it a row in Settings (under **Features**, or **Labs** while it's
+  experimental), storage, and `GET`/`PATCH /api/features`. No migration,
+  no `SCHEMA_VERSION` bump, no edits to `get_settings` or `SettingsUpdate`.
+  Read it with `agendaFeature('<key>')` in `static/index.html`, or
+  `features.effective_value(conn, '<key>')` on the server.
+- Choose its scope: `board` (one choice for the board on this Mac, stored
+  in its database) or `device` (each device chooses, stored in the
+  browser). New ideas start with `stage="labs"` and default off; the
+  maintainer moves them to `stable`.
+- Write its page: copy `docs/features/_template.md` to
+  `docs/features/<key>.md`. The top half is for people and appears behind
+  "Learn more" in Settings, so use plain words. The "Agent appendix" below
+  it lists files, data, invariants, and the off test.
+- Name the off test `test_<key>_off_unchanged`. `tests/test_features.py`
+  fails if a registered switch has no doc page or no such test.
+- Older settings (`points_enabled`, `board_sort`, ...) stay in the
+  `settings` table because the iPhone app syncs them. Don't move them,
+  and don't add new switches there.
 - If the user's request bundles several ideas, suggest one switch, and one
   PR, for each.
 - If the user already changed their installed app or a fork, don't port the

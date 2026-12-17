@@ -86,12 +86,40 @@ user can choose to turn on or off.
 - **Name the switch after what the user sees**, for example "Show
   calendar", not the name of a function in the code.
 
-Use the existing settings as your model. `points_enabled` is an on/off
-switch and `board_sort` has two modes. Each is a column in the `settings`
-table, added by an additive migration in `db.py` along with a
-`SCHEMA_VERSION` bump. Both appear in `get_settings()` and
-`patch_settings()`, in `SettingsUpdate` in `main.py`, and as a control in the
-Settings pane in `static/index.html`.
+### Where switches live
+
+Every switch is one entry in `features.py`, plus a short page about it in
+`docs/features/`. That's all it takes for the switch to appear in Settings
+with your name on it and a "Learn more" link to your page. New ideas
+appear under **Labs** at first; the maintainer moves the ones that settle
+in to **Features**.
+
+Your page has two halves. The top half is for people, in plain words: what
+the feature does, how to turn it on, and what happens when you turn it off.
+The bottom half, the "Agent appendix", is for agents and reviewers: the
+files it touches, what it stores, and the test that proves "off" changes
+nothing. Start from `docs/features/_template.md`.
+
+For agents, the rules in detail:
+
+- Add a `Feature(...)` to `FEATURES` in `features.py` with `key`
+  (snake_case, never renamed after release), `label`, `summary` (one
+  plain-language sentence), `kind` (`"bool"` or a tuple of modes),
+  `default`, `scope` (`"board"`: stored in the board's database;
+  `"device"`: stored per browser), `stage` (`"labs"` or `"stable"`), `doc`
+  (`<key>.md`), and `contributors`.
+- Read it with `agendaFeature('<key>')` in `static/index.html`, or
+  `features.effective_value(conn, '<key>')` on the server. The Settings
+  rows and `GET`/`PATCH /api/features` come from the registry, so don't add
+  controls or API fields by hand.
+- No migration or `SCHEMA_VERSION` bump is needed for the switch itself.
+  If the feature stores its own data, add that in `db.py` as an additive
+  migration, and keep it when the switch is off.
+- Add a test named `test_<key>_off_unchanged`. `tests/test_features.py`
+  fails if any registered switch lacks its doc page or that test.
+- Older settings (`points_enabled`, `board_sort`, and the rest of the
+  `settings` table) stay where they are, because the iPhone app syncs
+  them. Board-scope switches in `features.py` don't reach the iPhone yet.
 
 If you're not sure whether your idea is a new feature or a change to
 Agenda's core behavior, ask in an issue first.

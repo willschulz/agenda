@@ -84,10 +84,13 @@ cp "$REPO_DIR/main.py" "$REPO_DIR/db.py" "$REPO_DIR/seed.py" \
    "$REPO_DIR/sync_recovery.py" "$REPO_DIR/sync_contract.py" \
    "$REPO_DIR/todo_structure.py" "$REPO_DIR/meetings.py" "$REPO_DIR/meeting_drop.py" "$REPO_DIR/meeting_store.py" "$REPO_DIR/meeting_shred.py" "$REPO_DIR/meeting_crypto_trial.py" \
    "$REPO_DIR/usage_collect.py" "$REPO_DIR/usage_ledger.py" \
-   "$REPO_DIR/usage_quota.py" "$REPO_DIR/usage_statusline.py" \
+   "$REPO_DIR/usage_quota.py" "$REPO_DIR/usage_statusline.py" "$REPO_DIR/features.py" \
    "$REPO_DIR/pricing.json" \
    "$DEST/Contents/Resources/server/"
 cp -R "$REPO_DIR/static" "$DEST/Contents/Resources/server/static"
+# Feature switch docs, shown by Settings → Learn more (features.read_doc).
+mkdir -p "$DEST/Contents/Resources/server/docs"
+cp -R "$REPO_DIR/docs/features" "$DEST/Contents/Resources/server/docs/features"
 mkdir -p "$DEST/Contents/Resources/agent-integration"
 cp "$AGENT_PACK_SRC/README.md" "$DEST/Contents/Resources/agent-integration/"
 cp -R "$AGENT_PACK_SRC/docs" "$AGENT_PACK_SRC/cursor" \
