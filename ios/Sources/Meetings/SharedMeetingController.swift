@@ -344,6 +344,9 @@ final class SharedMeetingController: ObservableObject {
         case .ready:
             guard let swap else { break }
             attempt = 0
+            #if DEBUG
+            NSLog("shared meetings: linked (\(swap.pairing.role))")
+            #endif
             if let status = try? swap.status() { link.send(status) }
             if phase == .waitingToSwap { phase = .connected }
         case .closed:
@@ -357,6 +360,9 @@ final class SharedMeetingController: ObservableObject {
                 fail("Couldn't reach \(peerName ?? "the host"). Both phones need to be on the same Wi-Fi or near each other.")
             case .connected, .waitingToSwap:
                 if swap != nil {
+                    #if DEBUG
+                    NSLog("shared meetings: link closed, waiting to swap")
+                    #endif
                     phase = .waitingToSwap
                     retryLater()
                 } else {
@@ -448,6 +454,18 @@ final class SharedMeetingController: ObservableObject {
 
     private func connected(consents: [SharedMeetingConsent]) {
         phase = .connected
+        #if DEBUG
+        // `-AgendaSharedDropLinkAfter <seconds>`: two-simulator self-tests
+        // drop the link once, to check the phones find each other again.
+        let drop = UserDefaults.standard.double(forKey: "AgendaSharedDropLinkAfter")
+        if drop > 0 {
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(drop * 1_000_000_000))
+                NSLog("shared meetings: dropping the link (self-test)")
+                self?.dropLinkForTesting()
+            }
+        }
+        #endif
         if let localMeetingID {
             // The consent log, kept with the meeting on this iPhone.
             let url = MeetingFiles.folder(localMeetingID).appendingPathComponent("shared-consent.json")

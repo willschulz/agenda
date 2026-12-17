@@ -12,7 +12,10 @@ import XCTest
 /// -AgendaSharedJoinCodeFile <folder>/code.txt -AgendaSharedJoinName Blake
 /// -AgendaStopRecordingAfter 45 -AgendaRecordingFixtureAudio <guest.wav>`.
 /// Both record for real (the simulator's microphone), approve each other,
-/// stop, transcribe and swap transcripts over the local network.
+/// stop, transcribe and swap transcripts over the local network. Add
+/// `-AgendaSharedDropLinkAfter 8` to the guest to drop the link once after
+/// joining: it must find the host's reconnect service and finish the swap
+/// (stage 2; the guest logs "shared meetings: linked (guest)").
 final class SharedMeetingTwoPhoneUITests: XCTestCase {
     private var app: XCUIApplication!
     private var rendezvous: URL?
