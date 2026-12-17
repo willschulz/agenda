@@ -80,9 +80,6 @@ works as described above.
   recording"), not as one of your devices, and it stays part of your
   meeting, so later changes to the meeting's title or project apply to it
   too.
-- **Stop waiting.** A meeting waiting to swap will get a **Stop waiting**
-  button. It forgets how to reach the other phone; your own transcript
-  stays.
 - **Macs and more people.** Sharing a recording made on a Mac, alongside
   or instead of an iPhone's, and meetings of three or more people. Today
   it's two iPhones.
