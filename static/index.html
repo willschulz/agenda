@@ -450,7 +450,7 @@
   }
   /* Feature switches (features.py): Features and Labs groups, Learn more */
   #setting-features[hidden], #setting-labs[hidden] { display: none; }
-  /* Labs "Settings in one place": the Mac app's own settings (native bridge only) */
+  /* "This Mac": the Mac app's own settings (native bridge only) */
   #setting-this-mac[hidden], #setting-about[hidden], #setting-this-mac [hidden] { display: none; }
   #setting-this-mac .feature-row { margin-bottom: 14px; }
   .feature-list { display: flex; flex-direction: column; gap: 14px; }
@@ -3415,8 +3415,8 @@
     </div>
     <p class="settings-hint">Alternate uses neutral grey surfaces, one sans-serif typeface and a blue accent. Saved on this device only, like the theme.</p>
   </div>
-  <!-- Labs "Settings in one place": shown only inside the Mac app (the
-       agendaSettings bridge) with the switch on; filled by refreshThisMac(). -->
+  <!-- The Mac app's own settings: shown only inside the Mac app (the
+       agendaSettings bridge); filled by refreshThisMac(). -->
   <div class="settings-group" style="margin-top:20px" id="setting-this-mac" hidden>
     <label>This Mac</label>
     <div class="feature-row">
@@ -3719,24 +3719,17 @@ function renderFeatureSettings() {
     group.hidden = items.length === 0;
     list.replaceChildren(...items.map(renderFeatureRow));
   }
-  // Show or hide "This Mac" as soon as the switch changes; ask the Mac app
-  // for its values only while the drawer is open.
-  if (!settingsInOnePlaceActive()) renderThisMac(null);
-  else if (!document.getElementById('settings-pane')?.classList.contains('hidden')) {
-    refreshThisMac().catch(() => {});
-  }
 }
 
-// Labs "Settings in one place" (docs/features/settings_in_one_place.md).
-// Inside the Mac app, window.webkit.messageHandlers.agendaSettings answers
+// Settings in one place: inside the Mac app, window.webkit.messageHandlers.agendaSettings answers
 // with this Mac's settings (NativeSettingsBridge.swift); every reply is the
 // full current state. In a browser there's no bridge and nothing shows.
 function agendaNativeSettingsBridge() {
   try { return window.webkit?.messageHandlers?.agendaSettings || null; } catch { return null; }
 }
 
-function settingsInOnePlaceActive() {
-  return !!agendaNativeSettingsBridge() && agendaFeature('settings_in_one_place') === true;
+function thisMacSettingsAvailable() {
+  return !!agendaNativeSettingsBridge();
 }
 
 async function nativeSettingsRequest(message) {
@@ -3749,7 +3742,7 @@ function renderThisMac(state) {
   const group = document.getElementById('setting-this-mac');
   const about = document.getElementById('setting-about');
   if (!group || !about) return;
-  const show = !!state && settingsInOnePlaceActive();
+  const show = !!state && thisMacSettingsAvailable();
   group.hidden = !show;
   about.hidden = !show;
   if (!show) return;
@@ -3774,7 +3767,7 @@ function renderThisMac(state) {
 }
 
 async function refreshThisMac(message = { action: 'state' }) {
-  if (!settingsInOnePlaceActive()) { renderThisMac(null); return; }
+  if (!thisMacSettingsAvailable()) { renderThisMac(null); return; }
   try {
     renderThisMac(await nativeSettingsRequest(message));
   } catch (err) {
@@ -9367,9 +9360,9 @@ function scrollToCompletedTodo(todo, project) {
   btn.addEventListener('click', () =>
     pane.classList.contains('hidden') ? openSettings() : closeSettings());
   // Agenda ▸ Settings… (⌘,) in the Mac app calls this; true means the
-  // drawer took it, false sends the Mac app to its own Settings window.
+  // drawer took it, false sends the Mac app to its fallback window.
   window.agendaOpenSettings = function () {
-    if (!settingsInOnePlaceActive()) return false;
+    if (!thisMacSettingsAvailable()) return false;
     if (pane.classList.contains('hidden')) openSettings();
     return true;
   };

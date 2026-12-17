@@ -20,6 +20,6 @@ assignees: ""
 
 ## Diagnostics
 
-Open **Agenda → Settings → Report a Problem…** to prefill your Agenda
+Open **Agenda → Settings → This Mac → Report a Problem…** to prefill your Agenda
 version, macOS version, and server status in the public support tracker. Agenda
 does not attach local logs automatically.

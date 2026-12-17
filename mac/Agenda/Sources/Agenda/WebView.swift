@@ -158,8 +158,8 @@ struct WebView: NSViewRepresentable {
         config.userContentController.addUserScript(userScript)
         config.userContentController.add(context.coordinator.clipboardBridge, name: clipboardBridgeMessageHandlerName)
         // The board's Settings drawer reads and changes this Mac's settings
-        // (sync, launch at login, updates) here when `settings_in_one_place`
-        // is on; the page shows nothing extra without this handler.
+        // (sync, launch at login, updates) here; without this handler (any
+        // browser) the page shows nothing extra.
         config.userContentController.addScriptMessageHandler(
             NativeSettingsBridge(host: { [weak state] in state?.settingsHost }),
             contentWorld: .page,

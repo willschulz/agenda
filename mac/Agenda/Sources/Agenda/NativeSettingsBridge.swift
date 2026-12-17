@@ -3,9 +3,10 @@ import Foundation
 import Sparkle
 import WebKit
 
-// MARK: - Settings in one place (Labs switch `settings_in_one_place`)
+// MARK: - Settings in one place
 //
-// The board's Settings drawer shows a "This Mac" section with the native
+// The board's Settings drawer is Agenda's one Settings panel. Inside the
+// Mac app it shows a "This Mac" section with the native
 // app's own settings: sync with iPhone and iPad, launch at login, updates,
 // backups, the agent pack, and Report a Problem. The page talks to this
 // bridge through `window.webkit.messageHandlers.agendaSettings`, which
@@ -158,8 +159,8 @@ final class NativeSettingsBridge: NSObject, WKScriptMessageHandlerWithReply {
 
 // MARK: - Shared actions (native Settings window and the drawer)
 
-/// The native app's settings actions, used by both the Settings window and
-/// the drawer bridge so they behave the same.
+/// The native app's settings actions, used by the drawer bridge and the
+/// fallback Settings window so they behave the same.
 @MainActor
 final class MacSettingsHost: NativeSettingsHost {
     let serverController: LocalServerController
@@ -280,23 +281,5 @@ final class MacSettingsHost: NativeSettingsHost {
         if let url = components?.url {
             NSWorkspace.shared.open(url)
         }
-    }
-}
-
-// MARK: - Reading the switch
-
-enum SettingsInOnePlaceSwitch {
-    static let key = "settings_in_one_place"
-
-    /// The switch's value from a `GET /api/features` response; nil when the
-    /// response can't be read (the caller keeps what it knew).
-    static func value(fromFeaturesResponse data: Data) -> Bool? {
-        guard
-            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let list = object["features"] as? [[String: Any]]
-        else { return nil }
-        // Not registered (an older server): off.
-        guard let entry = list.first(where: { $0["key"] as? String == key }) else { return false }
-        return (entry["value"] as? Bool) ?? false
     }
 }

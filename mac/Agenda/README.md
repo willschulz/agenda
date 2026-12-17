@@ -18,13 +18,20 @@ ambiguity about which copy is authoritative. Optional iCloud sync (signed
 builds only) replicates through CloudKit without changing that: the local
 database stays authoritative.
 
-Settings exposes these controls:
+Settings live in one place: the board's Settings panel. **Agenda → Settings…**
+(⌘,) brings the board forward and opens it. Inside the Mac app the panel has
+a **This Mac** section with the app's own controls, which the page reaches
+through the `agendaSettings` script message handler
+(`NativeSettingsBridge.swift`; the real work stays in Swift). A browser has no
+such handler, so the section never shows there. A small native window with
+Check for Updates, Reveal Backups, and Report a Problem opens instead only
+when the board can't load. This Mac holds:
 
 - **Sync with iPhone and iPad** — off unless you turn it on. When on, Agenda
   keeps a copy of your board and meeting recordings in your own private
   iCloud, so Agenda for iPhone can show and edit it; your Mac stays the master
-  copy. It appears only in the official app (builds with the iCloud
-  entitlement), takes effect right away, and turning it off just stops
+  copy. It works only in the official app (builds with the iCloud
+  entitlement; others say "Not available in this build"), takes effect right away, and turning it off just stops
   syncing: nothing is deleted, here or in iCloud. A Mac that already synced
   with an earlier version starts with it on, so an update doesn't cut its
   iPhone off. The choice is stored in the app's preferences

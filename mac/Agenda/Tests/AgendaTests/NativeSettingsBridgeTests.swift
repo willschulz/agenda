@@ -101,14 +101,4 @@ final class NativeSettingsBridgeTests: XCTestCase {
         XCTAssertNil(result.reply)
         XCTAssertNotNil(result.error)
     }
-
-    func testReadingTheSwitchFromApiFeatures() {
-        func read(_ json: String) -> Bool? {
-            SettingsInOnePlaceSwitch.value(fromFeaturesResponse: Data(json.utf8))
-        }
-        XCTAssertEqual(read(#"{"features":[{"key":"settings_in_one_place","value":true}]}"#), true)
-        XCTAssertEqual(read(#"{"features":[{"key":"settings_in_one_place","value":false}]}"#), false)
-        XCTAssertEqual(read(#"{"features":[]}"#), false)
-        XCTAssertNil(read("not json"))
-    }
 }

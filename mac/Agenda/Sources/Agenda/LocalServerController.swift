@@ -14,12 +14,6 @@ final class LocalServerController: ObservableObject {
     /// shows the switch only then.
     let cloudSyncAvailable: Bool
 
-    /// The Labs switch `settings_in_one_place` as the local server last
-    /// reported it (`GET /api/features`). When on, Agenda > Settings… opens
-    /// the board's Settings drawer and the native window keeps only the
-    /// items that work without the board. False until first read.
-    @Published private(set) var settingsInOnePlace = false
-
     let supervisor: PythonSupervisor
     private var supervisorObservation: AnyCancellable?
     private var cloudCoordinator: AnyObject?
@@ -53,7 +47,6 @@ final class LocalServerController: ObservableObject {
         if await supervisor.waitUntilReady() {
             activeURL = supervisor.localURL
             serverStarted = true
-            await refreshSettingsInOnePlace()
             startCloudKitIfAvailable()
             startShadowWorker()
             MeetingRecorderController.shared.configure(
@@ -71,21 +64,6 @@ final class LocalServerController: ObservableObject {
         let worker = MeetingShadowWorker.live(localAPI: supervisor.localURL)
         shadowWorker = worker
         Task { await worker.start() }
-    }
-
-    /// Reads the switch from the local server; keeps the last known value
-    /// if the server can't be reached. Loopback only.
-    @discardableResult
-    func refreshSettingsInOnePlace() async -> Bool {
-        guard let base = activeURL else { return settingsInOnePlace }
-        var request = URLRequest(url: base.appendingPathComponent("api/features"))
-        request.timeoutInterval = 2
-        if let (data, response) = try? await URLSession.shared.data(for: request),
-           (response as? HTTPURLResponse)?.statusCode == 200,
-           let value = SettingsInOnePlaceSwitch.value(fromFeaturesResponse: data) {
-            settingsInOnePlace = value
-        }
-        return settingsInOnePlace
     }
 
     /// The sync engine's latest status line, while it runs.

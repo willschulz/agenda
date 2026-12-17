@@ -1,84 +1,119 @@
-"""Labs switch settings_in_one_place: the Mac app's settings in the board's
-Settings drawer. The Swift side (bridge messages) is tested in
-mac/Agenda/Tests/AgendaTests/NativeSettingsBridgeTests.swift."""
+"""Settings in one place (Agenda todo 2754): the board's Settings drawer is
+Agenda's one Settings panel. Inside the Mac app its "This Mac" section holds
+the app's own settings, reached through the agendaSettings bridge; in a
+plain browser there's no bridge and the section stays hidden. The Swift side
+is tested in mac/Agenda/Tests/AgendaTests/NativeSettingsBridgeTests.swift.
 
-import asyncio
+The section's logic is plain page JavaScript; these tests run the real
+functions from static/index.html in Node against a tiny stand-in DOM."""
+
+import json
 import re
-import tempfile
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
-from unittest import mock
-
-import db
-import features
-import main
 
 ROOT = Path(__file__).resolve().parent.parent
 HTML = (ROOT / "static" / "index.html").read_text()
 APP_SWIFT = (ROOT / "mac" / "Agenda" / "Sources" / "Agenda" / "AgendaApp.swift").read_text()
-KEY = "settings_in_one_place"
+
+STATE = {
+    "version": "1.2.3", "build": "45", "localAddress": "http://127.0.0.1:8562/",
+    "sync": {"available": False, "enabled": False, "status": None},
+    "launchAtLogin": {"available": False, "enabled": False,
+                      "message": "Not available in the sandbox copy.", "needsApproval": False},
+    "canCheckForUpdates": False,
+}
 
 
-class SettingsInOnePlaceTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.old_path, self.old_conn = db.DB_PATH, db._conn
-        db.DB_PATH = Path(self.tmp.name) / "agenda.db"
-        db._conn = db._connect(db.DB_PATH)
-        db.init_schema()
-        self.conn = db.get_conn()
+def page_function(name):
+    match = re.search(rf"^(async )?function {name}\(.*?^\}}\n", HTML, re.S | re.M)
+    assert match, name
+    return match.group(0)
 
-    def tearDown(self):
-        db._conn.close()
-        db._conn, db.DB_PATH = self.old_conn, self.old_path
-        self.tmp.cleanup()
 
-    def listed(self):
-        return {f["key"]: f for f in asyncio.run(main.get_features())["features"]}[KEY]
+HARNESS = r"""
+const els = {};
+const document = { getElementById: id => (els[id] ||= { id, hidden: true, checked: false,
+  disabled: false, textContent: '' }) };
+for (const id of ['setting-this-mac', 'setting-about']) document.getElementById(id).hidden = true;
+const toasts = [];
+function toast(m) { toasts.push(m); }
+const window = {};
+%(functions)s
+(async () => {
+  const out = {};
+  out.noBridge = { available: thisMacSettingsAvailable() };
+  await refreshThisMac();
+  out.noBridge.thisMac = els['setting-this-mac'].hidden;
+  out.noBridge.about = els['setting-about'].hidden;
+  const sent = [];
+  window.webkit = { messageHandlers: { agendaSettings: {
+    postMessage: m => { sent.push(m); return Promise.resolve(%(state)s); } } } };
+  await refreshThisMac();
+  out.bridge = {
+    thisMac: els['setting-this-mac'].hidden, about: els['setting-about'].hidden,
+    sync: els['setting-mac-sync-status'].textContent,
+    syncDisabled: els['setting-mac-sync'].disabled,
+    login: els['setting-mac-login-status'].textContent,
+    version: els['setting-about-version'].textContent, sent, toasts };
+  console.log(JSON.stringify(out));
+})();
+"""
 
-    def test_settings_in_one_place_off_unchanged(self):
-        # Registered as a labs, board-scope switch that starts off.
-        f = features.get_feature(KEY)
-        self.assertEqual((f.kind, f.default, f.scope, f.stage), ("bool", False, "board", "labs"))
-        self.assertIs(self.listed()["value"], False)
-        self.assertIs(features.effective_value(self.conn, KEY), False)
-        # The drawer's new sections start hidden and only show with both the
-        # Mac app's bridge and the switch on; in a browser there's no bridge.
+
+@unittest.skipUnless(shutil.which("node"), "needs Node to run the page's functions")
+class ThisMacSectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        functions = "\n".join(page_function(n) for n in (
+            "agendaNativeSettingsBridge", "thisMacSettingsAvailable",
+            "nativeSettingsRequest", "renderThisMac", "refreshThisMac"))
+        script = HARNESS % {"functions": functions, "state": json.dumps(STATE)}
+        run = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+        if run.returncode:
+            raise AssertionError(run.stderr)
+        cls.out = json.loads(run.stdout)
+
+    def test_hidden_without_the_mac_app_bridge(self):
+        self.assertEqual(self.out["noBridge"], {"available": False, "thisMac": True, "about": True})
+
+    def test_renders_whenever_the_bridge_reports_state(self):
+        b = self.out["bridge"]
+        self.assertFalse(b["thisMac"])
+        self.assertFalse(b["about"])
+        self.assertEqual(b["sync"], "Not available in this build.")
+        self.assertTrue(b["syncDisabled"])
+        self.assertEqual(b["login"], "Not available in the sandbox copy.")
+        self.assertEqual(b["version"], "Agenda 1.2.3 (45)")
+        self.assertEqual(b["sent"], [{"action": "state"}])
+        self.assertEqual(b["toasts"], [])
+
+
+class DrawerMarkupTests(unittest.TestCase):
+    def test_sections_start_hidden_and_hold_every_native_item(self):
         for group in ("setting-this-mac", "setting-about"):
             self.assertRegex(HTML, rf'id="{group}"[^>]*\bhidden\b')
-        self.assertIn("return !!agendaNativeSettingsBridge() && agendaFeature('settings_in_one_place') === true;", HTML)
-        # ⌘, only goes to the drawer when the page says the switch is on.
-        open_fn = re.search(r"window\.agendaOpenSettings = function \(\) \{(.*?)\};", HTML, re.S)
-        self.assertIsNotNone(open_fn)
-        self.assertIn("if (!settingsInOnePlaceActive()) return false;", open_fn.group(1))
-        # The native window keeps every item it had when the switch is off.
-        off_branch = APP_SWIFT.split("if serverController.settingsInOnePlace {", 1)[1].split("} else {", 1)[1]
-        for item in ("Sync with iPhone and iPad", "dataAndSupport(includeAgentPack: true)",
-                     "On-device intelligence", "Launch Agenda at login",
-                     "Open Login Items Settings"):
-            self.assertIn(item, off_branch)
-        for item in ("Check for Updates…", "Reveal Backups in Finder",
-                     "Reveal Agent Integration Pack…", "Report a Problem…"):
-            self.assertIn(item, APP_SWIFT)
-
-    def test_switch_on_is_stored_on_the_board(self):
-        request = mock.Mock()
-
-        async def _json():
-            return {KEY: True}
-        request.json = _json
-        asyncio.run(main.patch_features(request))
-        self.assertIs(self.listed()["value"], True)
-        self.assertIs(features.effective_value(self.conn, KEY), True)
-
-    def test_drawer_has_every_native_item(self):
         section = HTML.split('id="setting-this-mac"', 1)[1].split("</aside>", 1)[0]
         for action in ("checkForUpdates", "revealBackups", "revealAgentPack", "reportProblem"):
             self.assertIn(f'data-mac-action="{action}"', section)
         for ident in ("setting-mac-sync", "setting-mac-login", "setting-mac-login-items",
                       "setting-about-version", "setting-about-address"):
             self.assertIn(f'id="{ident}"', section)
-        self.assertIn("Not available in this build.", HTML)
+
+    def test_settings_command_needs_only_the_bridge(self):
+        open_fn = re.search(r"window\.agendaOpenSettings = function \(\) \{(.*?)\};", HTML, re.S)
+        self.assertIsNotNone(open_fn)
+        self.assertIn("if (!thisMacSettingsAvailable()) return false;", open_fn.group(1))
+        self.assertNotIn("api/features", APP_SWIFT)
+
+    def test_fallback_window_keeps_what_works_without_the_board(self):
+        view = APP_SWIFT.split("struct SettingsView: View {", 1)[1]
+        for item in ("Check for Updates…", "Reveal Backups in Finder", "Report a Problem…"):
+            self.assertIn(item, view)
+        for gone in ("Toggle(", "Launch Agenda at login"):
+            self.assertNotIn(gone, view)
 
 
 if __name__ == "__main__":
