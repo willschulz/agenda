@@ -241,21 +241,49 @@ final class MobileSyncController: ObservableObject {
         try await flushPending(engine: engine)
         try await engine.fetchNow()
         var rejection: AgendaSyncCycleRejected?
+        var macHasNotPublished = false
         do {
             try await fetchCanonicalManifest()
         } catch let error as AgendaSyncCycleRejected {
             rejection = error
+        } catch let error as CKError where Self.isNotPublishedYet(error) {
+            // No zone or no manifest yet: the Mac hasn't published to this
+            // iCloud database (a new account, or its first launch on this
+            // environment). That's a wait, not a failure.
+            macHasNotPublished = true
         }
         try await fetchBoardOrder()
         await fetchUsage()
-        try await fetchPendingResults()
+        do {
+            try await fetchPendingResults()
+        } catch let error as CKError where Self.isNotPublishedYet(error) {
+            macHasNotPublished = true
+        }
         if let rejection {
             markPaused(reason: rejection.reason)
+        } else if macHasNotPublished {
+            markSynced()
+            let time = Date().formatted(date: .omitted, time: .shortened)
+            status = "Checked \(time) · waiting for your Mac to publish"
         } else {
             markSynced()
         }
         // After marking the check done, so a refusal it reports stays shown.
         sendQueuedChanges()
+    }
+
+    /// The record zone or the Mac's manifest doesn't exist yet.
+    static func isNotPublishedYet(_ error: CKError) -> Bool {
+        switch error.code {
+        case .zoneNotFound, .unknownItem:
+            return true
+        case .partialFailure:
+            return error.partialErrorsByItemID?.values.contains {
+                ($0 as? CKError).map(isNotPublishedYet) ?? false
+            } ?? false
+        default:
+            return false
+        }
     }
 
     func approveHeldDeletions(fingerprint: String) {

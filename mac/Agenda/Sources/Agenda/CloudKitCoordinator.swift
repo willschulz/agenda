@@ -26,7 +26,12 @@ actor MacAgendaCloudStore: AgendaCloudSyncStore {
     private var publishedSchema2 = Set<String>()
     private var quarantinedCanonicalNames = Set<String>()
     private var processedMutationIDs = Set<String>()
-    private var zoneRecreationNeeded = false
+    /// True until this store has saved the AgendaV1 zone once. A fresh
+    /// private database (a new account, or the first Production launch) has
+    /// no zone, and every direct record save fails with zoneNotFound until
+    /// one is created, so each sync start ensures it before publishing.
+    /// Saving a zone that already exists is harmless.
+    private var zoneRecreationNeeded = true
 
     init(localAPI: URL, cloudDirectory: URL? = nil) {
         self.localAPI = localAPI
@@ -183,6 +188,12 @@ actor MacAgendaCloudStore: AgendaCloudSyncStore {
 
     func markZoneRecreated() {
         zoneRecreationNeeded = false
+    }
+
+    /// A save or fetch reported the zone missing: create it again at the
+    /// start of the next cycle instead of failing every cycle.
+    func markZoneNeeded() {
+        zoneRecreationNeeded = true
     }
 
     func recordSavesSucceeded(_ records: [CKRecord]) async {
@@ -484,6 +495,9 @@ final class CloudKitCoordinator: ObservableObject {
                     status = "iCloud account unavailable; local Agenda is unaffected"
                     return
                 }
+                // Make sure the zone exists before anything is read from or
+                // written to it (a fresh private database has none).
+                try await recreateZoneIfNeeded(store: store)
                 // Pull before pushing so a Mac relaunch cannot overwrite a
                 // remote test edit with its stale pre-launch snapshot.
                 try await engine.fetchNow()
@@ -536,7 +550,7 @@ final class CloudKitCoordinator: ObservableObject {
                 try await engine.stage(records)
                 do {
                     try await engine.sendNow()
-                    status = "CloudKit Development snapshot synced"
+                    status = "CloudKit snapshot synced"
                 } catch {
                     status = "CloudKit snapshot partially synced; local Agenda is unaffected"
                     NSLog(
@@ -545,6 +559,9 @@ final class CloudKitCoordinator: ObservableObject {
                     )
                 }
             } catch {
+                if agendaErrorIsZoneMissing(error) {
+                    await store.markZoneNeeded()
+                }
                 status = "CloudKit unavailable; local Agenda is unaffected"
                 NSLog("Agenda CloudKit startup failed: %@", error.localizedDescription)
             }
@@ -564,6 +581,7 @@ final class CloudKitCoordinator: ObservableObject {
                 if generation == myGeneration { syncInProgress = false }
             }
             do {
+                try await recreateZoneIfNeeded(store: store)
                 try await engine.fetchNow()
                 try await recreateZoneIfNeeded(store: store)
                 let tombstones = try await fetchTombstones(localAPI: localAPI)
@@ -615,7 +633,11 @@ final class CloudKitCoordinator: ObservableObject {
                 }
                 status = "CloudKit changes checked"
             } catch {
+                if agendaErrorIsZoneMissing(error) {
+                    await store.markZoneNeeded()
+                }
                 status = "CloudKit check failed; local Agenda is unaffected"
+                NSLog("Agenda CloudKit check failed: %@", error.localizedDescription)
             }
         }
     }
@@ -986,11 +1008,22 @@ final class CloudKitCoordinator: ObservableObject {
     ) async throws {
         let records = await store.unpublishedTombstoneRecords(tombstones)
         guard !records.isEmpty else { return }
-        let fetched = try await database.records(for: records.map(\.recordID))
+        let fetched: AgendaRecordResults
+        do {
+            fetched = try await database.records(for: records.map(\.recordID))
+        } catch where agendaErrorIsZoneMissing(error) {
+            await deferForMissingZone(store, what: "tombstone fetch")
+            return
+        }
         var missing: [CKRecord] = []
         for local in records {
             guard let result = fetched[local.recordID] else {
                 throw URLError(.badServerResponse)
+            }
+            if case .failure(let error) = result,
+               agendaErrorIsZoneMissing(error) {
+                await deferForMissingZone(store, what: "tombstone fetch")
+                return
             }
             do {
                 let server = try result.get()
@@ -1007,10 +1040,21 @@ final class CloudKitCoordinator: ObservableObject {
             }
         }
         guard !missing.isEmpty else { return }
-        let saved = try await database.saveMissing(missing)
+        let saved: AgendaRecordResults
+        do {
+            saved = try await database.saveMissing(missing)
+        } catch where agendaErrorIsZoneMissing(error) {
+            await deferForMissingZone(store, what: "tombstone save")
+            return
+        }
         for local in missing {
             guard let result = saved[local.recordID] else {
                 throw URLError(.badServerResponse)
+            }
+            if case .failure(let error) = result,
+               agendaErrorIsZoneMissing(error) {
+                await deferForMissingZone(store, what: "tombstone save")
+                return
             }
             let record = try result.get()
             await store.recordSavesSucceeded([record])
@@ -1018,18 +1062,36 @@ final class CloudKitCoordinator: ObservableObject {
         }
     }
 
-    private func publishResultsDirectly(
+    func publishResultsDirectly(
         _ results: [AgendaMutationResultRecord],
         into store: MacAgendaCloudStore,
-        engine: AgendaSyncEngine
+        engine: some AgendaPendingRecordDiscarding
     ) async {
         let records = await store.unpublishedResultRecords(results)
+        guard !records.isEmpty else { return }
+        // One batched save (chunked by AgendaSyncCore), not a request per
+        // result: a stuck cycle used to retry thousands one at a time.
+        let saved: AgendaRecordResults
+        do {
+            saved = try await database.saveMissing(records)
+        } catch {
+            if agendaErrorIsZoneMissing(error) {
+                await deferForMissingZone(store, what: "result publish")
+            } else {
+                NSLog(
+                    "Agenda CloudKit direct result publish failed: %@",
+                    error.localizedDescription
+                )
+            }
+            return
+        }
         for local in records {
+            guard let result = saved[local.recordID] else { continue }
             do {
                 do {
-                    let saved = try await database.save(local)
-                    await store.recordSavesSucceeded([saved])
-                    await engine.discardPendingRecordIDs([saved.recordID])
+                    let record = try result.get()
+                    await store.recordSavesSucceeded([record])
+                    await engine.discardPendingRecordIDs([record.recordID])
                 } catch let error as CKError
                     where error.code == .serverRecordChanged {
                     guard
@@ -1045,6 +1107,10 @@ final class CloudKitCoordinator: ObservableObject {
                     await engine.discardPendingRecordIDs([server.recordID])
                 }
             } catch {
+                if agendaErrorIsZoneMissing(error) {
+                    await deferForMissingZone(store, what: "result publish")
+                    return
+                }
                 NSLog(
                     "Agenda CloudKit direct result publish failed for %@: %@",
                     local.recordID.recordName,
@@ -1052,6 +1118,17 @@ final class CloudKitCoordinator: ObservableObject {
                 )
             }
         }
+    }
+
+    private func deferForMissingZone(
+        _ store: MacAgendaCloudStore,
+        what: String
+    ) async {
+        await store.markZoneNeeded()
+        NSLog(
+            "Agenda CloudKit %@ found no zone; it will be created next cycle",
+            what
+        )
     }
 
     func publishBoardOrder(
@@ -1296,3 +1373,18 @@ final class CloudKitCoordinator: ObservableObject {
     }
 }
 
+/// True when CloudKit says the record zone doesn't exist (directly, or
+/// inside a partial failure).
+func agendaErrorIsZoneMissing(_ error: Error) -> Bool {
+    guard let cloudError = error as? CKError else { return false }
+    switch cloudError.code {
+    case .zoneNotFound, .userDeletedZone:
+        return true
+    case .partialFailure:
+        return cloudError.partialErrorsByItemID?.values.contains {
+            agendaErrorIsZoneMissing($0)
+        } ?? false
+    default:
+        return false
+    }
+}

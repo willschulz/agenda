@@ -1,4 +1,5 @@
 import AgendaSyncCore
+import CloudKit
 import XCTest
 @testable import Agenda
 
@@ -71,5 +72,11 @@ final class SyncNoticeTests: XCTestCase {
         XCTAssertTrue(MobileSyncController.statusText(for: .offline).hasPrefix("Offline"))
         XCTAssertTrue(MobileSyncController.statusText(for: .notSignedIn).hasPrefix("Not signed in"))
         XCTAssertFalse(MobileSyncController.statusText(for: .failed).hasPrefix("Offline"))
+    }
+
+    func testMissingZoneOrManifestMeansMacHasNotPublished() {
+        XCTAssertTrue(MobileSyncController.isNotPublishedYet(CKError(.zoneNotFound)))
+        XCTAssertTrue(MobileSyncController.isNotPublishedYet(CKError(.unknownItem)))
+        XCTAssertFalse(MobileSyncController.isNotPublishedYet(CKError(.networkUnavailable)))
     }
 }

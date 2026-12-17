@@ -8,6 +8,7 @@ import XCTest
 private actor MockAgendaCloudDatabase: AgendaCloudDatabaseAccess {
     var fetched: AgendaRecordResults = [:]
     var failMissingSaves = false
+    var zoneMissing = false
     var savedRecordNames: [String] = []
 
     func records(for ids: [CKRecord.ID]) async throws -> AgendaRecordResults {
@@ -30,6 +31,15 @@ private actor MockAgendaCloudDatabase: AgendaCloudDatabaseAccess {
     func saveMissing(_ records: [CKRecord]) async throws -> AgendaRecordResults {
         Dictionary(
             uniqueKeysWithValues: records.map { record in
+                if zoneMissing {
+                    return (
+                        record.recordID,
+                        .failure(NSError(
+                            domain: CKError.errorDomain,
+                            code: CKError.Code.zoneNotFound.rawValue
+                        ))
+                    )
+                }
                 savedRecordNames.append(record.recordID.recordName)
                 if failMissingSaves {
                     return (
@@ -40,6 +50,10 @@ private actor MockAgendaCloudDatabase: AgendaCloudDatabaseAccess {
                 return (record.recordID, .success(record))
             }
         )
+    }
+
+    func setZoneMissing(_ missing: Bool) {
+        zoneMissing = missing
     }
 
     func setFetched(_ record: CKRecord, for id: CKRecord.ID) {
@@ -210,6 +224,127 @@ final class CloudKitQueueReconciliationTests: XCTestCase {
         XCTAssertEqual(
             savedNames,
             ["zone:\(AgendaCloudRecord.zoneID.zoneName)"]
+        )
+    }
+
+    func testFreshDatabaseGetsZoneBeforeFirstRecordSave() async throws {
+        // A new private database (first Production launch) has no zone; the
+        // first cycle must create it before any direct publish.
+        let fixture = try makeFixture()
+        let tombstone = AgendaTombstoneRecord(
+            entityKind: .todo,
+            stableID: "deleted-todo",
+            revision: 2,
+            deletedAt: "2026-08-14T12:00:00+00:00"
+        )
+        let record = try AgendaCloudRecord.tombstone(tombstone)
+        await fixture.database.setFailure(
+            cloudError(.unknownItem),
+            for: record.recordID
+        )
+        let needsZone = await fixture.store.needsZoneRecreation()
+        XCTAssertTrue(needsZone)
+
+        try await fixture.coordinator.recreateZoneIfNeeded(
+            store: fixture.store
+        )
+        try await fixture.coordinator.publishTombstonesDirectly(
+            [tombstone],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+
+        let savedNames = await fixture.database.savedNames()
+        XCTAssertEqual(
+            savedNames,
+            [
+                "zone:\(AgendaCloudRecord.zoneID.zoneName)",
+                record.recordID.recordName,
+            ]
+        )
+    }
+
+    func testTombstoneZoneNotFoundDefersToNextCycle() async throws {
+        let fixture = try makeFixture()
+        await fixture.store.markZoneRecreated()
+        let tombstone = AgendaTombstoneRecord(
+            entityKind: .todo,
+            stableID: "deleted-todo",
+            revision: 2,
+            deletedAt: "2026-08-14T12:00:00+00:00"
+        )
+        let record = try AgendaCloudRecord.tombstone(tombstone)
+        await fixture.database.setFailure(
+            cloudError(.zoneNotFound),
+            for: record.recordID
+        )
+
+        // Used to throw and stop the cycle before the manifest and engine.
+        try await fixture.coordinator.publishTombstonesDirectly(
+            [tombstone],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+
+        let needsZone = await fixture.store.needsZoneRecreation()
+        XCTAssertTrue(needsZone)
+        let unpublished = await fixture.store.unpublishedTombstoneRecords([
+            tombstone,
+        ])
+        XCTAssertEqual(unpublished.map(\.recordID), [record.recordID])
+        try await fixture.coordinator.recreateZoneIfNeeded(
+            store: fixture.store
+        )
+        let savedNames = await fixture.database.savedNames()
+        XCTAssertEqual(
+            savedNames,
+            ["zone:\(AgendaCloudRecord.zoneID.zoneName)"]
+        )
+    }
+
+    func testResultsPublishInOneBatchAndDeferOnMissingZone() async throws {
+        let fixture = try makeFixture()
+        await fixture.store.markZoneRecreated()
+        let results = (1...3).map { index in
+            AgendaMutationResultRecord(
+                schemaVersion: 2,
+                mutationID: "mutation-\(index)",
+                mutationFingerprint: "fingerprint-\(index)",
+                deviceID: "device-1",
+                entityID: "todo-\(index)",
+                outcome: .accept,
+                reason: "accepted",
+                canonicalRevision: 1,
+                canonicalStructureRevision: 0
+            )
+        }
+        await fixture.database.setZoneMissing(true)
+
+        await fixture.coordinator.publishResultsDirectly(
+            results,
+            into: fixture.store,
+            engine: fixture.engine
+        )
+
+        let needsZone = await fixture.store.needsZoneRecreation()
+        XCTAssertTrue(needsZone)
+        let stillUnpublished = await fixture.store.unpublishedResultRecords(
+            results
+        )
+        XCTAssertEqual(stillUnpublished.count, 3)
+
+        await fixture.database.setZoneMissing(false)
+        await fixture.coordinator.publishResultsDirectly(
+            results,
+            into: fixture.store,
+            engine: fixture.engine
+        )
+        let published = await fixture.store.unpublishedResultRecords(results)
+        XCTAssertTrue(published.isEmpty)
+        let savedNames = await fixture.database.savedNames()
+        XCTAssertEqual(
+            Set(savedNames),
+            Set(results.map(\.recordName))
         )
     }
 
