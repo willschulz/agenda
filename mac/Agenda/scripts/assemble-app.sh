@@ -101,11 +101,25 @@ cp -R "$AGENT_PACK_SRC/docs" "$AGENT_PACK_SRC/cursor" \
 # fork, Finder information, or similar detritus not allowed in a bundle"), and
 # quarantine flags inherited from the downloaded CPython archive count. Strip
 # them here so both callers get a signable tree.
-#
-# Deliberately NOT removing the vendored runtime's __pycache__ trees: the app
-# runs with PYTHONDONTWRITEBYTECODE=1, so deleted bytecode would never be
-# regenerated and every launch would pay full stdlib compile cost.
 find "$DEST" -name '.DS_Store' -delete 2>/dev/null || true
+
+# Precompile every .py in the bundle to "unchecked-hash" bytecode, so the
+# bundled Python never writes into the signed bundle.
+#
+# `cp -R` above gives every .py a new mtime, which makes the vendored
+# runtime's timestamp-based .pyc files stale, and our own server and MCP
+# sources have no .pyc at all. CPython then rewrites the stale ones on start
+# (encodings, linecache: even under -B and PYTHONDONTWRITEBYTECODE=1, because
+# they load before that setting applies) and writes new ones without -B. Any
+# such write breaks the bundle's code seal. On a Developer ID copy that
+# Gatekeeper has not yet checked, its first-launch scan then fails with
+# errSecCSBadResource and reports "Agenda is damaged and can't be opened".
+# Unchecked-hash .pyc files are never compared to their source, so Python
+# never regenerates them, and with one for every .py it never adds any.
+"$DEST/Contents/Resources/python/bin/python3" -I -m compileall -q -f -j0 \
+    --invalidation-mode unchecked-hash "$DEST/Contents/Resources" >/dev/null
+"$PKG_DIR/scripts/check-bundle-bytecode.sh" "$DEST"
+xattr -cr "$DEST" 2>/dev/null || true
 xattr -cr "$DEST" 2>/dev/null || true
 
 echo "==> Assembled: $DEST"
