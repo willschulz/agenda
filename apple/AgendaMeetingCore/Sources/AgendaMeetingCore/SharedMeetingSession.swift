@@ -79,6 +79,33 @@ public enum SharedMeetingMessage: Codable, Equatable, Sendable {
         }
     }
 
+    /// Either side, at the start of every link after joining (and again
+    /// whenever it finishes receiving): what it holds of the other's
+    /// transcript, so the other resends only what's missing. Signed by its
+    /// sender; see `SharedMeetingSwap`.
+    public struct Resume: Codable, Equatable, Sendable {
+        public let meetingID: String
+        public let participantID: String
+        public let epoch: UInt32
+        /// The other's whole transcript has arrived.
+        public let complete: Bool
+        /// Otherwise, the transfer under way and the pieces of it held.
+        public let transfer: String
+        public let pieces: [UInt32]
+        public let signature: Data
+
+        static func fields(meetingID: String, participantID: String, epoch: UInt32, complete: Bool,
+                           transfer: String, pieces: [UInt32]) -> [Data] {
+            [Data(meetingID.utf8), Data(participantID.utf8), MeetingTrust.uint32(epoch), Data([complete ? 1 : 0]),
+             Data(transfer.utf8), pieces.reduce(into: Data()) { $0.append(MeetingTrust.uint32($1)) }]
+        }
+
+        var fields: [Data] {
+            Self.fields(meetingID: meetingID, participantID: participantID, epoch: epoch, complete: complete,
+                        transfer: transfer, pieces: pieces)
+        }
+    }
+
     /// Guest -> host: who I am, proof I scanned this code, my consent.
     case hello(Hello)
     /// Host -> guest: the host's consent and the meeting key.
@@ -89,6 +116,7 @@ public enum SharedMeetingMessage: Codable, Equatable, Sendable {
     case rekey(MeetingKeyEnvelope)
     case chunk(SharedTranscriptChunk)
     case leave(Leave)
+    case resume(Resume)
 }
 
 /// Sealing and opening transcripts, with replay protection. Shared by host
@@ -98,14 +126,26 @@ final class SharedMeetingChannel {
     let meetingID: String
     let identity: MeetingIdentity
     let ring: MeetingKeyRing
-    private var nextSeq: UInt64 = 1
-    private var lastSeq: [String: UInt64] = [:]
+    private(set) var nextSeq: UInt64
+    private(set) var lastSeq: [String: UInt64]
     private var partial: [String: (sender: String, count: UInt32, pieces: [UInt32: Data])] = [:]
+    /// The transfer each sender started last.
+    private var latestTransfer: [String: String] = [:]
 
-    init(meetingID: String, identity: MeetingIdentity) {
+    /// `nextSeq` and `lastSeq` carry on from a stored pairing after a
+    /// relaunch, so sequence numbers keep rising across it.
+    init(meetingID: String, identity: MeetingIdentity, nextSeq: UInt64 = 1, lastSeq: [String: UInt64] = [:]) {
         self.meetingID = meetingID
         self.identity = identity
+        self.nextSeq = max(1, nextSeq)
+        self.lastSeq = lastSeq
         ring = MeetingKeyRing(meetingID: meetingID)
+    }
+
+    /// The transfer from `senderID` under way, and the pieces of it held.
+    func held(from senderID: String) -> (transfer: String, pieces: [UInt32])? {
+        guard let transfer = latestTransfer[senderID], let entry = partial[transfer] else { return nil }
+        return (transfer, entry.pieces.keys.sorted())
     }
 
     func seal(_ transcript: SharedTranscript) throws -> [SharedMeetingMessage] {
@@ -146,6 +186,12 @@ final class SharedMeetingChannel {
         }
         let piece = try chunk.open(with: key)
         lastSeq[sender.id] = chunk.seq
+        if latestTransfer[sender.id] != chunk.transfer {
+            // A fresh transfer (resealed after the sender relaunched):
+            // drop what was held of the old one.
+            if let old = latestTransfer[sender.id] { partial[old] = nil }
+            latestTransfer[sender.id] = chunk.transfer
+        }
         var entry = partial[chunk.transfer] ?? (sender.id, chunk.count, [:])
         guard entry.sender == sender.id, entry.count == chunk.count else { throw MeetingTrustError.malformed("transfer") }
         entry.pieces[chunk.index] = piece
@@ -228,6 +274,18 @@ public final class SharedMeetingHost {
         return .welcome(.init(consent: consent, envelope: envelope))
     }
 
+    /// What this phone keeps to finish swapping with `guestID` later
+    /// (after a dropped link or a relaunch): see `SharedMeetingSwap`.
+    /// `localRef` is the app's own id for its recording of the meeting.
+    public func pairing(with guestID: String, localRef: String, now: Date = Date()) throws -> SharedMeetingPairing {
+        guard let card = guests[guestID], let grant = channel.ring.current,
+              let consent = consentLog.last(where: { $0.participant.isSameParticipant(as: card) })
+        else { throw MeetingTrustError.notAdmitted }
+        return try SharedMeetingPairing(meetingID: meetingID, role: "host", me: channel.identity.id, myName: name,
+                                        peer: card, peerName: consent.name, grant: grant, localRef: localRef,
+                                        createdAt: now)
+    }
+
     public func seal(_ transcript: SharedTranscript) throws -> [SharedMeetingMessage] {
         guard !guests.isEmpty else { throw MeetingTrustError.consentRequired }
         return try channel.seal(transcript)
@@ -299,6 +357,15 @@ public final class SharedMeetingGuest {
         try channel.ring.accept(grant)
         consentLog.insert(welcome.consent, at: 0)
         state = .joined
+    }
+
+    /// What this phone keeps to finish swapping with the host later: see
+    /// `SharedMeetingSwap`. Only once joined.
+    public func pairing(localRef: String, now: Date = Date()) throws -> SharedMeetingPairing {
+        guard state == .joined, let grant = channel.ring.current else { throw MeetingTrustError.consentRequired }
+        return try SharedMeetingPairing(meetingID: meetingID, role: "guest", me: channel.identity.id, myName: name,
+                                        peer: invite.host, peerName: invite.hostName, grant: grant,
+                                        localRef: localRef, createdAt: now)
     }
 
     public func declined() {

@@ -185,6 +185,202 @@ final class SharedMeetingLinkTests: XCTestCase {
         XCTAssertGreaterThan(combined.agreement, 0.9)
     }
 
+    /// Stage 2 over the network: the link drops mid-transfer (the relay
+    /// in between is cut), then the guest dials the host's reconnect
+    /// service, keyed from the meeting key, and the swap finishes with only
+    /// the missing pieces resent. The QR code's key can't open that link.
+    func testSwapResumesAfterTheLinkDrops() throws {
+        let meetingID = "session-resume"
+        let invite = try SharedMeetingInvite.make(meetingID: meetingID, host: hostID, hostName: "Avery")
+        let host = try SharedMeetingHost(identity: hostID, name: "Avery", invite: invite)
+        let (hostRecording, _) = SharedMeetingFixtures.recording(owner: 0, ownerName: "Avery")
+        let (guestRecording, guestLevels) = SharedMeetingFixtures.recording(owner: 1, ownerName: "Blake", delay: 0.6)
+        let hostShare = SharedTranscript(transcript: hostRecording, meetingID: meetingID, senderID: hostID.id,
+                                         senderName: "Avery", levels: (0..<600_000).map { Float(-($0 % 90)) })
+        let guestShare = SharedTranscript(transcript: guestRecording, meetingID: meetingID, senderID: guestID.id,
+                                          senderName: "Blake", levels: guestLevels)
+        let hostStore = MemorySharedMeetingPairingStore(), guestStore = MemorySharedMeetingPairingStore()
+        var hostSwap: SharedMeetingSwap?
+        var guestSwap: SharedMeetingSwap?
+        var total = 0
+        var hostGot: SharedTranscript?
+        var guestGot: SharedTranscript?
+
+        // Link 1: join, statuses, then two pieces of the host's transcript.
+        let twoPieces = expectation(description: "guest holds two pieces")
+        let link1Closed = expectation(description: "link 1 closed on the guest")
+        var hostSide1: SharedMeetingConnection?
+        let (listener, port) = try listen(invite) { event in
+            guard case .connection(let connection) = event else { return }
+            hostSide1 = connection
+            connection.start { event in
+                guard case .message(let message) = event else { return }
+                do {
+                    switch message {
+                    case .hello(let hello):
+                        connection.send(try host.admit(try host.review(hello)))
+                        let swap = try SharedMeetingSwap(pairing: try host.pairing(with: self.guestID.id, localRef: "h"),
+                                                         identity: self.hostID, store: hostStore)
+                        hostSwap = swap
+                        connection.send(try swap.status())
+                    case .resume(let status):
+                        guard let swap = hostSwap else { return }
+                        _ = try swap.receive(status)
+                        let chunks = try swap.prepare(hostShare)
+                        total = chunks.count
+                        chunks.prefix(2).forEach(connection.send)
+                    default:
+                        XCTFail("host got \(message) on link 1")
+                    }
+                } catch { XCTFail("host: \(error)") }
+            }
+        }
+        let tap1 = try Wiretap(to: port)
+        let tap1Port = tap1.start()
+        let guest = SharedMeetingGuest(identity: guestID, name: "Blake", invite: try SharedMeetingInvite(encoded: invite.encoded))
+        var held = 0
+        let link1 = SharedMeetingConnection(invite: invite, endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: tap1Port)!))
+        link1.start { event in
+            do {
+                switch event {
+                case .ready:
+                    link1.send(try guest.consent())
+                case .message(.welcome(let welcome)):
+                    try guest.receive(welcome)
+                    let swap = try SharedMeetingSwap(pairing: try guest.pairing(localRef: "g"), identity: self.guestID,
+                                                     store: guestStore)
+                    guestSwap = swap
+                    link1.send(try swap.status())
+                case .message(.resume(let status)):
+                    _ = try guestSwap?.receive(status)
+                case .message(.chunk(let chunk)):
+                    XCTAssertNil(try guestSwap?.receive(chunk))
+                    held += 1
+                    if held == 2 { twoPieces.fulfill() }
+                case .message(let other):
+                    XCTFail("guest got \(other) on link 1")
+                case .closed:
+                    guestSwap?.linkClosed()
+                    link1Closed.fulfill()
+                }
+            } catch { XCTFail("guest: \(error)") }
+        }
+        wait(for: [twoPieces], timeout: 20)
+        // The link drops: the relay between the phones goes away.
+        tap1.stop()
+        wait(for: [link1Closed], timeout: 20)
+        listener.cancel()
+        hostSide1?.cancel()
+        listener.queue.sync { hostSwap?.linkClosed() }
+        XCTAssertGreaterThanOrEqual(total, 4)
+
+        // Link 2: the host listens on its reconnect service; the guest dials it.
+        let pairing = try XCTUnwrap(hostSwap?.pairing)
+        let resumeListener = try SharedMeetingListener(pairing: pairing, advertise: false)
+        var resumePort: UInt16 = 0
+        let resumeReady = expectation(description: "reconnect listener")
+        var resent = 0
+        let hostDone = expectation(description: "host saw the guest leave")
+        var hostSide2: SharedMeetingConnection?
+        resumeListener.start { event in
+            switch event {
+            case .ready(let p):
+                resumePort = p ?? 0
+                resumeReady.fulfill()
+            case .connection(let connection):
+                hostSide2 = connection
+                connection.start { event in
+                    guard let swap = hostSwap else { return }
+                    do {
+                        switch event {
+                        case .ready:
+                            connection.send(try swap.status())
+                        case .message(.resume(let status)):
+                            let out = try swap.receive(status)
+                            resent += out.count
+                            out.forEach(connection.send)
+                        case .message(.chunk(let chunk)):
+                            if let done = try swap.receive(chunk) {
+                                hostGot = done
+                                connection.send(try swap.status())
+                            }
+                        case .message(.leave(let leave)):
+                            try swap.receive(leave)
+                            hostDone.fulfill()
+                        case .message(let other):
+                            XCTFail("host got \(other) on link 2")
+                        case .closed:
+                            break
+                        }
+                    } catch { XCTFail("host link 2: \(error)") }
+                }
+            case .failed(let reason):
+                XCTFail(reason)
+            }
+        }
+        wait(for: [resumeReady], timeout: 5)
+
+        // The QR code's key doesn't open the reconnect link.
+        let refused = expectation(description: "code refused")
+        var codeReady = false
+        let withCode = SharedMeetingConnection(invite: invite, endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: resumePort)!))
+        withCode.start { event in
+            switch event {
+            case .ready: codeReady = true
+            case .closed: refused.fulfill()
+            case .message: XCTFail("message over a refused link")
+            }
+        }
+        wait(for: [refused], timeout: 15)
+        XCTAssertFalse(codeReady)
+
+        let tap2 = try Wiretap(to: resumePort)
+        let tap2Port = tap2.start()
+        let guestDone = expectation(description: "guest done")
+        let link2 = SharedMeetingConnection(pairing: try XCTUnwrap(try guestStore.pairing(meetingID: meetingID)),
+                                            endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: tap2Port)!))
+        link2.start { event in
+            guard let swap = guestSwap else { return }
+            do {
+                switch event {
+                case .ready:
+                    link2.send(try swap.status())
+                case .message(.resume(let status)):
+                    try swap.receive(status).forEach(link2.send)
+                    if swap.pairing.isDone {
+                        link2.send(try swap.leave())
+                        guestDone.fulfill()
+                    }
+                case .message(.chunk(let chunk)):
+                    if let done = try swap.receive(chunk) {
+                        guestGot = done
+                        link2.send(try swap.status())
+                        try swap.prepare(guestShare).forEach(link2.send)
+                    }
+                case .message(let other):
+                    XCTFail("guest got \(other) on link 2")
+                case .closed:
+                    break
+                }
+            } catch { XCTFail("guest link 2: \(error)") }
+        }
+        wait(for: [guestDone, hostDone], timeout: 20)
+        link2.cancel()
+        hostSide2?.cancel()
+        resumeListener.cancel()
+        tap2.stop()
+
+        XCTAssertEqual(guestGot, hostShare)
+        XCTAssertEqual(hostGot, guestShare)
+        XCTAssertEqual(resent, total - 2, "only the missing pieces were resent")
+        XCTAssertTrue(try hostStore.all().isEmpty, "host's pairing wiped")
+        XCTAssertTrue(try guestStore.all().isEmpty, "guest's pairing wiped")
+        let wire = tap2.captured
+        for needle in ["subgroup", "Avery", "Blake", "AGTX1", "resume", "meetingID", pairing.serviceName, meetingID] {
+            XCTAssertNil(wire.range(of: Data(needle.utf8)), "\(needle) visible on the reconnect wire")
+        }
+    }
+
     func testWrongCodeCannotCompleteTheHandshake() throws {
         let invite = try SharedMeetingInvite.make(meetingID: "m", host: hostID, hostName: "Avery")
         var hostHeard = false

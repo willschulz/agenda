@@ -18,10 +18,26 @@ public enum SharedMeetingLink {
     public static let maxFrame = 1 << 20
 
     public static func parameters(for invite: SharedMeetingInvite) -> NWParameters {
+        parameters(psk: invite.linkKey, identity: pskIdentity)
+    }
+
+    /// A reconnect: the same TLS settings, keyed from the meeting key both
+    /// phones already hold, so the QR code (which others may have seen)
+    /// plays no part. The PSK identity, sent in the clear, is the same as a
+    /// join's, so the network can't tell a reconnect from a first join.
+    public static func parameters(for pairing: SharedMeetingPairing) -> NWParameters {
+        parameters(psk: pairing.resumeKey, identity: pskIdentity)
+    }
+
+    public static func endpoint(for pairing: SharedMeetingPairing) -> NWEndpoint {
+        .service(name: pairing.serviceName, type: SharedMeetingInvite.serviceType, domain: "local.", interface: nil)
+    }
+
+    static func parameters(psk: SymmetricKey, identity pskName: String) -> NWParameters {
         let tls = NWProtocolTLS.Options()
         let options = tls.securityProtocolOptions
-        let key = invite.linkKey.withUnsafeBytes { DispatchData(bytes: $0) }
-        let identity = Data(pskIdentity.utf8).withUnsafeBytes { DispatchData(bytes: $0) }
+        let key = psk.withUnsafeBytes { DispatchData(bytes: $0) }
+        let identity = Data(pskName.utf8).withUnsafeBytes { DispatchData(bytes: $0) }
         sec_protocol_options_add_pre_shared_key(options, key as __DispatchData, identity as __DispatchData)
         sec_protocol_options_append_tls_ciphersuite(
             options, tls_ciphersuite_t(rawValue: UInt16(TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256))!)
@@ -65,6 +81,14 @@ public final class SharedMeetingConnection: @unchecked Sendable {
                             queue: DispatchQueue = DispatchQueue(label: "agenda.shared-meeting.link")) {
         self.init(NWConnection(to: endpoint ?? SharedMeetingLink.endpoint(for: invite),
                                using: SharedMeetingLink.parameters(for: invite)), queue: queue)
+    }
+
+    /// Reconnect side (the guest): connects to the host's reconnect
+    /// service for `pairing` (or `endpoint`).
+    public convenience init(pairing: SharedMeetingPairing, endpoint: NWEndpoint? = nil,
+                            queue: DispatchQueue = DispatchQueue(label: "agenda.shared-meeting.link")) {
+        self.init(NWConnection(to: endpoint ?? SharedMeetingLink.endpoint(for: pairing),
+                               using: SharedMeetingLink.parameters(for: pairing)), queue: queue)
     }
 
     /// Starts the connection; `handler` runs on `queue`.
@@ -152,6 +176,17 @@ public final class SharedMeetingListener: @unchecked Sendable {
         listener = try NWListener(using: SharedMeetingLink.parameters(for: invite))
         if advertise {
             listener.service = NWListener.Service(name: invite.serviceName, type: SharedMeetingInvite.serviceType)
+        }
+    }
+
+    /// The host's reconnect listener for `pairing`: its own Bonjour name
+    /// and key, both derived from the meeting key.
+    public init(pairing: SharedMeetingPairing, advertise: Bool = true,
+                queue: DispatchQueue = DispatchQueue(label: "agenda.shared-meeting.listener")) throws {
+        self.queue = queue
+        listener = try NWListener(using: SharedMeetingLink.parameters(for: pairing))
+        if advertise {
+            listener.service = NWListener.Service(name: pairing.serviceName, type: SharedMeetingInvite.serviceType)
         }
     }
 
