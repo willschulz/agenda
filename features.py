@@ -3,7 +3,9 @@
 Every contributed feature is a switch that users can turn on or off in
 Settings (CONTRIBUTING.md, "Every feature is a switch"). Adding one means
 adding an entry to FEATURES below, a doc page in docs/features/ (copy
-docs/features/_template.md), and a test named test_<key>_off_unchanged.
+docs/features/_template.md), a test named test_<key>_off_unchanged, and
+tutorial coverage: a Learn Agenda chapter or step named in `tutorial`, or a
+reason in `no_tutorial` (docs/tutorial.md).
 Nothing else: the Settings pane, GET/PATCH /api/features, and storage all
 read this list, and the database never needs another migration for a switch.
 
@@ -25,6 +27,11 @@ APPENDIX_HEADING = re.compile(r"^##\s+Agent appendix\b", re.IGNORECASE | re.MULT
 KEY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,47}$")
 # GitHub's rule for user names: letters, digits, single hyphens, 1-39 characters.
 HANDLE_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+# Where a switch is taught: "web:<chapter>" or "web:<chapter>.<step>" in
+# static/tutorial/tutorial.json, "ios:..." likewise in the iPhone's
+# ios/Sources/Tutorial/tutorial-chapters.json. tests/test_tutorial_sync.py
+# checks that the chapter and step exist.
+TUTORIAL_REF = re.compile(r"^(web|ios):[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)?$")
 SCOPES = ("board", "device")
 STAGES = ("labs", "stable")
 
@@ -54,6 +61,14 @@ class Feature:
     "Contributed by ...". Credit each contributor once, nothing more."""
     mode_labels: tuple[str, ...] = field(default_factory=tuple)
     """Optional button labels for modes, in the same order as kind."""
+    tutorial: str = ""
+    """Where Learn Agenda teaches it (docs/tutorial.md): "web:<chapter>" for a
+    chapter of static/tutorial/tutorial.json, usually a short one marked
+    "feature": "<key>" that Settings' "Show me" opens; "web:<chapter>.<step>"
+    for a step in a main chapter; "ios:..." for the iPhone's chapters."""
+    no_tutorial: str = ""
+    """Instead of `tutorial`: why this switch needs none, in a sentence
+    (nothing on screen changes, say). Every switch sets exactly one of the two."""
 
     @property
     def modes(self) -> tuple[str, ...] | None:
@@ -75,6 +90,7 @@ FEATURES: tuple[Feature, ...] = (
         stage="labs",
         doc="sensitive_meetings.md",
         contributors=("willschulz",),
+        tutorial="web:sensitive-meetings",
     ),
 )
 
@@ -139,6 +155,13 @@ def validate_registry(features: tuple[Feature, ...] | None = None,
                 problems.append(f"{name}: contributor {who!r} must be a GitHub handle, like octocat")
         if len(set(f.contributors)) != len(f.contributors):
             problems.append(f"{name}: a contributor is listed twice")
+        tutorial, no_tutorial = (f.tutorial or "").strip(), (f.no_tutorial or "").strip()
+        if bool(tutorial) == bool(no_tutorial):
+            problems.append(f'{name}: set tutorial= (a Learn Agenda chapter or step, like "web:{f.key.replace("_", "-")}") '
+                            "or no_tutorial= (why it needs none), not both; see docs/tutorial.md")
+        elif tutorial and not TUTORIAL_REF.match(tutorial):
+            problems.append(f'{name}: tutorial {tutorial!r} must look like "web:<chapter>", '
+                            '"web:<chapter>.<step>" or "ios:<chapter>.<step>"')
     return problems
 
 
@@ -192,9 +215,20 @@ def describe(feature: Feature, stored: dict[str, Any]) -> dict[str, Any]:
         "stage": feature.stage,
         "doc": f"docs/features/{feature.doc}",
         "contributors": list(feature.contributors),
+        # A web chapter Settings can open with "Show me" (None otherwise).
+        "tutorial": tutorial_chapter(feature),
         "value": value,
         "device_scoped": device,
     }
+
+
+def tutorial_chapter(feature: Feature) -> str | None:
+    """The web tutorial chapter a switch names as a whole ("web:<chapter>"),
+    which Settings offers as "Show me"; None for a step or an iPhone chapter."""
+    ref = (feature.tutorial or "").strip()
+    if not TUTORIAL_REF.match(ref) or not ref.startswith("web:") or "." in ref:
+        return None
+    return ref[4:]
 
 
 def list_features(conn: sqlite3.Connection) -> list[dict[str, Any]]:

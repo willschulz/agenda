@@ -7,9 +7,14 @@
 // act on things the learner makes along the way ({made:todo1} and so on), so
 // replaying one from Settings › Learn Agenda doesn't disturb existing work.
 //
+// A chapter marked "feature": "<key>" teaches one feature switch
+// (features.py). It stays out of the chapter map and the main run; Settings
+// opens it with "Show me" next to the switch's Learn more.
+//
 // Hooks into the board script (static/index.html), all optional:
 //   Tutorial.boardLoaded(settings)      after each board load
 //   Tutorial.openMap()                  Settings › Learn Agenda
+//   Tutorial.startChapter(id)           Settings › a feature's Show me
 //   Tutorial.emit(name, param)          a thing the user did
 // It also wraps the board's global api() to see each successful request, and
 // reads the board's globals (state, CATEGORY_ORDER, rowsEditor, boardZoom).
@@ -696,9 +701,12 @@
   const CURSOR = '<svg viewBox="0 0 26 26"><path d="M5 3l15 11-6.4 1 3.8 7.4-3 1.5-3.8-7.4L6 21z" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>';
 
   function chapterIndex(id) { return T.content.chapters.findIndex(c => c.id === id); }
+  // The main run: every chapter but the ones that teach a single feature.
+  function inMainRun(c) { return !c.feature && (!c.firstRun || T.setupAvailable); }
   function nextChapter() {
+    if (T.chapter && T.chapter.feature) return null;
     const i = chapterIndex(T.chapter && T.chapter.id);
-    return i >= 0 ? T.content.chapters.slice(i + 1).find(c => !c.firstRun || T.setupAvailable) || null : null;
+    return i >= 0 ? T.content.chapters.slice(i + 1).find(inMainRun) || null : null;
   }
 
   function renderCard(force) {
@@ -1002,6 +1010,12 @@
           T.marks[name] = $$(css.join('=')).length;
         }
         else if (verb === 'api') await callApi(arg);
+        else if (verb === 'click') {
+          // Open what the step teaches the way its own button does, even a
+          // button the page hides (the Mac app hides some header buttons).
+          const target = document.querySelector(resolve(arg));
+          if (target) target.click();
+        }
         else if (verb === 'top') window.scrollTo({ top: 0, behavior: 'auto' });
         else if (verb === 'scroll') {
           await sleep(30);
@@ -1109,14 +1123,16 @@
     if (!skipped && !T.progress.completed.includes(id)) T.progress.completed.push(id);
     T.progress.current = null;
     saveProgress();
-    T.phase = nextChapter() ? 'done' : 'finished';
+    // A feature's chapter ends on its own "done" card, not the Learn Agenda finale.
+    T.phase = nextChapter() || T.chapter.feature ? 'done' : 'finished';
     closeBoardOverlays();
     renderCard(true);
   }
 
   function continueOn() {
     const following = nextChapter();
-    if (following) runChapter(following.id, 0);
+    if (T.chapter && T.chapter.feature) exitTutorial();
+    else if (following) runChapter(following.id, 0);
     else { T.phase = 'finished'; renderCard(true); }
   }
 
@@ -1175,7 +1191,7 @@
     }
     clearTimeout(T.idleTimer);
     loop();
-    const chapters = T.content.chapters.filter(c => !c.firstRun || T.setupAvailable);
+    const chapters = T.content.chapters.filter(inMainRun);
     const firstOpen = chapters.find(c => !T.progress.completed.includes(c.id));
     const canStart = true;
     scrim = h('div', { class: 'tut-scrim', 'data-tutorial-ui': '', onclick: closeMap });
@@ -1299,6 +1315,10 @@
       if (!T.booting) T.booting = boot();
       T.booting.then(openMap);
     },
+    startChapter: (id) => {
+      if (!T.booting) T.booting = boot();
+      T.booting.then(() => { ensureRoot(); runChapter(id, 0); });
+    },
     emit: (name, param) => { if (T.phase === 'step') record({ kind: 'event', name: String(name), param }); },
   };
 
@@ -1353,7 +1373,7 @@
     },
     log: () => T.log.slice(),
     records: () => T.records.map(r => ({ kind: r.kind, method: r.method, path: r.path, name: r.name, body: r.body, t: Math.round(r.t), since: Math.round(T.stepStarted) })),
-    chapters: () => T.content.chapters.map(c => ({ id: c.id, steps: c.steps.map(s => s.id) })),
+    chapters: () => T.content.chapters.map(c => ({ id: c.id, feature: c.feature || null, steps: c.steps.map(s => s.id) })),
     resolve,
   };
 })();

@@ -88,6 +88,7 @@ mac/Agenda/scripts/try-first-run.sh --keep   # relaunch, keeping its data
 | The HTTP API | `main.py` |
 | Stored data | `db.py`: additive, idempotent migrations only |
 | A feature's on/off switch | `features.py` plus `docs/features/<key>.md` |
+| The Learn Agenda tutorial | `static/tutorial/tutorial.json` (board), `ios/Sources/Tutorial/tutorial-chapters.json` (iPhone); how-to in `docs/tutorial.md` |
 | Board ordering / todo hierarchy | `board_order.py`, `todo_structure.py` |
 | The Mac app shell | `mac/Agenda/Sources/Agenda/` (SwiftUI) |
 | Agent setup files users install | `agent-integration/` (rules, docs, API reference) |
@@ -143,6 +144,10 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
   it lists files, data, invariants, and the off test.
 - Name the off test `test_<key>_off_unchanged`. `tests/test_features.py`
   fails if a registered switch has no doc page or no such test.
+- Give it a tutorial: a short Learn Agenda chapter marked
+  `"feature": "<key>"`, named in `tutorial="web:<chapter>"`, which
+  Settings opens with **Show me** once the switch is on (see "Before you
+  say it's done" and `docs/tutorial.md`).
 - Older settings (`points_enabled`, `board_sort`, ...) stay in the
   `settings` table because the iPhone app syncs them. Don't move them,
   and don't add new switches there.
@@ -157,8 +162,30 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
 1. Show the user the change running in `scripts/dev.sh` (or the sandbox app).
 2. Add or update a test where practical: Python in `tests/test_*.py`
    (`unittest`), Swift in `mac/Agenda/Tests/` or `apple/AgendaSyncCore/Tests/`.
-3. Run `scripts/check.sh` (the same checks as CI) and fix what fails. Never
-   weaken a test or the privacy gate to get it passing.
+3. **Teach it in Learn Agenda, or say why not.** Every change someone can
+   see ships with its tutorial in the same PR (`docs/tutorial.md`):
+   - A new feature switch: a short chapter marked `"feature": "<key>"`
+     (two to five steps), named in the switch's `tutorial=` and on its doc
+     page's `**Tutorial:**` line. Settings opens it with **Show me**.
+   - Any other visible change (a fix, a new or renamed control, label,
+     shortcut or flow): add or update the steps it touches, word for word
+     with the screen, on the board and on the iPhone.
+   - Changing or removing something a step points at? Search both step
+     files for its id, class and on-screen words, and update those steps
+     now, not later.
+   - Nothing visible changed (tests, tooling, an internal fix)? Write
+     "No tutorial needed: <reason>" in the PR; for a switch, put the reason
+     in `no_tutorial=`.
+   Then play it: `node tests/browser/tutorial_walkthrough.mjs <shots-dir>`
+   (its own port and throwaway board), and look at the screenshot of every
+   step you added or changed: the card mustn't cover what the step teaches,
+   only the thing to use should pulse, and the words must match the screen.
+   Fix what you see before calling it done. If you can't finish a tutorial,
+   say so in the PR: the maintainer's agent writes it before merging.
+4. Run `scripts/check.sh` (the same checks as CI) and fix what fails. Never
+   weaken a test or the privacy gate to get it passing. It includes
+   `tests/test_tutorial_sync.py`, which fails when a tutorial step points at
+   an element, anchor or request that's gone, or a switch names no tutorial.
 
 ## Sharing the change
 
@@ -171,8 +198,9 @@ request and need the maintainer's review.
    PRs get reviewed and released fastest.
 3. Commit, push, and open the PR with `gh pr create`. Fill in the template in
    plain English: what changed, why, the switch that turns it on and its
-   default, how it was tested, and a screenshot for anything visible. Leave
-   maintainer edits allowed: the maintainer may tidy the PR before merging.
+   default, its tutorial (or why it needs none), how it was tested, and a
+   screenshot for anything visible. Leave maintainer edits allowed: the
+   maintainer may tidy the PR before merging.
 4. Don't merge it yourself. Tell the user it's waiting for review and that,
    once merged, it reaches every installed Agenda, theirs included, through
    the next automatic update.

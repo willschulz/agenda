@@ -129,14 +129,6 @@
           "padding": 4
         },
         {
-          "id": "meter",
-          "anchor": "#ip-effort-meter",
-          "title": "How much is in flight",
-          "body": "Everything you've started adds up here, against a limit you set in Settings. When it fills, finish something before you start something new.",
-          "when": "!!$('#ip-effort-meter')",
-          "padding": 6
-        },
-        {
           "id": "finish",
           "anchor": ".todo[data-todo-id=\"{made:todo1}\"] .todo-check",
           "keepClear": ".card",
@@ -204,7 +196,7 @@
           "keepClear": ".card",
           "placement": "right",
           "title": "Points for bigger jobs",
-          "body": "Effort points weigh big jobs more than small ones (1, 2, 3, 5, 8, 13). They feed the dots and the in-flight meter. Rather count tasks? Turn points off in Settings.",
+          "body": "Effort points weigh big jobs more than small ones (1, 2, 3, 5, 8, 13). They feed the dots, so a big job counts for more on the day you finish it. Rather count tasks? Turn points off in Settings.",
           "doThis": "Click the points badge on <b>{text:todo2}</b> and pick <b>5</b>",
           "completeOn": "api:PATCH /api/todos/{made:todo2} {\"effort\":5}",
           "show": { "do": "click" },
@@ -641,10 +633,10 @@
         },
         {
           "id": "points",
-          "also": "#setting-daily-goal, #setting-ip-limit",
+          "also": "#setting-daily-goal",
           "anchor": "#settings-pane .settings-group:has(#setting-points-enabled)",
-          "title": "Points, goals and limits",
-          "body": "Turn effort points on or off, and set your daily goal and the in-flight limit you saw on the meter.",
+          "title": "Points and goals",
+          "body": "Turn effort points on or off, and set your daily goal: how much finished work fills a day's dot.",
           "padding": 4
         },
         {
@@ -691,6 +683,59 @@
           "title": "Agenda on your iPhone",
           "body": "With the iPhone app, your board syncs through your own iCloud account: no server, no sign-up. Your Mac stays in charge, and the phone works offline.",
           "onStart": ["close"]
+        }
+      ]
+    },
+    {
+      "id": "sensitive-meetings",
+      "feature": "sensitive_meetings",
+      "title": "Sensitive meetings",
+      "summary": "Mark a meeting so an agent's review of it stays on your board.",
+      "wrapUp": "Mark or unmark any meeting from its window. A sensitive meeting's review stays on your board.",
+      "steps": [
+        {
+          "id": "pick",
+          "onStart": [
+            "close",
+            "click:#meetings-btn"
+          ],
+          "anchor": "#meetings-list .meeting-row button",
+          "title": "Pick a meeting",
+          "body": "These are your meetings. Open one you'd rather keep close: a personnel conversation, a health matter, anything that shouldn't leave your board.",
+          "doThis": "Click a meeting",
+          "missingHint": "No meetings yet. Once you have one (recorded on your iPhone or Mac, or dragged onto the board), come back with <b>Show me</b> in Settings.",
+          "completeOn": "appear:#meeting-modal[open]",
+          "show": {
+            "do": "click"
+          },
+          "padding": 4
+        },
+        {
+          "id": "mark",
+          "anchor": "#meeting-modal .meeting-sensitive-toggle",
+          "when": "!$('#meeting-modal .meeting-meta .meeting-sensitive')",
+          "title": "Mark it sensitive",
+          "body": "This button is here while <b>Sensitive meetings</b> is on. Nothing is marked until you mark it, one meeting at a time.",
+          "doThis": "Click <b>Mark sensitive</b>",
+          "completeOn": "api:PUT /api/meetings/*/sensitive {\"sensitive\":true}",
+          "show": {
+            "do": "click"
+          },
+          "padding": 4
+        },
+        {
+          "id": "label",
+          "anchor": "#meeting-modal .meeting-meta .meeting-sensitive",
+          "title": "What changes",
+          "body": "The grey <b>Sensitive</b> label shows here and in the Meetings list. When you ask an agent to review this meeting, Agenda tells it to keep the whole review on your board: no summary page for the others, no share links, nothing put into other tools.",
+          "padding": 4
+        },
+        {
+          "id": "limits",
+          "anchor": "#meeting-modal .meeting-sensitive-toggle",
+          "title": "What it can't do",
+          "body": "Your agent still reads the transcript, so it reaches that agent's AI provider like any conversation. If a meeting mustn't reach any AI service, read it yourself in Agenda. Changed your mind? <b>Unmark sensitive</b> undoes it.",
+          "padding": 4
         }
       ]
     }

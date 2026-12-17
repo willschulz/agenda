@@ -45,3 +45,7 @@ feature back on.
   the board renders exactly as before"
 - **Off test:** `test_feature_key_off_unchanged` in `tests/test_<...>.py`
   shows that with the switch off nothing changes
+- **Tutorial:** `web:feature-key`, the Learn Agenda chapter that teaches it
+  (the same reference as `tutorial=` in `features.py`), or
+  `none: <why it needs none>` (the same reason as `no_tutorial=`). See
+  `docs/tutorial.md`.

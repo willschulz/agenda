@@ -21,7 +21,7 @@ PLACEHOLDER = re.compile(r"\{(proj|todo|name|made|text|madeProj|row|rowLabel|row
 ANY_BRACE = re.compile(r"\{([a-zA-Z]+)(?::[^}]*)?\}")
 KNOWN_KINDS = {"proj", "todo", "name", "made", "text", "madeProj", "row", "rowLabel", "rowsFilled", "rowsTotal"}
 COMPLETE_FORMS = ("api:", "appear:", "gone:", "js:", "event:")
-ON_START_VERBS = {"close", "top", "scroll", "settings", "collapse", "expand", "later",
+ON_START_VERBS = {"close", "top", "scroll", "settings", "collapse", "expand", "later", "click",
                   "blur", "focus", "zoom", "rows", "norows", "mark", "api"}
 SHOW_KINDS = {"click", "drag", "type", "hold", "key"}
 

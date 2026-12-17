@@ -3823,11 +3823,26 @@ function renderFeatureRow(f) {
   if (f.contributors && f.contributors.length) facts.push('Contributed by ' + f.contributors.join(', '));
   if (f.device_scoped) facts.push('this device only');
   const meta = facts.length ? [el('span', {}, [facts.join(' · ')]), learn] : [learn];
+  if (featureCanShowMe(f)) {
+    meta.push(el('button', { type: 'button', class: 'feature-learn feature-showme', onclick: () => startFeatureTutorial(f) }, ['Show me']));
+  }
   return el('div', { class: 'feature-row', 'data-feature': f.key }, [
     control,
     el('p', { class: 'settings-hint' }, [f.summary]),
     el('p', { class: 'settings-hint feature-meta' }, meta),
   ]);
+}
+
+/** A switch with its own Learn Agenda chapter (features.py `tutorial`), once
+ *  it's on: a bool that's off has nothing on screen to show yet. */
+function featureCanShowMe(f) {
+  return !!(f.tutorial && window.Tutorial && window.Tutorial.startChapter)
+    && (f.kind !== 'bool' || agendaFeature(f.key) === true);
+}
+
+function startFeatureTutorial(f) {
+  // The chapter closes Settings and any dialog itself before it starts.
+  window.Tutorial.startChapter(f.tutorial);
 }
 
 async function openFeatureDoc(f) {
@@ -3839,6 +3854,11 @@ async function openFeatureDoc(f) {
   try {
     const doc = await api('GET', `/api/features/${encodeURIComponent(f.key)}/doc`);
     renderSafeMarkdown(body, doc.markdown);
+    if (featureCanShowMe(f)) {
+      body.append(el('p', {}, [el('button', {
+        type: 'button', class: 'btn-sm feature-showme', onclick: () => startFeatureTutorial(f),
+      }, ['Show me how'])]));
+    }
   } catch {
     body.textContent = f.summary;
   }
@@ -4437,7 +4457,7 @@ function renderMeetingModal(m) {
   // A marked meeting keeps its mark and its Unmark button with the switch off.
   const sensitiveOn = m.sensitive === true || (agendaFeature('sensitive_meetings') && 'sensitive' in m);
   const sensitiveToggle = sensitiveOn ? el('button', {
-    type: 'button', class: 'meeting-link',
+    type: 'button', class: 'meeting-link meeting-sensitive-toggle',
     title: m.sensitive ? 'Let agents treat this meeting like any other' : 'Keep reviews of this meeting on your own board',
     onclick: async () => {
       try { await api('PUT', `/api/meetings/${m.id}/sensitive`, { sensitive: !m.sensitive }); }

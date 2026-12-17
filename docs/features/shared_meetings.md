@@ -77,6 +77,10 @@ already swapped stay where they are.
   `ios/Tests/SharedMeetingsTests.swift`: off by default, the controller
   stays idle, a meeting transcribed as usual adds no recording and stores
   no consent file, and a stored pairing is neither resumed nor touched.
+- **Tutorial:** none: it needs two iPhones in one room, so the iPhone's
+  one-device Learn Agenda can't walk it; the phones' own invite, consent
+  and approval screens explain each step as it happens. A guided version
+  is a follow-up once the iPhone tutorial can run a chapter per feature.
 - **Files:** `apple/AgendaMeetingCore/Sources/AgendaMeetingCore/`
   `SharedMeetingInvite.swift` (QR code), `SharedMeetingSession.swift`
   (protocol and consent), `SharedTranscript.swift` (what is shared, sealed
