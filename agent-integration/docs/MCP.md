@@ -75,6 +75,11 @@ The server also offers one MCP prompt, `meeting_review` (in Claude Code:
 6. Offer to start sub-agents on the user's action items: first those that
    need no questions, then the rest once the user answers.
 
+With the Labs switch **Sensitive meetings** on, a meeting the user marked
+sensitive comes with stricter steps: everything stays on the user's board,
+with no summary page, publishing, share links or other tools, and the agent
+says so up front ([sensitive_meetings](../../docs/features/sensitive_meetings.md)).
+
 ## Setup
 
 The server ships inside Agenda.app. Keep Agenda running, open **Settings**,
