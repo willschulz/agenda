@@ -652,7 +652,11 @@ final class MeetingCloudSender: @unchecked Sendable {
     var isEnabled: Bool {
         // The preview board never syncs, and builds without the iCloud
         // entitlement (unsigned simulator runs) would trap in CKContainer.
+        #if DEBUG
         AgendaCloudKit.isAvailable && !AgendaPreviewData.isEnabled
+        #else
+        AgendaCloudKit.isAvailable
+        #endif
     }
 
     private func ensureZone() async throws {
