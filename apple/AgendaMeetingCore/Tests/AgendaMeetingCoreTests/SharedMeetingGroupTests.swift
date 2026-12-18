@@ -438,8 +438,11 @@ final class SharedMeetingGroupTests: XCTestCase {
         let chunks = result.outgoing.compactMap { m -> SharedTranscriptChunk? in
             if case .chunk(let c) = m { return c } else { return nil }
         }
-        XCTAssertGreaterThan(chunks.count, 4)
-        for chunk in chunks.prefix(3) { room.fromHub(try room.hub.receive(.chunk(chunk), from: blake)) }
+        // Part of Casey's copy, whatever order the recipients go out in
+        // (by id, and ids are random).
+        let forCasey = chunks.filter { $0.recipientID == casey }
+        XCTAssertGreaterThan(forCasey.count, 2)
+        for chunk in forCasey.prefix(2) { room.fromHub(try room.hub.receive(.chunk(chunk), from: blake)) }
         room.drop(blake)
         try room.pump()
 
