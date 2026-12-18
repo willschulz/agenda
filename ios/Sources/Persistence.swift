@@ -246,8 +246,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     private var tombstoneRevisions: [String: Int] = [:]
     static let pendingStallInterval: TimeInterval = 120
 
+    /// Kept in memory only (the sample board, previews, tests): nothing of
+    /// it is written to disk.
+    let isInMemoryOnly: Bool
+
     /// `storeURL` is for tests that reopen a store, as a relaunch does.
     init(inMemory: Bool = false, storeURL: URL? = nil) {
+        isInMemoryOnly = storeURL == nil && inMemory
         do {
             let configuration = storeURL.map {
                 ModelConfiguration("AgendaOffline", url: $0, cloudKitDatabase: .none)
@@ -3708,16 +3713,36 @@ extension MobileAgendaStore {
     }
 }
 
-#if DEBUG
 extension MobileAgendaStore {
-    /// Sample boards only (`AgendaPreviewMacConfirms`): what a Mac would do
-    /// with every pending change, so a walkthrough can make several changes
-    /// to one todo. Writes the board as it looks now as canonical, then
-    /// drops the pending changes.
-    func previewAcceptPendingMutations(records: [CKRecord]) async {
+    /// Boards that exist only on this phone (Try a sample board, and the
+    /// simulator's `AgendaPreviewMacConfirms`), never the real one: what a
+    /// Mac would do with every pending change, so the person can make
+    /// several changes to one todo. Writes the board as it looks now as
+    /// canonical, then drops the pending changes.
+    func standInMacAcceptPendingMutations(records: [CKRecord]) async {
         _ = await applyFetchedCycle(
             AgendaCloudFetchCycle(records: records, physicalDeletions: [], zoneDeleted: false)
         )
+        // Settings changed here become the board's, as the Mac would
+        // publish them.
+        if !pendingSettings.isEmpty {
+            let current = settings
+            let base = boardOrderSnapshot
+            applyBoardOrder(AgendaBoardOrderSnapshot(
+                generatedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(1)),
+                rows: base?.rows ?? [:],
+                rowDefinitions: base?.rowDefinitions,
+                pointsEnabled: current.pointsEnabled,
+                dailyGoal: current.dailyGoal,
+                dayOverrides: base?.dayOverrides,
+                runningTodoIDs: base?.runningTodoIDs,
+                settings: AgendaBoardSettings(
+                    velGoal: current.velGoal, retireHours: current.retireHours, boardSort: current.boardSort
+                ),
+                touchedTodoIDs: base?.touchedTodoIDs,
+                chainedScalarEdits: base?.chainedScalarEdits
+            ))
+        }
         let now = ISO8601DateFormatter().string(from: Date())
         for mutation in pendingMutations() {
             if mutation.operation == .delete {
@@ -3740,4 +3765,3 @@ extension MobileAgendaStore {
         reloadPublishedValues()
     }
 }
-#endif

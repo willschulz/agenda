@@ -5,8 +5,9 @@ import Foundation
 /// there, an anchor where its control is drawn (`.tutorialAnchor`), and a
 /// `Tutorial.emit` call where the person does the thing. The engine stays.
 ///
-/// The tour runs on the person's own board and acts only on todos they add
-/// during a chapter, as the Mac's does: there is no practice board.
+/// The tour runs on the board on screen and acts only on todos the person
+/// adds during a chapter, as the Mac's does. Before their Mac's board
+/// arrives, they can play it on Try a sample board (`SampleBoard.swift`).
 ///
 /// Templates in anchors, params and copy:
 /// - `{project}` the id of the board's first project (`{projectName}` its name);

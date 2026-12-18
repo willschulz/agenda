@@ -22,6 +22,7 @@ private struct AgendaProjectSheetRoute: Identifiable {
 /// whole board; todos are changed where they are, on their cards.
 struct ContentView: View {
     @EnvironmentObject private var sync: MobileSyncController
+    @EnvironmentObject private var samples: AgendaSampleBoard
     @StateObject private var board = AgendaBoardController()
     @State private var showingMeetings = false
     @State private var meetingProjectID: String?
@@ -70,7 +71,7 @@ struct ContentView: View {
                     pointsEnabled: sync.store.pointsEnabled
                 ), showMeetings: {
                     meetingProjectID = nil
-                    showingMeetings = true
+                    openMeetings()
                 }, showSearch: {
                     showingSearch = true
                 }, showUsage: {
@@ -78,8 +79,14 @@ struct ContentView: View {
                 }, showSettings: {
                     showingSettings = true
                 })
-                AgendaSyncBanner(status: sync.status, error: sync.store.lastError)
-                    .padding(.horizontal, 18)
+                Group {
+                    if sync.isSample {
+                        AgendaSampleBanner()
+                    } else {
+                        AgendaSyncBanner(status: sync.status, error: sync.store.lastError)
+                    }
+                }
+                .padding(.horizontal, 18)
             }
             // The bar's background and rule run under the side safe areas,
             // edge to edge like the board below it.
@@ -143,7 +150,7 @@ struct ContentView: View {
                 meetingProjectID = projectID
                 // Let the project sheet finish closing first.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                    showingMeetings = true
+                    openMeetings()
                 }
             }
             .presentationDetents([.medium, .large])
@@ -199,6 +206,16 @@ struct ContentView: View {
         .tint(AgendaPalette.accent)
         .environment(\.agendaPointsEnabled, sync.store.pointsEnabled)
         .environment(\.tutorialAnchorsActive, tutorial.active)
+    }
+
+    /// Meetings record and send audio through iCloud for the Mac to
+    /// transcribe, so the sample board, which stays on this phone, has none.
+    private func openMeetings() {
+        if sync.isSample {
+            board.showToast("Meetings need Agenda for Mac, so the sample board has none.")
+        } else {
+            showingMeetings = true
+        }
     }
 
     private var paceDockShown: Bool {
@@ -293,6 +310,23 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .tint(AgendaPalette.accent)
             .foregroundStyle(AgendaPalette.background)
+            if !sync.isSample {
+                VStack(spacing: 6) {
+                    Button("Try a sample board") {
+                        AgendaHaptics.tap()
+                        let hasBoard = !sync.store.projects.isEmpty
+                        Task { await samples.open(liveHasBoard: hasBoard) }
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(AgendaPalette.accent)
+                    .accessibilityIdentifier("try-sample-board")
+                    Text("Made-up projects to try the app on. They stay on this iPhone and are never synced.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, 6)
+            }
             Text(sync.status)
                 .font(.footnote)
                 .foregroundStyle(.secondary)

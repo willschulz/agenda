@@ -58,6 +58,14 @@ roles, or certificate creation can still hold up availability.
   readable. Edit only the todo inside `CloudKit Sync Test`, then confirm it
   appears in Agenda on the matching Mac. Don't put sensitive information in
   the fixture.
+- **Without a Mac (Beta App Review, a first look):** on the first screen,
+  "Waiting for your Mac", tap **Try a sample board**. It opens a made-up
+  board, marked "Sample board — not synced", that stays on the phone: it is
+  never written to iCloud or mixed into the real board, and a stand-in Mac on
+  the phone confirms each change, so todos can be ticked, added and edited.
+  Learn Agenda (the offer at the bottom, or Settings) plays on it. **Exit**
+  in the banner discards it. If the Mac's board arrives meanwhile, the banner
+  offers **Open your board** instead.
 - **Feedback email:** use the App Store Connect account contact.
 - **Export compliance:** no custom or non-exempt encryption; networking uses
   Apple's CloudKit/HTTPS stack.
@@ -74,7 +82,8 @@ roles, or certificate creation can still hold up availability.
    signed into the tester's own iCloud account. Then open Agenda → Settings
    (⌘,, the board's Settings panel) and, under **This Mac**, turn on **Sync
    with iPhone and iPad**: it's off on a new install, and
-   the iPhone shows "Waiting for your Mac" until it's on. (A Mac that synced
+   the iPhone shows "Waiting for your Mac" until it's on (Try a sample board
+   there shows the app meanwhile). (A Mac that synced
    with an earlier version keeps syncing; the switch starts on there.)
 2. Confirm the tester's local SQLite database and localhost API keep working
    when CloudKit is unavailable.

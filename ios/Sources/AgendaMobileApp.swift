@@ -10,11 +10,10 @@ struct AgendaMobileApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            AgendaRootView(live: appDelegate.sync)
                 .preferredColorScheme(
                     appearance == "light" ? .light : appearance == "dark" ? .dark : nil
                 )
-                .environmentObject(appDelegate.sync)
                 .environmentObject(meetings)
                 .task {
                     appDelegate.sync.start()

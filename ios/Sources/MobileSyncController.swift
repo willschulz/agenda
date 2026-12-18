@@ -71,7 +71,15 @@ final class MobileSyncController: ObservableObject {
     var notice: ((String) -> Void)?
 
     let store: MobileAgendaStore
+    /// Try a sample board's controller: an in-memory store, no sync engine
+    /// (nothing reaches iCloud), and a stand-in Mac on the phone.
+    let isSample: Bool
+    private var sampleSeeded = false
+    static let sampleStatus = "Sample board — changes stay on this iPhone"
     private var engine: AgendaSyncEngine?
+    /// Whether this controller has a CloudKit sync engine (never, for the
+    /// sample board).
+    var hasSyncEngine: Bool { engine != nil }
     private var storeObservation: AnyCancellable?
     private var pendingCountObservation: AnyCancellable?
     private var pollTask: Task<Void, Never>?
@@ -89,13 +97,14 @@ final class MobileSyncController: ObservableObject {
         identifier: agendaCloudContainerIdentifier
     ).privateCloudDatabase
 
-    init() {
+    init(sample: Bool = false) {
+        isSample = sample
 #if DEBUG
-        store = AgendaPreviewData.isEnabled
+        store = sample || AgendaPreviewData.isEnabled
             ? MobileAgendaStore(inMemory: true)
             : MobileAgendaStore()
 #else
-        store = MobileAgendaStore()
+        store = sample ? MobileAgendaStore(inMemory: true) : MobileAgendaStore()
 #endif
         storeObservation = store.objectWillChange.sink { [weak self] _ in
             self?.requestUIInvalidation()
@@ -138,8 +147,22 @@ final class MobileSyncController: ObservableObject {
         }
     }
 
+    /// Loads the sample board (sample controllers only).
+    func seedSample() async {
+        guard isSample, !sampleSeeded else { return }
+        sampleSeeded = true
+        status = Self.sampleStatus
+        await AgendaSampleBoardContent.seed(store)
+    }
+
     func start() {
         guard engine == nil else { return }
+        if isSample {
+            // Never a sync engine: the sample board stays on this phone.
+            status = Self.sampleStatus
+            if !sampleSeeded { Task { await seedSample() } }
+            return
+        }
 #if DEBUG
         if AgendaPreviewData.isEnabled {
             status = "Offline preview — private iCloud is not connected"
@@ -223,6 +246,11 @@ final class MobileSyncController: ObservableObject {
     /// `maxWait`, whichever comes first: when iCloud is throttling, a check
     /// can take minutes, and the status line shows the rest of it.
     func refresh(maxWait: Duration = .seconds(4)) async {
+        if isSample {
+            // Nothing to fetch; hold the spinner a moment.
+            try? await Task.sleep(for: .seconds(1))
+            return
+        }
 #if DEBUG
         if AgendaPreviewData.isEnabled {
             // Preview data: nothing to fetch; hold the spinner a moment.
@@ -942,9 +970,10 @@ final class MobileSyncController: ObservableObject {
             notice?(error)
         }
         guard !records.isEmpty else { return }
+        scheduleStandInConfirmation()
         Task {
             guard let engine else {
-                status = "Saved offline — will send when iCloud reconnects"
+                status = noEngineStatus
                 return
             }
             do {
@@ -1015,20 +1044,13 @@ final class MobileSyncController: ObservableObject {
             status = "Edit could not be queued: \(error.localizedDescription)"
             return false
         }
-#if DEBUG
-        if AgendaPreviewData.macConfirms {
-            Task {
-                try? await Task.sleep(for: .seconds(8))
-                await AgendaPreviewData.confirmPending(store)
-            }
-        }
-#endif
+        scheduleStandInConfirmation()
         Task {
             if engine == nil {
                 start()
             }
             guard let engine else {
-                status = "Saved offline — will send when iCloud reconnects"
+                status = noEngineStatus
                 return
             }
             do {
@@ -1051,12 +1073,13 @@ final class MobileSyncController: ObservableObject {
         replacement: (record: CKRecord, replacedRecordID: CKRecord.ID)
     ) {
         status = statusText
+        scheduleStandInConfirmation()
         Task {
             if engine == nil {
                 start()
             }
             guard let engine else {
-                status = "Saved offline — will send when iCloud reconnects"
+                status = noEngineStatus
                 return
             }
             await engine.replaceStagedRecord(
@@ -1073,6 +1096,34 @@ final class MobileSyncController: ObservableObject {
                 )
                 status = "Saved offline — will retry automatically"
             }
+        }
+    }
+
+    /// What the status says when a change can't go to iCloud now.
+    private var noEngineStatus: String {
+        isSample ? Self.sampleStatus : "Saved offline — will send when iCloud reconnects"
+    }
+
+    /// The sample board's stand-in Mac (and the simulator's
+    /// `-AgendaPreviewMacConfirms`): confirms what's waiting a moment
+    /// later, as a Mac would. Never on the real board.
+    private var standInMacConfirms: Bool {
+        guard store.isInMemoryOnly else { return false }
+        if isSample { return true }
+#if DEBUG
+        return AgendaPreviewData.macConfirms
+#else
+        return false
+#endif
+    }
+
+    private func scheduleStandInConfirmation() {
+        guard standInMacConfirms else { return }
+        let delay: Duration = isSample ? .seconds(3) : .seconds(8)
+        Task {
+            try? await Task.sleep(for: delay)
+            await AgendaLocalBoardRecords.confirmPending(store)
+            if isSample { status = Self.sampleStatus }
         }
     }
 

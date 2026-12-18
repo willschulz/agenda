@@ -15,6 +15,10 @@ import XCTest
 final class TutorialWalkthroughUITests: XCTestCase {
     private var app: XCUIApplication!
     private var shot = 0
+    /// What the board on screen holds: the preview board by default, the
+    /// sample board (Try a sample board) in `testWholeTutorialOnTheSampleBoard`.
+    private var pinchText = "Review iOS board on physical iPhone"
+    private var firstProjectName = "Agenda"
 
     override func setUp() {
         continueAfterFailure = false
@@ -34,6 +38,27 @@ final class TutorialWalkthroughUITests: XCTestCase {
         let only = ProcessInfo.processInfo.environment["TUTORIAL_START_CHAPTER"] ?? ""
         if !only.isEmpty { app.launchArguments += ["-UITestTutorialChapter", only] }
         app.launch()
+        try playTour(only: only)
+    }
+
+    /// The same tour on Try a sample board, as someone without a Mac (an
+    /// App Store reviewer, say) would play it: no preview data, an empty
+    /// board waiting for the Mac, then the sample and its own stand-in Mac.
+    func testWholeTutorialOnTheSampleBoard() throws {
+        app.launchEnvironment["AGENDA_PREVIEW_DATA"] = nil
+        app.launchArguments.removeAll { $0 == "-AgendaPreviewMacConfirms" || $0 == "YES" }
+        app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES", "-UITestTutorialReset"]
+        pinchText = "Tap a todo's circle to start it, and again to finish it"
+        firstProjectName = "Getting Started"
+        app.launch()
+        let tryIt = app.buttons["try-sample-board"]
+        XCTAssertTrue(tryIt.waitForExistence(timeout: 15), "Try a sample board on the waiting screen")
+        tryIt.tap()
+        XCTAssertTrue(any("sample-board-banner").waitForExistence(timeout: 10))
+        try playTour(only: "")
+    }
+
+    private func playTour(only: String) throws {
         if only.isEmpty {
             let start = app.buttons["tutorial.offer.start"]
             XCTAssertTrue(start.waitForExistence(timeout: 15), "the first-run offer did not appear")
@@ -206,14 +231,14 @@ final class TutorialWalkthroughUITests: XCTestCase {
         case "board.zoom-out":
             // High on the card: a pinch whose finger lifts over "Later…"
             // toggles that list (the board's pinch doesn't cancel the tap).
-            app.staticTexts["Review iOS board on physical iPhone"].pinch(withScale: 0.45, velocity: -1.5)
+            app.staticTexts[pinchText].pinch(withScale: 0.45, velocity: -1.5)
         case "board.day-detail":
             // Outside the popover and the card, in the board's margin.
             let card = any("tutorial.card").frame
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: 6, dy: card.maxY + 20)).tap()
         case "todos.add", "menu.add", "details.add":
-            let field = app.textFields["add-todo-Agenda"]
+            let field = app.textFields["add-todo-\(firstProjectName)"]
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             touch(field)
             XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard")

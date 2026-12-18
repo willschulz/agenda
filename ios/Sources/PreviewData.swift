@@ -57,17 +57,7 @@ enum AgendaPreviewData {
 
     @MainActor
     static func confirmPending(_ store: MobileAgendaStore) async {
-        do {
-            let now = ISO8601DateFormatter().string(from: Date())
-            let records = try store.todos.map { todo -> CKRecord in
-                var value = todo
-                if value.completed, value.completedAt == nil { value.completedAt = now }
-                return try AgendaCloudRecord.todo(todoRecord(value))
-            }
-            await store.previewAcceptPendingMutations(records: records)
-        } catch {
-            print("AgendaMobile: preview confirm failed: \(error)")
-        }
+        await AgendaLocalBoardRecords.confirmPending(store)
     }
 
     /// `-AgendaPreviewSyncIssue <kind>`: play a sync condition the
@@ -134,35 +124,11 @@ enum AgendaPreviewData {
     }
 
     private static func projectRecord(_ value: ProjectViewValue) throws -> AgendaProjectRecord {
-        let object: [String: Any] = [
-            "stable_id": value.id, "name": value.name, "category": value.category,
-            "display_order": value.displayOrder, "notes": [], "northstars": value.northstars,
-            "archived": false,
-            "created_at": "2026-08-09T19:00:00+00:00", "updated_at": "2026-08-09T19:00:00+00:00",
-        ]
-        return try JSONDecoder().decode(
-            AgendaProjectRecord.self, from: JSONSerialization.data(withJSONObject: object)
-        )
+        try AgendaLocalBoardRecords.projectRecord(value)
     }
 
     private static func todoRecord(_ value: TodoViewValue) throws -> AgendaTodoRecord {
-        let object: [String: Any] = [
-            "stable_id": value.id, "project_stable_id": value.projectID,
-            "parent_stable_id": value.parentID ?? NSNull(), "text": value.text,
-            "is_blocker": value.isBlocker, "for_later": value.forLater,
-            "in_progress": value.inProgress, "flagged": value.flagged,
-            "awaiting_review": value.awaitingReview, "display_order": value.displayOrder,
-            "completed": value.completed, "completed_at": value.completedAt ?? NSNull(),
-            "notes": value.notes.map { note -> [String: Any] in
-                ["ts": note.ts as Any? ?? NSNull(), "author": note.author as Any? ?? NSNull(), "text": note.text]
-            },
-            "effort": value.effort ?? NSNull(), "deadline": value.deadline ?? NSNull(),
-            "brief": value.brief, "owner": value.owner,
-            "created_at": "2026-08-09T19:00:00+00:00", "updated_at": "2026-08-09T19:00:00+00:00",
-        ]
-        return try JSONDecoder().decode(
-            AgendaTodoRecord.self, from: JSONSerialization.data(withJSONObject: object)
-        )
+        try AgendaLocalBoardRecords.todoRecord(value)
     }
 
     static let projects: [ProjectViewValue] = [
