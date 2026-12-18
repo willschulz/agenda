@@ -276,7 +276,11 @@ def _todo_to_dict(row) -> dict[str, Any]:
 
 
 def _sync_snapshot(conn) -> dict[str, Any]:
-    """Serialize device-portable board fields without local integer IDs."""
+    """Serialize device-portable board fields, keyed by stable UUIDs.
+
+    Local integer ids never identify anything here. A todo's id travels only
+    as its display "number".
+    """
     projects = conn.execute(
         "SELECT * FROM projects WHERE sync_deleted_at IS NULL "
         "ORDER BY category, display_order, id"
@@ -311,6 +315,12 @@ def _sync_snapshot(conn) -> dict[str, Any]:
         "todos": [
             {
                 "stable_id": row["stable_uuid"],
+                # The todo's number on this Mac (#1234), for display only:
+                # clients never use it as an identity. Optional and additive
+                # (older phones ignore it). The Mac's canonical reconciliation
+                # treats it as additive (agendaCanonicalAdditivePayloadKeys), so
+                # canonicals already in iCloud without it aren't conflicts.
+                "number": row["id"],
                 "project_stable_id": row["project_stable_uuid"],
                 "parent_stable_id": row["parent_stable_uuid"],
                 "text": row["text"],
@@ -1254,6 +1264,19 @@ def _sync_progress_fields(conn) -> dict[str, Any]:
             )
             if db.todo_is_touched(dict(r))
         ]
+    # Open todos' numbers (#1234), for display. The same number rides in
+    # each todo's canonical payload, but canonicals published before it
+    # existed only gain it at their next revision; this map shows open todos'
+    # numbers now without bumping a revision or republishing a canonical.
+    fields["todo_numbers"] = {
+        r["stable_uuid"]: r["id"]
+        for r in conn.execute(
+            "SELECT t.id, t.stable_uuid FROM todos t "
+            "JOIN projects p ON p.id = t.project_id "
+            "WHERE t.completed = 0 AND t.sync_deleted_at IS NULL "
+            "AND p.sync_deleted_at IS NULL"
+        )
+    }
     # This Mac accepts a phone's sequenced edits that build on the same
     # phone's earlier unconfirmed ones (sync_recovery.stale_gap), so the
     # phone may send another change to a todo without waiting.

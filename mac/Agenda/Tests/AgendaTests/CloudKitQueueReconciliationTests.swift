@@ -527,6 +527,126 @@ final class CloudKitQueueReconciliationTests: XCTestCase {
         ))
     }
 
+    // MARK: Todo numbers (an additive payload key)
+
+    func testSemanticEqualityTreatsNumberAsAdditive() {
+        let before = canonical(id: "todo-1", revision: 2, text: "same")
+        let numbered = canonical(id: "todo-1", revision: 2, text: "same", number: 42)
+        XCTAssertTrue(agendaCanonicalsSemanticallyEqual(before, numbered))
+        XCTAssertTrue(agendaCanonicalsSemanticallyEqual(numbered, before))
+        XCTAssertTrue(agendaCanonicalsSemanticallyEqual(
+            numbered,
+            canonical(id: "todo-1", revision: 2, text: "same", number: 42)
+        ))
+        // Both carry it: it must match.
+        XCTAssertFalse(agendaCanonicalsSemanticallyEqual(
+            numbered,
+            canonical(id: "todo-1", revision: 2, text: "same", number: 43)
+        ))
+        // A real change still differs, number or not.
+        XCTAssertFalse(agendaCanonicalsSemanticallyEqual(
+            before,
+            canonical(id: "todo-1", revision: 2, text: "changed", number: 42)
+        ))
+    }
+
+    /// The first launch of a Mac that exports numbers: every canonical in
+    /// iCloud was published without one, at the same revision (so the same
+    /// record name). None may be quarantined or saved again.
+    func testCanonicalsPublishedBeforeNumbersAreAcknowledgedNotQuarantined() async throws {
+        let fixture = try makeFixture()
+        var locals: [AgendaCanonicalRecordV2] = []
+        for index in 1...40 {
+            let id = "todo-\(index)"
+            let server = try AgendaCloudRecord.canonical(
+                canonical(id: id, revision: 3, text: "text \(index)")
+            )
+            await fixture.database.setFetched(server, for: server.recordID)
+            locals.append(
+                canonical(id: id, revision: 3, text: "text \(index)", number: index)
+            )
+        }
+
+        try await fixture.coordinator.publishChangedCanonicalsDirectly(
+            locals,
+            results: [],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+
+        for local in locals {
+            let quarantined = await fixture.store.isCanonicalQuarantined(
+                try AgendaCloudRecord.canonical(local).recordID.recordName
+            )
+            XCTAssertFalse(quarantined)
+        }
+        let savedNames = await fixture.database.savedNames()
+        XCTAssertTrue(savedNames.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: fixture.directory.appendingPathComponent(
+                "canonical-quarantine.json"
+            ).path
+        ))
+        // A second pass in the same session has nothing left to do.
+        try await fixture.coordinator.publishChangedCanonicalsDirectly(
+            locals,
+            results: [],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+        let savedAgain = await fixture.database.savedNames()
+        XCTAssertTrue(savedAgain.isEmpty)
+    }
+
+    /// A change queued by the previous build (no number) and not yet in
+    /// iCloud: the new export adds the number. That's not a changed body;
+    /// it publishes, with the number.
+    func testQueuedBodyWithoutNumberPublishesInsteadOfQuarantine() async throws {
+        let fixture = try makeFixture()
+        try await fixture.store.persistPendingRecords([fixture.record])
+        await fixture.database.setFailure(
+            cloudError(.unknownItem),
+            for: fixture.record.recordID
+        )
+        let local = canonical(id: "todo-1", revision: 1, text: "local", number: 7)
+
+        try await fixture.coordinator.publishChangedCanonicalsDirectly(
+            [local],
+            results: [],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+
+        let pending = try await fixture.store.pendingCanonicalRecords()
+        let quarantined = await fixture.store.isCanonicalQuarantined(
+            fixture.record.recordID.recordName
+        )
+        let savedNames = await fixture.database.savedNames()
+        XCTAssertTrue(pending.isEmpty)
+        XCTAssertFalse(quarantined)
+        XCTAssertEqual(savedNames, [fixture.record.recordID.recordName])
+    }
+
+    func testDifferentNumbersAtOneRevisionAreStillQuarantined() async throws {
+        let fixture = try makeFixture()
+        let server = try AgendaCloudRecord.canonical(
+            canonical(id: "todo-1", revision: 1, text: "local", number: 7)
+        )
+        await fixture.database.setFetched(server, for: server.recordID)
+
+        try await fixture.coordinator.publishChangedCanonicalsDirectly(
+            [canonical(id: "todo-1", revision: 1, text: "local", number: 8)],
+            results: [],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+
+        let quarantined = await fixture.store.isCanonicalQuarantined(
+            server.recordID.recordName
+        )
+        XCTAssertTrue(quarantined)
+    }
+
     func testManifestOmitsUnresolvedQuarantinedCanonical() async throws {
         let fixture = try makeFixture()
         try await fixture.store.quarantineCanonical(
@@ -964,14 +1084,16 @@ final class CloudKitQueueReconciliationTests: XCTestCase {
         id: String,
         revision: Int,
         text: String,
-        updatedAt: String? = nil
+        updatedAt: String? = nil,
+        number: Int? = nil
     ) -> AgendaCanonicalRecordV2 {
         let stamp = updatedAt.map { #","updated_at":"\#($0)""# } ?? ""
+        let numbered = number.map { #","number":\#($0)"# } ?? ""
         return AgendaCanonicalRecordV2(
             entityKind: .todo,
             stableID: id,
             revision: revision,
-            payloadJSON: #"{"id":"\#(id)","revision":\#(revision),"text":"\#(text)"\#(stamp)}"#
+            payloadJSON: #"{"id":"\#(id)","revision":\#(revision),"text":"\#(text)"\#(stamp)\#(numbered)}"#
         )
     }
 

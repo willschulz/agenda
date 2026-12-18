@@ -183,6 +183,38 @@ final class BoardUITests: XCTestCase {
         shot("details-pending-dark")
     }
 
+    /// The todo's number from the Mac: in the menu (to copy, as on the Mac
+    /// board) and at the top right of Todo Details.
+    func testTodoNumberInMenuAndDetails() {
+        todoNumberShots(suffix: "light")
+        app.terminate()
+        app.launchArguments += ["-AgendaAppearance", "dark"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
+        todoNumberShots(suffix: "dark")
+    }
+
+    private func todoNumberShots(suffix: String) {
+        menu(on: "Write the release notes")
+        let copy = app.collectionViews.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH 'Copy Task #'")).firstMatch
+        XCTAssertTrue(copy.exists)
+        // Digits only, as on the Mac: never "#1,234".
+        XCTAssertNotNil(copy.label.range(of: "^Copy Task #[0-9]+$", options: .regularExpression), copy.label)
+        let copyLabel = copy.label
+        shot("number-menu-\(suffix)")
+        item("Details…").tap()
+        XCTAssertTrue(app.navigationBars["Todo Details"].waitForExistence(timeout: 3))
+        let number = app.staticTexts["todo-number"]
+        XCTAssertTrue(number.exists)
+        XCTAssertEqual(
+            "Copy Task #" + number.label.replacingOccurrences(of: "Task ", with: ""),
+            copyLabel
+        )
+        shot("number-details-\(suffix)")
+        app.navigationBars["Todo Details"].buttons["Cancel"].tap()
+    }
+
     func testPendingStatesInLightMode() {
         app.buttons["check-agenda-6"].tap()
         addTodo("Buy stamps")

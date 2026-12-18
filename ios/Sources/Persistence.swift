@@ -236,6 +236,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     /// The board settings in effect here (the Mac's plus pending changes).
     @Published private(set) var settings = AgendaEffectiveSettings()
     private var boardOrderSnapshot: AgendaBoardOrderSnapshot?
+    /// Open todos' numbers from the board order, for todos whose own payload
+    /// doesn't carry one yet.
+    private var todoNumbersByID: [String: Int] = [:]
     @Published private(set) var heldDeletionBatch: AgendaHeldDeletionBatch?
     /// The Mac's AI usage (read-only): the dials' readings and the panel.
     @Published private(set) var usageLimits: AgendaUsageLimits?
@@ -309,12 +312,14 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         upsertMetadata(key: key, value: data)
         let wasChained = chainedEditsSupported
+        let numbersBefore = todoNumbersByID
         publishBoardOrder(snapshot)
         reconcilePendingSettings(snapshot: snapshot)
         reconcilePendingDays(snapshot: snapshot)
         try? context.save()
-        if chainedEditsSupported != wasChained {
-            // Which todos wait for the Mac depends on it.
+        if chainedEditsSupported != wasChained || todoNumbersByID != numbersBefore {
+            // Which todos wait for the Mac depends on chaining; numbers show
+            // on the todos themselves.
             reloadPublishedValues()
         }
     }
@@ -336,6 +341,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if touchedTodoIDs != touched { touchedTodoIDs = touched }
         let chained = snapshot.chainedScalarEdits == true
         if chainedEditsSupported != chained { chainedEditsSupported = chained }
+        todoNumbersByID = snapshot.todoNumbers ?? [:]
     }
 
     private func reloadBoardOrder() {
@@ -2351,6 +2357,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if oldestPendingMutationAt != pendingSummary.oldestObservedAt {
             oldestPendingMutationAt = pendingSummary.oldestObservedAt
         }
+        // Numbers the todo's own payload doesn't carry yet (its canonical
+        // predates them) come from the board order's map of open todos.
+        if !todoNumbersByID.isEmpty {
+            for index in visibleTodos.indices where visibleTodos[index].number == nil {
+                visibleTodos[index].number = todoNumbersByID[visibleTodos[index].id]
+            }
+        }
         if todos != visibleTodos {
             todos = visibleTodos
         }
@@ -2380,7 +2393,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 completedAt: value.completedAt,
                 notes: value.notes,
                 owner: value.owner,
-                brief: value.brief
+                brief: value.brief,
+                number: value.number
             )
         }
         return TodoViewValue(
@@ -2424,7 +2438,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             completedAt: current.completedAt,
             notes: current.notes,
             owner: current.owner,
-            brief: current.brief
+            brief: current.brief,
+            number: current.number
         )
     }
 
@@ -2468,7 +2483,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 ? current.completedAt : nil,
             notes: current.notes,
             owner: payload["owner"] as? String ?? current.owner,
-            brief: current.brief
+            brief: current.brief,
+            number: current.number
         )
     }
 

@@ -86,6 +86,18 @@ struct TodoViewValue: Identifiable, Hashable {
     /// Markdown the Mac pins atop the todo's dialog ("" = none). Read-only
     /// on the phone: never part of the edit values or a scalar change.
     var brief: String = ""
+    /// The todo's number on the Mac (#1234), for display only (nil until the
+    /// Mac has sent it). Never an identity: that's `id`.
+    var number: Int? = nil
+
+    /// The Mac board's "Copy Task #…" text: `Task #12 "Title"`.
+    var copyLabel: String? {
+        guard let number else { return nil }
+        let title = text.replacingOccurrences(
+            of: "[\\r\\n]+", with: " ", options: .regularExpression
+        ).trimmingCharacters(in: .whitespaces)
+        return "Task #\(number) \"\(title)\""
+    }
 
     /// What the row shows, in the Mac's order of precedence.
     var showsRunning: Bool { running && !inProgress && !completed }

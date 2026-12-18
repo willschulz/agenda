@@ -121,6 +121,16 @@ struct AgendaCanonicalReconciliationReport: Equatable {
 /// differing only here carries no synced change and must not be quarantined.
 let agendaCanonicalVolatilePayloadKeys: Set<String> = ["updated_at"]
 
+/// Display-only payload keys added after canonicals were already in iCloud.
+/// A canonical's record name is keyed by its revision, and a new export adds
+/// these at the same revision, so a server copy published before a key
+/// existed lacks it. When one side lacks the key it carries no synced change
+/// and is ignored, or every existing canonical would be quarantined as
+/// `same_record_id_semantic_mismatch` on the first launch of a Mac that
+/// exports it. When both sides carry it, it must match. The server copy then
+/// gains the key at the todo's next revision.
+let agendaCanonicalAdditivePayloadKeys: Set<String> = ["number"]
+
 func agendaCanonicalsSemanticallyEqual(
     _ lhs: CKRecord,
     _ rhs: CKRecord
@@ -144,13 +154,18 @@ func agendaCanonicalsSemanticallyEqual(
         left.revision == right.revision,
         left.structureRevision == right.structureRevision,
         left.deleted == right.deleted,
-        let leftPayload = agendaStablePayload(left.payloadJSON),
-        let rightPayload = agendaStablePayload(right.payloadJSON)
+        var leftPayload = agendaStablePayload(left.payloadJSON),
+        var rightPayload = agendaStablePayload(right.payloadJSON)
     else { return false }
-    return leftPayload == rightPayload
+    for key in agendaCanonicalAdditivePayloadKeys
+    where leftPayload[key] == nil || rightPayload[key] == nil {
+        leftPayload.removeValue(forKey: key)
+        rightPayload.removeValue(forKey: key)
+    }
+    return (leftPayload as NSDictionary) == (rightPayload as NSDictionary)
 }
 
-private func agendaStablePayload(_ json: String) -> NSDictionary? {
+private func agendaStablePayload(_ json: String) -> [String: Any]? {
     guard
         let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)),
         var payload = object as? [String: Any]
@@ -158,5 +173,5 @@ private func agendaStablePayload(_ json: String) -> NSDictionary? {
     for key in agendaCanonicalVolatilePayloadKeys {
         payload.removeValue(forKey: key)
     }
-    return payload as NSDictionary
+    return payload
 }

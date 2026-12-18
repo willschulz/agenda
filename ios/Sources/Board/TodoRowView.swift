@@ -436,6 +436,14 @@ struct AgendaTodoRowView: View {
             Button("Copy Text", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = todo.text
             }
+            if let number = todo.number, let label = todo.copyLabel {
+                // As the Mac board's hover number: what agents are told. A
+                // plain String, so the number gets no thousands separator.
+                let title: String = "Copy Task #" + String(number)
+                Button(title, systemImage: "number") {
+                    UIPasteboard.general.string = label
+                }
+            }
         }
         // A delete the Mac can't take yet is held on the phone.
         Section {
@@ -502,7 +510,8 @@ struct AgendaTodoRowView: View {
             statusEditingDisabled: context.locked,
             pending: context.pending,
             notes: todo.notes,
-            brief: todo.brief
+            brief: todo.brief,
+            number: todo.number
         )
     }
 

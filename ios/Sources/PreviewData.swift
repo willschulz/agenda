@@ -19,7 +19,7 @@ enum AgendaPreviewData {
         do {
             let (bulkProjects, bulkTodos) = bulk(UserDefaults.standard.integer(forKey: "AgendaPreviewBulk"))
             let records = try (projects + bulkProjects).map { try AgendaCloudRecord.project(projectRecord($0)) }
-                + (todos + history + bulkTodos).map { try AgendaCloudRecord.todo(todoRecord($0)) }
+                + numbered(todos + history + bulkTodos).map { try AgendaCloudRecord.todo(todoRecord($0)) }
             await store.applyFetchedCycle(
                 AgendaCloudFetchCycle(records: records, physicalDeletions: [], zoneDeleted: false)
             )
@@ -125,6 +125,15 @@ enum AgendaPreviewData {
 
     private static func projectRecord(_ value: ProjectViewValue) throws -> AgendaProjectRecord {
         try AgendaLocalBoardRecords.projectRecord(value)
+    }
+
+    /// Mac todo numbers for the sample todos, as a Mac's board would have.
+    private static func numbered(_ values: [TodoViewValue]) -> [TodoViewValue] {
+        values.enumerated().map { index, value in
+            var numbered = value
+            numbered.number = 1201 + index
+            return numbered
+        }
     }
 
     private static func todoRecord(_ value: TodoViewValue) throws -> AgendaTodoRecord {

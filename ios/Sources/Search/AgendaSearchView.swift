@@ -227,7 +227,8 @@ struct AgendaSearchView: View {
             statusEditingDisabled: sync.store.statusLockedTodoIDs.contains(todo.id),
             pending: sync.store.pendingTodoIDs.contains(todo.id),
             notes: todo.notes,
-            brief: todo.brief
+            brief: todo.brief,
+            number: todo.number
         )
     }
 }

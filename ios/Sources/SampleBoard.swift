@@ -159,7 +159,7 @@ enum AgendaLocalBoardRecords {
                 ["ts": note.ts as Any? ?? NSNull(), "author": note.author as Any? ?? NSNull(), "text": note.text]
             },
             "effort": value.effort ?? NSNull(), "deadline": value.deadline ?? NSNull(),
-            "brief": value.brief, "owner": value.owner,
+            "brief": value.brief, "owner": value.owner, "number": value.number ?? NSNull(),
             "created_at": "2026-08-09T19:00:00+00:00", "updated_at": "2026-08-09T19:00:00+00:00",
         ]
         return try JSONDecoder().decode(
@@ -189,9 +189,18 @@ enum AgendaLocalBoardRecords {
     static func confirmPending(_ store: MobileAgendaStore) async {
         do {
             let now = ISO8601DateFormatter().string(from: Date())
+            // On a board whose todos have Mac numbers (the simulator's
+            // preview board), the stand-in Mac numbers new todos as it adds
+            // them. The sample board has none and stays without.
+            let numbers = store.todos.compactMap(\.number)
+            var nextNumber = (numbers.max() ?? 0) + 1
             let records = try store.todos.map { todo -> CKRecord in
                 var value = todo
                 if value.completed, value.completedAt == nil { value.completedAt = now }
+                if !numbers.isEmpty, value.number == nil {
+                    value.number = nextNumber
+                    nextNumber += 1
+                }
                 return try AgendaCloudRecord.todo(todoRecord(value))
             }
             await store.standInMacAcceptPendingMutations(records: records)

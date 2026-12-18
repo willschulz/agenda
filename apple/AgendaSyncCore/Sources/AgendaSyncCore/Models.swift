@@ -68,6 +68,10 @@ public struct AgendaProjectRecord: Codable, Hashable, Identifiable, Sendable {
 
 public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
     public let stableID: String
+    /// The todo's number on the Mac (#1234), for display only: never an
+    /// identity (that's `stableID`). Optional: older Macs don't send it, and
+    /// canonicals published before it existed gain it at their next revision.
+    public let number: Int?
     public let projectStableID: String
     public let parentStableID: String?
     public var text: String
@@ -95,6 +99,7 @@ public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case stableID = "stable_id"
+        case number
         case projectStableID = "project_stable_id"
         case parentStableID = "parent_stable_id"
         case text
@@ -119,6 +124,8 @@ public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
         stableID = try values.decode(String.self, forKey: .stableID)
+        // A malformed number is dropped rather than failing the whole todo.
+        number = (try? values.decodeIfPresent(Int.self, forKey: .number)) ?? nil
         projectStableID = try values.decode(String.self, forKey: .projectStableID)
         parentStableID = try values.decodeIfPresent(String.self, forKey: .parentStableID)
         text = try values.decode(String.self, forKey: .text)
@@ -419,6 +426,10 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     /// the same phone's unconfirmed ones. Optional: older Macs omit it, and
     /// the phone then waits for each change to be confirmed.
     public let chainedScalarEdits: Bool?
+    /// Open todos' numbers (#1234) by stable id, for display. Todos also carry
+    /// `number` in their canonical payload; this covers open todos whose
+    /// canonical predates it. Optional: older snapshots omit it.
+    public let todoNumbers: [String: Int]?
 
     public init(
         schemaVersion: Int = agendaContractSchemaVersion,
@@ -431,7 +442,8 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         runningTodoIDs: [String]? = nil,
         settings: AgendaBoardSettings? = nil,
         touchedTodoIDs: [String]? = nil,
-        chainedScalarEdits: Bool? = nil
+        chainedScalarEdits: Bool? = nil,
+        todoNumbers: [String: Int]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -444,6 +456,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         self.touchedTodoIDs = touchedTodoIDs
         self.settings = settings
         self.chainedScalarEdits = chainedScalarEdits
+        self.todoNumbers = todoNumbers
     }
 
     /// Whether two snapshots say the same thing (ignoring when each was
@@ -458,6 +471,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
             && touchedTodoIDs == other.touchedTodoIDs
             && settings == other.settings
             && chainedScalarEdits == other.chainedScalarEdits
+            && todoNumbers == other.todoNumbers
     }
 
     enum CodingKeys: String, CodingKey {
@@ -472,6 +486,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         case touchedTodoIDs = "touched_todo_ids"
         case settings
         case chainedScalarEdits = "chained_scalar_edits"
+        case todoNumbers = "todo_numbers"
     }
 }
 

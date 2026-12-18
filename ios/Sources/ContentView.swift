@@ -572,6 +572,8 @@ struct AgendaTodoEditDraft: Identifiable {
     var notes: [AgendaNote] = []
     /// Shown read-only atop the sheet; the phone never edits or sends it.
     var brief: String = ""
+    /// The todo's number on the Mac, shown beside the "Todo" header.
+    var number: Int? = nil
     var id: String { todoID }
 }
 
@@ -627,7 +629,17 @@ struct AgendaTodoEditSheet: View {
                         typingChanged: typingChanged
                     )
                 } header: {
-                    Text("Todo")
+                    HStack {
+                        Text("Todo")
+                        Spacer()
+                        if let number = draft.number {
+                            Text(verbatim: "#\(number)")
+                                .monospacedDigit()
+                                .foregroundStyle(AgendaPalette.faint)
+                                .accessibilityLabel(Text(verbatim: "Task " + String(number)))
+                                .accessibilityIdentifier("todo-number")
+                        }
+                    }
                 } footer: {
                     if draft.pending {
                         Label {

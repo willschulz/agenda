@@ -133,7 +133,7 @@
           "anchor": "board.row.{made:todo2}",
           "waitsForMac": "{made:todo2}",
           "title": "Park it in Later…",
-          "body": "Touch and hold a todo for its menu: status, effort, moving, editing and deleting. Not now, but don't want to forget it? Move it to Later.",
+          "body": "Touch and hold a todo for its menu: status, effort, moving, editing, copying its number and deleting. Not now, but don't want to forget it? Move it to Later.",
           "doThis": "Touch and hold, then Move to Later",
           "completeOn": "movedToLater",
           "param": "{made:todo2}"
@@ -177,7 +177,7 @@
           "anchor": "board.row.{made:todo3}",
           "waitsForMac": "{made:todo3}",
           "title": "Open its details",
-          "body": "Details has every status, who's responsible, effort and a deadline.",
+          "body": "Details has every status, who's responsible, effort and a deadline. The todo's number on your Mac (#…) sits at the top right once the Mac has it.",
           "doThis": "Touch and hold, then Details…",
           "completeOn": "detailsOpened",
           "param": "{made:todo3}"
