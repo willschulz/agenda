@@ -84,6 +84,27 @@ switch is stored in the board's database (`value` is current). A
 `device_scoped: true` and refuses to set it. Change a user's switches only
 when they ask.
 
+## Custom style
+
+With the Labs switch **Custom style** on, the board applies its own CSS,
+which agents can change when the user asks (the MCP tools `get_style`,
+`set_style`, `style_history` and `revert_style` wrap these):
+
+```bash
+curl -sS 'http://127.0.0.1:8552/api/style?reference=true'   # css, version, enabled, styling API
+curl -sS -X PUT http://127.0.0.1:8552/api/style -H 'Content-Type: application/json' \
+  -d '{"css": ":root[data-custom-style][data-scheme] { --radius: 4px; }", "summary": "Square corners", "source": "agent"}'
+curl -sS 'http://127.0.0.1:8552/api/style/history?limit=5'
+curl -sS -X POST http://127.0.0.1:8552/api/style/revert -H 'Content-Type: application/json' -d '{}'
+```
+
+`PUT` replaces the whole stylesheet and returns the cleaned CSS plus
+`dropped` (anything that could load from the network is removed); add
+`"dry_run": true` to check without saving. CSS too malformed to check is
+refused with 400. Revert goes back one version (or to `{"version": N}`) and
+is itself saved as a version, so it can be undone. The styling API (tokens,
+hooks, the selector prefix) is in `docs/features/custom_style.md`.
+
 ## Health check
 
 ```bash

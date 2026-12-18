@@ -486,33 +486,19 @@
   .feature-doc-body p, .feature-doc-body ul, .feature-doc-body ol { margin: 0 0 8px; }
   .feature-doc-body ul, .feature-doc-body ol { padding-left: 20px; }
   .feature-doc-body code { font-size: 12px; }
-  /* Appearance panel (Labs, static/appearance.js) */
-  #setting-appearance-panel[hidden], #setting-look[hidden], #setting-look-hint[hidden] { display: none; }
-  #setting-appearance-panel { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
-  .appearance-field { display: flex; flex-direction: column; gap: 4px; }
-  .appearance-field-title { font-size: 12px; color: var(--text-muted); }
-  .appearance-swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-  .appearance-swatch {
-    width: 24px; height: 24px; border-radius: 50%; padding: 0; cursor: pointer;
-    border: 1px solid var(--border); background: var(--swatch, var(--bg));
-    box-shadow: inset 0 0 0 2px var(--bg-elevated);
-  }
-  .appearance-swatch.default {
-    background: conic-gradient(var(--accent) 0 50%, var(--bg) 50% 100%);
-  }
-  .appearance-swatch.active { outline: 2px solid var(--text); outline-offset: 1px; }
-  .appearance-swatches input[type="color"] {
-    width: 30px; height: 26px; padding: 0 2px; border: 1px solid var(--border);
-    border-radius: 6px; background: var(--bg); cursor: pointer;
-  }
-  .appearance-advanced summary { font-size: 12px; color: var(--text-muted); cursor: pointer; }
-  .appearance-advanced[open] summary { margin-bottom: 6px; }
-  .appearance-advanced textarea {
-    width: 100%; min-height: 120px; resize: vertical; padding: 6px 8px;
-    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; font-size: 11.5px;
+  /* Custom style (Labs switch custom_style; static/custom_style.js) */
+  #setting-custom-style[hidden] { display: none; }
+  #setting-custom-style { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+  #setting-custom-style .custom-style-title { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+  #custom-style-css {
+    width: 100%; min-height: 140px; resize: vertical; padding: 6px 8px; box-sizing: border-box;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.45;
     border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text);
   }
-  .appearance-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .custom-style-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  #custom-style-status:empty { display: none; }
+  .custom-style-ask { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm);
+    background: var(--accent-soft); color: var(--text); font-size: 12px; line-height: 1.45; }
   /* Theme segment control */
   .theme-control {
     display: flex;
@@ -1084,7 +1070,7 @@
   }
   .row-title {
     font-family: var(--serif);
-    font-size: 17px;
+    font-size: var(--row-title-size, 17px);
     font-weight: 600;
     letter-spacing: -0.005em;
     color: var(--text);
@@ -1099,7 +1085,7 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     overflow-y: visible;
-    gap: 14px;
+    gap: var(--card-gap, 14px);
     padding: 8px 28px 14px;
     scroll-snap-type: x proximity;
     scroll-padding-left: 28px;
@@ -1280,7 +1266,7 @@
   .card-title {
     grid-column: 1;
     font-family: var(--serif);
-    font-size: 18px;
+    font-size: var(--card-title-size, 18px);
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--text);
@@ -1746,7 +1732,7 @@
   }
 
   .todo-text {
-    font-size: 14px;
+    font-size: var(--todo-size, 14px);
     line-height: 1.4;
     color: var(--text);
     word-break: break-word;
@@ -3214,8 +3200,8 @@
   /* The miniature board */
 </style>
 <link rel="stylesheet" href="/static/alternate.css">
-<!-- Appearance panel (Labs): adds its styles only while its switch is on. -->
-<script src="/static/appearance.js"></script>
+<!-- Custom style (Labs): adds the board's own CSS only while its switch is on. -->
+<script src="/static/custom_style.js"></script>
 </head>
 <body>
 <header id="topbar">
@@ -3448,9 +3434,22 @@
       <button type="button" data-look-btn="classic">Classic</button>
       <button type="button" data-look-btn="alternate">Alternate</button>
     </div>
-    <p class="settings-hint" id="setting-look-hint">Alternate uses neutral grey surfaces, one sans-serif typeface and a blue accent. Saved on this device only, like the theme.</p>
-    <!-- Filled by renderAppearancePanel() while the appearance_panel switch is on. -->
-    <div id="setting-appearance-panel" hidden></div>
+    <p class="settings-hint">Alternate uses neutral grey surfaces, one sans-serif typeface and a blue accent. Saved on this device only, like the theme.</p>
+    <!-- Custom style (Labs switch custom_style): shown while it's on; renderCustomStyle(). -->
+    <div id="setting-custom-style" hidden>
+      <span class="custom-style-title">Custom style</span>
+      <p class="custom-style-ask" id="custom-style-ask">Ask your agent, for example <i>“make my Agenda board calmer, with smaller titles”</i>. With Agenda’s MCP tools it writes this style for you, and <b>Undo</b> takes back any change.</p>
+      <textarea id="custom-style-css" spellcheck="false" aria-label="Custom style CSS"
+        placeholder="/* Or write CSS yourself, for example */&#10;:root[data-custom-style][data-scheme] {&#10;  --radius: 4px;&#10;  --accent: #2d6a4f;&#10;}"></textarea>
+      <div class="custom-style-actions">
+        <button type="button" class="rows-btn small primary" id="custom-style-apply">Apply</button>
+        <button type="button" class="rows-btn small" id="custom-style-revert">Revert</button>
+        <button type="button" class="rows-btn small" id="custom-style-undo">Undo</button>
+        <button type="button" class="rows-btn small ghost" id="custom-style-clear">Clear</button>
+      </div>
+      <p class="settings-hint" id="custom-style-status" role="status"></p>
+      <p class="settings-hint" id="custom-style-rescue">For the whole board on this Mac, light and dark. If a style ever hides Settings, press <kbd>Esc</kbd> three times quickly: it’s paused until the style changes.</p>
+    </div>
   </div>
   <!-- The Mac app's own settings: shown only inside the Mac app (the
        agendaSettings bridge); filled by refreshThisMac(). -->
@@ -3701,8 +3700,9 @@ let _serverSettings = { daily_goal: 10, vel_goal: 1, retire_hours: 24 };
 
 // Assigned by the settings-pane IIFE; called by reload() when server settings change.
 let _syncSettingsPaneInputs = null;
-// Assigned by the settings-pane IIFE; called whenever feature switches change.
-let _renderAppearancePanel = null;
+// Assigned by the settings-pane IIFE; called whenever feature switches change
+// (and so after every live reload): puts the custom style on the page.
+let _renderCustomStyle = null;
 
 // Feature switches registered in features.py, as GET /api/features returns
 // them. Populated by reload(). Read a switch with agendaFeature(key).
@@ -3758,7 +3758,7 @@ function renderFeatureSettings() {
     group.hidden = items.length === 0;
     list.replaceChildren(...items.map(renderFeatureRow));
   }
-  if (typeof _renderAppearancePanel === 'function') _renderAppearancePanel();
+  if (typeof _renderCustomStyle === 'function') _renderCustomStyle();
 }
 
 // Settings in one place: inside the Mac app, window.webkit.messageHandlers.agendaSettings answers
@@ -9410,144 +9410,110 @@ function scrollToCompletedTodo(todo, project) {
     render();  // note meta labels depend on the look
   }));
 
-  // Appearance panel (Labs switch appearance_panel; static/appearance.js).
-  // On: the Classic/Alternate buttons give way to the panel, whose presets
-  // set the same saved look. Off: the buttons come back and the panel's
-  // styles come off the page; its saved choices are kept for next time.
-  const AP = window.AgendaAppearance;
-  const lookControl = document.getElementById('setting-look');
-  const lookHint = document.getElementById('setting-look-hint');
-  const panelBox = document.getElementById('setting-appearance-panel');
-  let cssTimer = null;
-  function appearancePanelOn() { return !!AP && agendaFeature(AP.FEATURE_KEY) === true; }
-  function setAppearance(patch) {
-    const next = AP.normalize({ ...AP.load(), ...patch });
-    AP.save(next);
-    AP.apply(true, next);
-    renderAppearancePanel();
+  // Custom style (Labs switch custom_style; static/custom_style.js applies it,
+  // custom_style.py stores it). The style lives in the board's database, so
+  // the user's agent can change it too (MCP set_style): every live reload
+  // fetches it again and puts any new version on the page.
+  const CS = window.AgendaCustomStyle;
+  const csBox = document.getElementById('setting-custom-style');
+  const csArea = document.getElementById('custom-style-css');
+  const csStatus = document.getElementById('custom-style-status');
+  const csUndo = document.getElementById('custom-style-undo');
+  let csServer = null;   // the style as /api/style last returned it
+  let csDirty = false;   // the box holds edits not applied yet
+  let csNote = '';       // what the last action did (removed rules, an error)
+  let csFetchSeq = 0;
+  function customStyleOn() { return !!CS && agendaFeature(CS.FEATURE_KEY) === true; }
+  function csAgo(iso) {
+    const t = Date.parse(iso || '');
+    if (!t) return '';
+    const min = Math.round((Date.now() - t) / 60000);
+    if (min < 1) return 'just now';
+    if (min < 60) return `${min} min ago`;
+    const h = Math.round(min / 60);
+    return h < 24 ? `${h} h ago` : new Date(t).toLocaleDateString();
   }
-  function segment(title, key, labels, value) {
-    const seg = el('div', { class: 'theme-control', role: 'group', 'aria-label': title },
-      AP.CHOICES[key].map(v => el('button', {
-        type: 'button', class: v === value ? 'active' : null, 'data-appearance': `${key}:${v}`,
-        onclick: () => { if (v !== AP.load()[key]) setAppearance({ [key]: v }); },
-      }, [labels[v]])));
-    return el('div', { class: 'appearance-field' }, [el('span', { class: 'appearance-field-title' }, [title]), seg]);
+  function csRemovedNote(dropped) {
+    if (!dropped || !dropped.length) return '';
+    const whys = [...new Set(dropped.map(d => d.why))].join('; ');
+    return `${dropped.length} part${dropped.length === 1 ? '' : 's'} removed: ${whys}.`;
   }
-  function renderAppearancePanel() {
-    const on = appearancePanelOn();
-    if (AP) AP.apply(on);
-    lookControl.hidden = on;
-    lookHint.hidden = on;
-    panelBox.hidden = !on;
-    if (!on) { panelBox.replaceChildren(); return; }
-    // Keep the custom CSS box (and its caret) while someone is typing in it.
-    if (panelBox.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA') {
-      updateCssStatus();
+  function csShowStatus() {
+    if (!csStatus) return;
+    const parts = [];
+    if (csServer && csServer.css && CS.safeMode()) {
+      parts.push('Paused (Esc \u00d73). It comes back when the style changes or you press Apply.');
+    }
+    if (csNote) parts.push(csNote);
+    else if (csDirty) parts.push('Not applied yet.');
+    else if (csServer && csServer.version) {
+      const who = csServer.source === 'agent' ? 'Changed by your agent' : 'Changed here';
+      parts.push(`${who} ${csAgo(csServer.created_at)}${csServer.summary ? ': ' + csServer.summary : ''}.`);
+    }
+    csStatus.textContent = parts.join(' ');
+    if (csUndo) csUndo.disabled = !(csServer && csServer.version);
+  }
+  function csTake(st, fromAction) {
+    const changed = !csServer || st.version !== csServer.version;
+    csServer = st;
+    CS.apply(true, st);
+    if (fromAction || !csDirty) {
+      csArea.value = st.css || '';
+      csDirty = false;
+    } else if (changed) {
+      csNote = 'The style changed while you were editing: Revert shows the new one, Apply replaces it with yours.';
+    }
+    csShowStatus();
+  }
+  async function renderCustomStyle() {
+    if (!csBox) return;
+    const on = customStyleOn();
+    csBox.hidden = !on;
+    if (!on) {
+      if (CS) CS.apply(false);
+      csServer = null;
       return;
     }
-    const look = loadSettings().look;
-    const st = AP.load();
-    const preset = AP.matchPreset(look, st);
-    const presets = el('div', { class: 'theme-control', role: 'group', 'aria-label': 'Style' },
-      Object.keys(AP.PRESETS).map(name => el('button', {
-        type: 'button', class: name === preset ? 'active' : null, 'data-appearance-preset': name,
-        onclick: () => {
-          const p = AP.presetState(name, AP.load());
-          const s = loadSettings();
-          s.look = p.look;
-          saveSettings(s);
-          applyLook(p.look);
-          AP.save(p.state);
-          AP.apply(true, p.state);
-          render();
-          renderAppearancePanel();
-        },
-      }, [AP.PRESET_LABELS[name]])));
-    const base = look === 'alternate' ? 'Alternate' : 'Classic';
-    const presetHint = el('p', { class: 'settings-hint' }, [preset
-      ? 'Pick a style to start from, then adjust anything below.'
-      : `Your own mix, starting from ${base}. Pick a style to start over.`]);
-
-    const accent = st.accent;
-    const swatches = el('div', { class: 'appearance-swatches', role: 'group', 'aria-label': 'Accent colour' }, [
-      el('button', { type: 'button', class: 'appearance-swatch default' + (accent === 'default' ? ' active' : ''),
-        title: `The style's own (${base})`, 'aria-label': 'Style default', 'data-appearance': 'accent:default',
-        onclick: () => setAppearance({ accent: 'default' }) }),
-      ...AP.SWATCHES.map(([hex, name]) => {
-        const b = el('button', { type: 'button', class: 'appearance-swatch' + (accent === hex ? ' active' : ''),
-          title: name, 'aria-label': name, 'data-appearance': `accent:${hex}`,
-          onclick: () => setAppearance({ accent: hex }) });
-        b.style.setProperty('--swatch', hex);
-        return b;
-      }),
-    ]);
-    const picker = el('input', { type: 'color', title: 'Any colour', 'aria-label': 'Custom accent colour',
-      value: accent === 'default' ? (look === 'alternate' ? '#2d58b8' : '#8a3324') : accent });
-    picker.addEventListener('input', () => setAppearance({ accent: picker.value }));
-    swatches.appendChild(picker);
-
-    const area = el('textarea', { id: 'appearance-css', spellcheck: 'false', 'aria-label': 'Custom CSS',
-      placeholder: '/* For example */\n.card-title { letter-spacing: 0.02em; }\n:root { --bg: #f4f1ea; }' });
-    area.value = st.css;
-    area.addEventListener('input', () => {
-      clearTimeout(cssTimer);
-      cssTimer = setTimeout(() => {
-        const next = AP.normalize({ ...AP.load(), css: area.value });
-        AP.setSafeMode(false);  // editing the CSS is the way back from Esc ×3
-        AP.save(next);
-        AP.apply(true, next);
-        updateCssStatus();
-      }, 250);
+    const seq = ++csFetchSeq;
+    let st;
+    try { st = await api('GET', '/api/style'); } catch { return; }
+    if (seq !== csFetchSeq || !customStyleOn()) return;
+    csTake(st, false);
+  }
+  async function csWrite(method, path, body, note) {
+    try {
+      const st = await api(method, path, body);
+      csNote = note(st);
+      csTake(st, true);
+    } catch (err) {
+      csNote = String(err.message || err).replace(/^[A-Z]+ \S+ -> \d+: /, '');
+      csShowStatus();
+    }
+  }
+  if (csBox) {
+    csArea.addEventListener('input', () => { csDirty = true; csNote = ''; csShowStatus(); });
+    csArea.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); document.getElementById('custom-style-apply').click(); }
     });
-    const clearCss = el('button', { type: 'button', class: 'rows-btn small ghost', onclick: () => {
-      area.value = '';
-      setAppearance({ css: '' });
-    } }, ['Clear custom CSS']);
-    const advanced = el('details', { class: 'appearance-advanced', open: st.css ? true : null }, [
-      el('summary', {}, ['Advanced: custom CSS']),
-      area,
-      el('p', { class: 'settings-hint' }, ['Applied after Agenda\u2019s own styles, on this device only. ' +
-        'Custom CSS can break the layout: if it hides Settings, press Esc three times quickly to ' +
-        'switch it off until you edit it. Rules that would load anything from the internet are ignored.']),
-      el('p', { class: 'settings-hint', id: 'appearance-css-status', role: 'status' }),
-      el('div', { class: 'appearance-actions' }, [clearCss]),
-    ]);
-
-    const reset = el('button', { type: 'button', class: 'rows-btn small ghost', onclick: () => {
-      const p = AP.presetState('classic', AP.load());
-      const s = loadSettings();
-      s.look = 'classic';
-      saveSettings(s);
-      applyLook('classic');
-      AP.save(p.state);
-      AP.apply(true, p.state);
-      render();
-      renderAppearancePanel();
-    } }, ['Reset to Classic']);
-
-    panelBox.replaceChildren(
-      el('div', { class: 'appearance-field' }, [el('span', { class: 'appearance-field-title' }, ['Style']), presets, presetHint]),
-      segment('Typeface', 'font', { default: 'Style\u2019s', sans: 'Sans', serif: 'Serif', rounded: 'Rounded', mono: 'Mono' }, st.font),
-      segment('Text size', 'size', { small: 'Small', default: 'Default', large: 'Large' }, st.size),
-      segment('Density', 'density', { default: 'Comfortable', compact: 'Compact' }, st.density),
-      segment('Corners', 'corners', { square: 'Square', default: 'Default', round: 'Round' }, st.corners),
-      el('div', { class: 'appearance-field' }, [el('span', { class: 'appearance-field-title' }, ['Accent colour']), swatches]),
-      advanced,
-      el('div', { class: 'appearance-actions' }, [reset]),
-      el('p', { class: 'settings-hint' }, ['Saved on this device only, like Light/Dark.']),
-    );
-    updateCssStatus();
+    document.getElementById('custom-style-apply').addEventListener('click', () => {
+      CS.setSafeMode(false);  // Apply is also the way back from Esc ×3
+      csWrite('PUT', '/api/style', { css: csArea.value, summary: 'Edited in Settings', source: 'app' },
+        st => csRemovedNote(st.dropped) || (st.changed ? '' : 'No change.'));
+    });
+    document.getElementById('custom-style-revert').addEventListener('click', () => {
+      csDirty = false;
+      csNote = '';
+      csArea.value = (csServer && csServer.css) || '';
+      csShowStatus();
+    });
+    csUndo.addEventListener('click', () => csWrite('POST', '/api/style/revert', { source: 'app' },
+      st => st.reverted_to ? `Back to version ${st.reverted_to}.` : 'Back to no custom style.'));
+    document.getElementById('custom-style-clear').addEventListener('click', () =>
+      csWrite('PUT', '/api/style', { css: '', summary: 'Cleared', source: 'app' },
+        () => 'Cleared. Undo brings it back.'));
+    document.addEventListener('agenda:custom-style-paused', csShowStatus);
   }
-  function updateCssStatus() {
-    const status = document.getElementById('appearance-css-status');
-    if (!status) return;
-    const n = AP.lastRemoved;
-    status.textContent = AP.safeMode() && AP.load().css
-      ? 'Custom CSS is switched off for now (Esc \u00d73 or ?safe). Edit it to switch it back on.'
-      : n ? `${n} rule${n === 1 ? '' : 's'} ignored: ${n === 1 ? 'it loads' : 'they load'} from the network, or couldn\u2019t be read.` : '';
-  }
-  _renderAppearancePanel = renderAppearancePanel;
+  _renderCustomStyle = renderCustomStyle;
 
   function applyTheme(theme) {
     if (theme === 'light' || theme === 'dark') {
@@ -9566,7 +9532,6 @@ function scrollToCompletedTodo(todo, project) {
     retireInput.value  = s.retire_hours;
     applyTheme(s.theme); // sync button highlights to current saved state
     applyLook(s.look);
-    renderAppearancePanel();
     applyPointsLabels();
     applyBoardSortButtons();
     pane.classList.remove('hidden');

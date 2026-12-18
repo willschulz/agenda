@@ -38,6 +38,7 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 import board_order
 import claude_statusline_setup
+import custom_style
 import db
 import features
 import insights as native_insights
@@ -2439,6 +2440,72 @@ async def patch_settings(payload: SettingsUpdate):
     result = db.patch_settings(data)
     _notify_change()
     return result
+
+
+# ---------------------------------------------------------------------------
+# API: custom style (Labs switch custom_style; custom_style.py)
+# The board's own CSS, kept in its database with a short history. Writes are
+# accepted while the switch is off (nothing shows until it's on), so an agent
+# can prepare a style; every write is sanitized here before it's stored.
+# ---------------------------------------------------------------------------
+
+class StyleUpdate(BaseModel):
+    css: str = Field(default="", max_length=custom_style.MAX_CSS * 2)
+    summary: str = Field(default="", max_length=500)
+    source: Literal["app", "agent"] = "app"
+    dry_run: bool = False
+
+
+class StyleRevert(BaseModel):
+    version: Optional[int] = None
+    source: Literal["app", "agent"] = "app"
+
+
+def _style_payload(result: dict) -> dict:
+    return {**result, "enabled": features.effective_value(db.get_conn(), "custom_style") is True}
+
+
+@app.get("/api/style")
+async def get_style(reference: bool = False):
+    """The current custom style. With reference=true, also the styling API
+    (tokens, hooks, rules, an example) that custom CSS should use."""
+    out = _style_payload(custom_style.current(db.get_conn()))
+    if reference:
+        out["reference"] = custom_style.reference()
+    return out
+
+
+@app.put("/api/style")
+async def put_style(body: StyleUpdate):
+    """Replace the custom style. Anything that could load from the network is
+    removed (listed in "dropped"); CSS too malformed to check is refused."""
+    try:
+        result = custom_style.save(db.get_conn(), body.css, body.summary, body.source, body.dry_run)
+    except custom_style.StyleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if result["changed"] and not body.dry_run:
+        _notify_change()
+    return _style_payload(result)
+
+
+@app.get("/api/style/history")
+async def get_style_history(limit: int = Query(10, ge=1, le=custom_style.HISTORY_KEEP),
+                            css: bool = True):
+    """Kept versions, newest first (the first is the current style)."""
+    return {"versions": custom_style.history(db.get_conn(), limit, with_css=css),
+            "kept": custom_style.HISTORY_KEEP}
+
+
+@app.post("/api/style/revert")
+async def revert_style(body: StyleRevert):
+    """Go back to an earlier version (default: the one before the current),
+    saved as a new version so the revert can be undone too."""
+    try:
+        result = custom_style.revert(db.get_conn(), body.version, body.source)
+    except custom_style.StyleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _notify_change()
+    return _style_payload(result)
 
 
 # ---------------------------------------------------------------------------

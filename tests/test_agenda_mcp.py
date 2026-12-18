@@ -24,6 +24,16 @@ agenda_mcp = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(agenda_mcp)
 
 
+class _JsonRequest:
+    """Stands in for a FastAPI Request with a JSON body."""
+
+    def __init__(self, payload):
+        self.payload = payload
+
+    async def json(self):
+        return self.payload
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -125,6 +135,50 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertIn("Removed", self.ok("set_brief", todo_id=rid, brief=""))
         self.assertEqual(self.todo(rid)["brief"], "")
         self.assertNotIn("brief", self.ok("get_todo", todo_id=rid)["todo"])
+
+    # -- custom style ---------------------------------------------------------
+
+    def test_style_tools_read_write_undo(self):
+        start = self.ok("get_style")
+        self.assertIn("switched_off", start)  # the Labs switch is off by default
+        self.assertEqual(start["reference"]["style_root"], ":root[data-custom-style][data-scheme]")
+        self.assertTrue(any(t["name"] == "--accent" for t in start["reference"]["tokens"]))
+        self.assertIn("Prefer tokens", start["how_to"])
+        base = start["version"]
+
+        css = ":root[data-custom-style][data-scheme] { --radius: 4px; }\n"
+        dry = self.ok("set_style", css=css + "body { background: url(https://example.invalid/x.png); }",
+                      summary="Square corners", dry_run=True)
+        self.assertIn("Nothing was saved", dry["dry_run"])
+        self.assertEqual(len(dry["removed"]), 1)
+        self.assertEqual(self.ok("get_style")["version"], base)
+
+        done = self.ok("set_style", css=css, summary="Square corners")
+        self.assertTrue(done["changed"])
+        self.assertIn("revert_style", done["undo"])
+        self.assertEqual(done["last_change"]["by"], "an agent")
+        asyncio.run(main.patch_features(_JsonRequest({"custom_style": True})))
+        try:
+            self.assertTrue(self.ok("get_style")["enabled"])
+        finally:
+            asyncio.run(main.patch_features(_JsonRequest({"custom_style": False})))
+
+        hist = self.ok("style_history", limit=3)["versions"]
+        self.assertEqual(hist[0]["summary"], "Square corners")
+        back = self.ok("revert_style")
+        self.assertEqual(back["css"], self.ok("style_history", limit=3)["versions"][0]["css"])
+        self.assertNotEqual(back["css"], css)
+        again = self.ok("revert_style", version=done["version"])
+        self.assertEqual(again["css"], css)
+
+        is_error, text = self.call("set_style", css="a { color: red", summary="Broken")
+        self.assertTrue(is_error)
+        self.assertIn("never closed", text)
+        is_error, text = self.call("set_style", summary="No css")
+        self.assertTrue(is_error)
+        self.assertIn("empty string removes", text)
+        cleared = self.ok("set_style", css="", summary="Remove the style")
+        self.assertEqual(cleared["css"], "")
 
     # -- protocol -----------------------------------------------------------
 

@@ -80,4 +80,14 @@ Express follow-up through hierarchy/order: blocking work is a child; genuine
 subsequent work is the sibling immediately below its antecedent. `for_later`
 is human-owned parking and requires explicit per-item approval.
 
+## How Agenda looks
+
+When the user asks to change how their board looks (colours, fonts, sizes,
+"make it look like ..."), use the MCP tools `get_style` then `set_style`, or
+`GET`/`PUT /api/style`. Send the whole stylesheet with only the requested
+change, prefer the documented tokens to raw selectors, and tell the user
+what changed and how to undo it (`revert_style`, or **Undo** in Settings ›
+Appearance). It shows once **Custom style** is on under Settings › Labs.
+This isn't tracked work: no todo needed.
+
 See `docs/API.md` in the Agenda integration pack for endpoint examples.

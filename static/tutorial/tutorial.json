@@ -738,6 +738,58 @@
           "padding": 4
         }
       ]
+    },
+    {
+      "id": "custom-style",
+      "feature": "custom_style",
+      "title": "Custom style",
+      "summary": "Restyle your board yourself, or have your agent do it.",
+      "wrapUp": "Your style lives under Settings › Appearance. Ask your agent for changes, and Undo takes any of them back.",
+      "steps": [
+        {
+          "id": "ask",
+          "onStart": [
+            "close",
+            "settings",
+            "scroll:#setting-custom-style"
+          ],
+          "anchor": "#custom-style-ask",
+          "title": "Ask your agent",
+          "body": "The easy way to restyle Agenda: tell your AI agent what you'd like, in plain words. With Agenda's agent tools (MCP) connected, it reads your current style, changes just that, and the board updates as you watch.",
+          "padding": 4
+        },
+        {
+          "id": "write",
+          "anchor": "#custom-style-css",
+          "also": [
+            "#custom-style-apply"
+          ],
+          "title": "Or write it yourself",
+          "body": "This box holds the style as CSS. Try one change: type <kbd>:root[data-custom-style][data-scheme] { --radius: 0; }</kbd> for square corners.",
+          "doThis": "Type a change, then press <b>Apply</b>",
+          "completeOn": "api:PUT /api/style",
+          "padding": 4
+        },
+        {
+          "id": "undo",
+          "anchor": "#custom-style-undo",
+          "title": "Undo takes it back",
+          "body": "Every change, yours or your agent's, is kept as a version. <b>Undo</b> goes back one; you can also ask your agent to undo.",
+          "doThis": "Click <b>Undo</b>",
+          "completeOn": "api:POST /api/style/revert",
+          "show": {
+            "do": "click"
+          },
+          "padding": 4
+        },
+        {
+          "id": "rescue",
+          "anchor": "#custom-style-rescue",
+          "title": "If a style goes wrong",
+          "body": "If a style ever hides Settings, press <kbd>Esc</kbd> three times quickly. The style pauses until it changes, so you can fix or undo it.",
+          "padding": 4
+        }
+      ]
     }
   ]
 }

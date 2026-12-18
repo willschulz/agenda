@@ -462,6 +462,14 @@ const ACT = {
   'sensitive-meetings.mark': () => click('#meeting-modal .meeting-sensitive-toggle'),
   'sensitive-meetings.label': () => tut('next'),
   'sensitive-meetings.limits': () => tut('next'),
+  'custom-style.ask': () => tut('next'),
+  'custom-style.write': async () => {
+    await click('#custom-style-css');
+    await insertText(':root[data-custom-style][data-scheme] { --radius: 0; }');
+    await click('#custom-style-apply');
+  },
+  'custom-style.undo': () => click('#custom-style-undo'),
+  'custom-style.rescue': () => tut('next'),
 };
 
 // What a feature's chapter needs on a fresh board before it can run, by
@@ -648,7 +656,10 @@ async function main() {
   // TUTORIAL_VIEWPORT=1240x660 plays it in a smaller window.
   const [vw, vh] = (process.env.TUTORIAL_VIEWPORT || '1440x900').split('x').map(Number);
   await S('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: 1, mobile: false });
-  await S('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  // TUTORIAL_SCHEME=light (or dark) fixes the colour scheme; by default it follows this computer.
+  const scheme = process.env.TUTORIAL_SCHEME === 'light' || process.env.TUTORIAL_SCHEME === 'dark'
+    ? [{ name: 'prefers-color-scheme', value: process.env.TUTORIAL_SCHEME }] : [];
+  await S('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, ...scheme] });
   // A brand-new board offers to set itself up.
   await S('Page.navigate', { url: `${base}/` });
   // Web storage outlives a fresh data folder (the Sandbox shows this): start

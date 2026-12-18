@@ -46,6 +46,10 @@ reuse a todo. The MCP server makes the mechanical parts hard to get wrong:
 | `correct_meeting_transcript` | yes | Fix mis-transcribed names and terms (`"wrong => right"`); the original is kept |
 | `record_meeting_review` | yes | Save the approved summary, decisions, ideas, action items |
 | `start_meeting_review` | no | The post-meeting review steps for a meeting (see below) |
+| `get_style` | no | The board's custom style: CSS, whether **Custom style** is on, the last change, and the styling API (tokens, hooks, how to write a change) |
+| `set_style` | yes | Replace the custom style; returns what was removed (anything that could load from the network); `dry_run` checks without saving |
+| `style_history` | no | Kept versions of the style, newest first |
+| `revert_style` | yes | Undo: back to the previous version, or a given one (itself undoable) |
 
 Reordering and other edits are not tools; use the [local API](API.md) for
 those, with the user's approval.
@@ -79,6 +83,25 @@ With the Labs switch **Sensitive meetings** on, a meeting the user marked
 sensitive comes with stricter steps: everything stays on the user's board,
 with no summary page, publishing, share links or other tools, and the agent
 says so up front ([sensitive_meetings](../../docs/features/sensitive_meetings.md)).
+
+## Changing how Agenda looks
+
+With the Labs switch **Custom style** on, users can ask their agent to
+restyle the board ("calmer colours", "smaller titles", "make it look like
+a terminal"). The agent calls `get_style`, which returns the current CSS
+and the styling API: CSS custom properties (tokens) such as `--accent` or
+`--card-title-size`, stable selectors (hooks) such as `.card-title` or
+`.todo.flagged`, and the prefix every selector starts with so it wins in
+both looks and both colour schemes. It then calls `set_style` with the
+whole stylesheet, changed only as asked, and a short summary. The board
+updates live. The agent tells the user what changed and that
+`revert_style`, or **Undo** in Settings › Appearance, takes it back; the
+last 50 versions are kept.
+
+A style can't load anything from the network: `set_style` removes web
+fonts, `@import`, remote `url()`s and backslash escapes, and lists what it
+removed. A style that hides Settings is paused by pressing Esc three times.
+Details: [custom_style](../../docs/features/custom_style.md).
 
 ## Setup
 

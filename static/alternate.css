@@ -136,12 +136,12 @@
   letter-spacing: 0;
 }
 :root[data-look="alternate"] .row-title {
-  font-size: 15px;
+  font-size: var(--row-title-size, 15px);
   font-weight: 600;
   letter-spacing: 0;
 }
 :root[data-look="alternate"] .card-title {
-  font-size: 15px;
+  font-size: var(--card-title-size, 15px);
   font-weight: 600;
   letter-spacing: 0;
   line-height: 1.35;
@@ -181,7 +181,7 @@
   padding: 0 28px 8px;
 }
 :root[data-look="alternate"] .row-track {
-  gap: 16px;
+  gap: var(--card-gap, 16px);
   padding: 8px 28px 16px;
 }
 

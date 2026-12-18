@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
+import custom_style
 import meeting_crypto_trial
 import meeting_shred
 import meeting_store
@@ -1103,6 +1104,7 @@ def init_schema() -> None:
     _migrate_add_board_sort(conn)
     _migrate_add_todo_touched(conn)
     _migrate_add_feature_flags(conn)
+    custom_style.migrate(conn)
     meeting_store.migrate(conn)
     meeting_shred.migrate(conn)
     meeting_crypto_trial.migrate(conn)

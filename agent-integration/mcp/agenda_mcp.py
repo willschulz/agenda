@@ -74,6 +74,37 @@ Agenda is the user's local project tracker. Workflow:
   was said or decided about a project, use list_meetings / get_meeting. When
   the user wants to go through a meeting (review, process, debrief), call
   start_meeting_review and follow the steps it returns.
+- How Agenda looks: when the user asks to restyle their board (colours,
+  fonts, sizes, "make it look like ..."), call get_style, then set_style
+  with the whole stylesheet, changing only what they asked for. Tell them
+  what changed and that undoing is one step (revert_style, or Undo in
+  Settings > Appearance).
+"""
+
+STYLE_OFF = (
+    "Custom style is switched off on this board, so nothing shows yet. Ask the user to "
+    "turn on Settings > Labs > Custom style (a style you save now appears as soon as it's on)."
+)
+
+STYLE_GUIDE = """\
+How to change how Agenda looks:
+1. Work from the current css below: keep the user's existing rules and change
+   only what they asked for. set_style replaces the whole stylesheet.
+2. Prefer tokens (CSS custom properties in reference.tokens) to restyling
+   parts: a token keeps every state, contrast and both looks consistent, and
+   tokens stay stable across Agenda updates. Use hooks (reference.hooks) for
+   what no token covers; other class names may change in an update.
+3. Start every selector with the style root (reference.style_root), or put
+   [data-scheme="dark"] / [data-scheme="light"] in place of [data-scheme]
+   for one scheme. Give dark mode its own colours when you change colours.
+4. Nothing may load from the network: no web fonts, @import, or url() other
+   than data:. Use fonts already on the Mac (system-ui, ui-serif,
+   ui-monospace, ui-rounded, or installed fonts by name).
+5. Small, reviewable changes: one set_style per request, with a summary the
+   user will recognise. Use dry_run to check what would be removed.
+6. Afterwards, tell the user what changed and how to undo it: ask you to
+   revert (revert_style), or press Undo in Settings > Appearance. If a style
+   ever hides Settings, Esc pressed three times pauses it.
 """
 
 MEETING_REVIEW_WORKFLOW = """\
@@ -1015,6 +1046,81 @@ class Agenda:
         self.client.request("PATCH", f"/api/meetings/{meeting_id}", body)
         return f"Review recorded on meeting {meeting_id}" + (" (marked reviewed)." if reviewed else ".")
 
+    # -- custom style (Labs switch custom_style) --------------------------
+
+    @staticmethod
+    def _style_state(st: Dict[str, Any]) -> Dict[str, Any]:
+        out: Dict[str, Any] = {
+            "enabled": bool(st.get("enabled")),
+            "version": st.get("version", 0),
+            "css": st.get("css", ""),
+        }
+        if st.get("version"):
+            out["last_change"] = {
+                "summary": st.get("summary") or "",
+                "by": "an agent" if st.get("source") == "agent" else "the user, in Settings",
+                "at": st.get("created_at"),
+            }
+        if not out["enabled"]:
+            out["switched_off"] = STYLE_OFF
+        return out
+
+    def get_style(self) -> Any:
+        st = self.client.get("/api/style", reference=True)
+        out = self._style_state(st)
+        out["how_to"] = STYLE_GUIDE
+        out["reference"] = st.get("reference", {})
+        return out
+
+    def set_style(self, summary: str, css: Optional[str] = None, dry_run: bool = False) -> Any:
+        if css is None:
+            raise AgendaError("Give css: the complete new stylesheet (an empty string removes the custom style).")
+        st = self.client.request("PUT", "/api/style", {
+            "css": css, "summary": summary.strip()[:200], "source": "agent", "dry_run": dry_run,
+        })
+        out = self._style_state(st)
+        out["changed"] = bool(st.get("changed"))
+        out["removed"] = st.get("dropped", [])
+        if out["removed"]:
+            out["removed_note"] = (
+                "These parts were removed because they could load from the network or aren't "
+                "allowed; the rest was kept. Rewrite them without url()/@import/web fonts if needed."
+            )
+        if dry_run:
+            out["dry_run"] = "Nothing was saved. This is the css set_style would store."
+        elif out["changed"]:
+            out["undo"] = (
+                f"revert_style() goes back to version {st.get('previous_version', 0)}; the user can "
+                "also press Undo in Settings > Appearance. Tell the user both."
+            )
+        else:
+            out["note"] = "This is the same as the current style; nothing changed."
+        return out
+
+    def style_history(self, limit: int = 5) -> Any:
+        data = self.client.get("/api/style/history", limit=max(1, min(limit, 50)))
+        versions = data.get("versions", [])
+        return {
+            "versions": [{
+                "version": v["version"], "at": v["created_at"], "summary": v["summary"],
+                "by": "an agent" if v["source"] == "agent" else "the user, in Settings",
+                "css": v.get("css", ""),
+            } for v in versions],
+            "note": "Newest first; the first is the current style. revert_style(version) restores one.",
+        }
+
+    def revert_style(self, version: Optional[int] = None) -> Any:
+        body: Dict[str, Any] = {"source": "agent"}
+        if version is not None:
+            body["version"] = version
+        st = self.client.request("POST", "/api/style/revert", body)
+        out = self._style_state(st)
+        target = st.get("reverted_to", 0)
+        out["reverted_to"] = target
+        out["message"] = (f"Back to version {target}." if target else "Back to no custom style.") + (
+            " This is saved as a new version, so it can be undone the same way.")
+        return out
+
     def start_meeting_review(self, meeting_id: Optional[int] = None) -> Any:
         if meeting_id is None:
             data = self.client.get("/api/meetings", review_status="new", limit=10)
@@ -1408,6 +1514,63 @@ TOOLS: List[Dict[str, Any]] = [
             "properties": {"meeting_id": _int("Meeting id; omit for the latest unreviewed meeting.")},
         },
         "annotations": READ_ONLY,
+    },
+    {
+        "name": "get_style",
+        "description": (
+            "Read the board's custom style before changing how Agenda looks: the current CSS, "
+            "whether the Custom style switch is on, the last change, and the styling API "
+            "(tokens = CSS custom properties, hooks = stable selectors, the style root every "
+            "selector starts with, an example) plus how to write a good change."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": READ_ONLY,
+    },
+    {
+        "name": "set_style",
+        "description": (
+            "Replace the board's custom style (CSS) when the user asks to change how Agenda "
+            "looks. Call get_style first and send the whole stylesheet: the current CSS with "
+            "only the requested change. Prefer tokens over raw selectors; start selectors with "
+            "the style root. The board updates live. Anything that could load from the network "
+            "is removed and listed. Afterwards tell the user what changed and that "
+            "revert_style (or Undo in Settings > Appearance) undoes it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "css": _str("The complete new stylesheet (empty to remove the custom style)."),
+                "summary": _str("What this change does, in a few words the user will recognise "
+                                "(\"Calmer colours, smaller titles\")."),
+                "dry_run": _bool("Check only: return the cleaned CSS and what would be removed, save nothing."),
+            },
+            "required": ["summary"],
+        },
+        "annotations": WRITE,
+    },
+    {
+        "name": "style_history",
+        "description": (
+            "The kept versions of the board's custom style, newest first (the first is current), "
+            "with who changed it and when. Use it to find a version to go back to."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": _int("How many versions (default 5, at most 50).")},
+        },
+        "annotations": READ_ONLY,
+    },
+    {
+        "name": "revert_style",
+        "description": (
+            "Undo a custom style change: go back to the previous version, or to a given version "
+            "from style_history. Saved as a new version, so a revert can be undone too."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"version": _int("Version to restore; omit for the one before the current.")},
+        },
+        "annotations": WRITE,
     },
 ]
 

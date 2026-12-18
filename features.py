@@ -93,16 +93,17 @@ FEATURES: tuple[Feature, ...] = (
         tutorial="web:sensitive-meetings",
     ),
     Feature(
-        key="appearance_panel",
-        label="Appearance panel",
-        summary="Turns Classic/Alternate into a panel of styles, typefaces, text size, "
-                "density, corners, accent colour, and your own CSS, saved on this device.",
+        key="custom_style",
+        label="Custom style",
+        summary="Restyle the board with your own CSS, or ask your agent to: colours, fonts, "
+                "sizes, corners. Every change can be undone.",
         kind="bool",
         default=False,
-        scope="device",
+        scope="board",
         stage="labs",
-        doc="appearance_panel.md",
+        doc="custom_style.md",
         contributors=("willschulz", "pjesscarter"),
+        tutorial="web:custom-style",
     ),
 )
 
