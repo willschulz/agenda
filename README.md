@@ -9,7 +9,7 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
   install, account, or server needed.
 - **Your data stays on your Mac**: one SQLite database, with optional private
   iCloud sync to the companion iOS app on signed builds (turn on Settings →
-  This Mac → Sync with iPhone and iPad).
+  This Mac → Sync with iPhone and iPad; setup in [docs/IPHONE.md](docs/IPHONE.md)).
 - **Agent-ready**: a local HTTP API plus a portable pickup/closeout workflow
   for Claude Code and Cursor.
 - **On-device intelligence only**: optional Apple Foundation Models titles and
@@ -373,6 +373,9 @@ Hovering a todo's number copies `Task #<id> "title"`. Paste that into an
 agent session to have the pickup rule resolve the todo through the API.
 
 ## iOS app
+
+**Setting it up as a user:** see [docs/IPHONE.md](docs/IPHONE.md) (update
+the Mac, turn on sync, install from TestFlight).
 
 `ios/` contains a companion iPhone/iPad app that syncs with the Mac through
 the user's **private** CloudKit database, once they turn on **Sync with
