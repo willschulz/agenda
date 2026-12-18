@@ -111,10 +111,16 @@ struct MeetingSettingsView: View {
                         .onChange(of: sharedMeetingsLab) { _, on in
                             if !on { library.shared.turnedOff() }
                         }
+                    if sharedMeetingsLab {
+                        // Learn Agenda's chapter for it; starting it closes
+                        // Meetings and begins on the board.
+                        Button("Show me") { TutorialCenter.shared.start(chapterId: "shared-meetings") }
+                            .accessibilityIdentifier("labs-shared-meetings-show-me")
+                    }
                 } header: {
                     Text("Labs")
                 } footer: {
-                    Text("Record a meeting together with someone else's iPhone in the same room: one of you shows a code, the other scans it, and afterwards your phones swap transcripts (never audio) over the local network, encrypted. Each of you keeps your own copy; nothing from your board is shared. Experimental.")
+                    Text("Record a meeting together with up to five other iPhones in the same room: one of you shows a code, the others scan it, and afterwards everyone gets everyone's transcript (never audio) over the local network, encrypted. Each of you keeps your own copy; nothing from your board is shared. Experimental.")
                 }
             }
             .navigationTitle("Meeting settings")

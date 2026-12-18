@@ -382,6 +382,60 @@
           "completeOn": "boardRefreshed"
         }
       ]
+    },
+    {
+      "id": "shared-meetings",
+      "labs": "agenda.labs.sharedMeetings",
+      "title": "Shared meetings",
+      "summary": "Record one meeting on several iPhones in the room (Labs).",
+      "wrapUp": "One code, everyone you let in, and everyone's transcript for everyone. Audio stays on each iPhone.",
+      "steps": [
+        {
+          "id": "more",
+          "anchor": "header.more",
+          "skipIfVisible": "header.meetings",
+          "title": "Meetings",
+          "body": "Shared meetings start where you record.",
+          "doThis": "Tap ⋯",
+          "completeOn": "headerExpanded"
+        },
+        {
+          "id": "open",
+          "anchor": "header.meetings",
+          "title": "Meetings",
+          "body": "Your recordings, and shared meetings with people in the room.",
+          "doThis": "Tap the microphone",
+          "completeOn": "meetingsOpened"
+        },
+        {
+          "id": "host",
+          "anchor": "meetings.record",
+          "placement": "below",
+          "title": "Hosting",
+          "body": "Tap Record, then Invite people in the room. Each person scans your code, and you let them in one at a time: Share the whole meeting, or Only from now. You can remove anyone later."
+        },
+        {
+          "id": "join",
+          "anchor": "meetings.join",
+          "placement": "below",
+          "title": "Joining",
+          "body": "When someone else hosts, tap Join someone’s meeting and scan their code. Read what's shared, then agree. They check your code before letting you in."
+        },
+        {
+          "id": "after",
+          "placement": "bottom",
+          "title": "Afterwards",
+          "body": "When you each stop, every transcript goes to everyone: words and timings, never audio. Each arrives beside yours as “Blake’s recording”, and your Mac combines them. You need a voice sample (Meetings › Settings) so your words carry your name."
+        },
+        {
+          "id": "close",
+          "anchor": "meetings.done",
+          "title": "Close Meetings",
+          "body": "Back to the board.",
+          "doThis": "Tap Done",
+          "completeOn": "meetingsClosed"
+        }
+      ]
     }
   ]
 }

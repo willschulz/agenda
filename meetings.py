@@ -182,6 +182,13 @@ def bookmarks(folder: str | None) -> list[dict[str, Any]]:
     return sorted(out, key=lambda b: b["seconds"])
 
 
+def shared_sensitive(transcript: Any) -> bool:
+    """A recording from a shared meeting marked Sensitive (by its host, or
+    by someone who joined asking for it; docs/features/shared_meetings.md).
+    Filing it marks the meeting sensitive; nothing here ever unmarks one."""
+    return isinstance(transcript, dict) and transcript.get("sharedSensitivity") == "sensitive"
+
+
 def store_fields(transcript: dict[str, Any], folder: str, files: list[str]) -> dict[str, Any]:
     """The meeting_store fields for a meeting recorded on the iPhone or Mac."""
     labels: dict[str, str] = {}

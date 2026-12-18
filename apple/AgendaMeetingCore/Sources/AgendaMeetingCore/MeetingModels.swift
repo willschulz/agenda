@@ -174,8 +174,17 @@ public struct MeetingTranscript: Codable, Hashable, Sendable {
     /// Shared by recordings of one meeting made on several devices (one
     /// device started it, the others joined). Nil for a lone recording.
     public var sessionID: String?
-    /// "iphone" or "mac": which kind of device made this recording.
+    /// "iphone" or "mac": which kind of device made this recording;
+    /// "shared" for a transcript another person shared in a shared meeting.
     public var recordedOn: String?
+    /// For `recordedOn == "shared"`: the name of the person who shared it.
+    /// The Mac labels the recording with it ("Blake's recording"), never
+    /// with a device type. Nil otherwise.
+    public var sharedBy: String?
+    /// "sensitive" when this recording belongs to a shared meeting marked
+    /// Sensitive (by its host, or by someone who joined asking for it): the
+    /// Mac marks the meeting sensitive when it's filed. Nil otherwise.
+    public var sharedSensitivity: String?
     /// The recognizer's words with their exact times, as recognized (turns
     /// may since have been edited). Lets the Mac line this recording up
     /// word by word with others of the same meeting. Nil in transcripts

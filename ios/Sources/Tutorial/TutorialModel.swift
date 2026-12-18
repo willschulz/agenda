@@ -20,7 +20,12 @@ struct TutorialChapter: Codable, Identifiable, Equatable {
     let summary: String
     /// Shown on the chapter-complete card.
     let wrapUp: String
+    /// An iPhone Labs switch (its UserDefaults key): the chapter teaches
+    /// that feature and appears only while the switch is on.
+    var labs: String? = nil
     let steps: [TutorialStep]
+
+    var isAvailable: Bool { labs.map { UserDefaults.standard.bool(forKey: $0) } ?? true }
 }
 
 struct TutorialStep: Codable, Identifiable, Equatable {
@@ -147,6 +152,10 @@ enum TutorialAnchorID {
     static let spanning: Set<String> = [settingsBoard]
     static let settingsLearn = "settings.learn"
     static let settingsDone = "settings.done"
+    static let meetingsButton = "header.meetings"
+    static let meetingsRecord = "meetings.record"
+    static let meetingsJoin = "meetings.join"
+    static let meetingsDone = "meetings.done"
 
     static let all: [String] = [
         card, cardHeader, addTodo, projectContext, later, row, check,
@@ -155,6 +164,7 @@ enum TutorialAnchorID {
         detailsNumber, sampleBanner,
         searchField, searchFirstResult, searchDone,
         settingsBoard, settingsLearn, settingsDone,
+        meetingsButton, meetingsRecord, meetingsJoin, meetingsDone,
     ]
 
     /// Whether a chapter's anchor (after any suffix) names a known anchor.

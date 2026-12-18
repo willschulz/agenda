@@ -3318,6 +3318,8 @@ async def import_meeting(payload: MeetingImport):
         meeting_id = meeting_store.create(conn, source=payload.source, external_id=payload.meeting_id, **fields)
     else:
         meeting_store.update_content(conn, meeting_id, **fields)
+    if meetings.shared_sensitive(payload.transcript):
+        meeting_store.set_sensitive(conn, meeting_id, True)
     tag_source = "phone" if payload.source == "iphone" else "recorder"
     if project is not None and created:
         meeting_store.set_tag(conn, meeting_id, int(project["id"]), "tagged", source=tag_source)
@@ -3717,6 +3719,8 @@ def backfill_meetings(base: Optional[Path] = None) -> dict[str, int]:
             )
             fields = meetings.store_fields(data, str(folder), files)
             meeting_id = meeting_store.create(conn, source="iphone", external_id=external, **fields)
+            if meetings.shared_sensitive(data):
+                meeting_store.set_sensitive(conn, meeting_id, True)
             stable = data.get("projectStableID")
             if stable:
                 project = conn.execute(

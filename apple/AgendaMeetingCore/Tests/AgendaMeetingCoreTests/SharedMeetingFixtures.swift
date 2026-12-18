@@ -57,4 +57,59 @@ enum SharedMeetingFixtures {
         transcript.words = words
         return (transcript, levels)
     }
+
+    /// Three people, six turns each way round the table, about 16 s.
+    static let threeScript: [(speaker: Int, text: String)] = [
+        (0, "welcome both of you we have three things to cover today"),
+        (1, "first the pilot numbers came back better than expected"),
+        (2, "good then the second item is the budget for next term"),
+        (0, "we can move some money from travel into the panel"),
+        (1, "that works if the panel starts before the spring break"),
+        (2, "last item who writes the summary for the group this week"),
+    ]
+
+    /// Person `owner`'s recording (0 = host) of the three-person meeting:
+    /// its owner named and loud, the other two quieter and unnamed.
+    static func threeVoices(owner: Int, ownerName: String, delay: Double = 0) -> (MeetingTranscript, [Float]) {
+        let keys = (0..<3).map { "P\(owner)-\($0)" }
+        var words: [MeetingWord] = []
+        var turns: [MeetingTurn] = []
+        var spans: [(Int, Double, Double)] = []
+        var t = 0.5
+        for item in threeScript {
+            let start = t
+            var text = ""
+            for w in item.text.split(separator: " ") {
+                words.append(MeetingWord(text: " " + w, start: t - delay, end: t - delay + 0.3))
+                text += " " + w
+                t += 0.4
+            }
+            turns.append(MeetingTurn(speakerKey: keys[item.speaker], start: start - delay, end: t - delay,
+                                     text: text.trimmingCharacters(in: .whitespaces)))
+            spans.append((item.speaker, start - delay, t - delay))
+            t += 1.0
+        }
+        let frames = Int((t - delay + 1) * 100)
+        var levels = [Float](repeating: -60, count: frames)
+        for (speaker, a, b) in spans {
+            let level: Float = speaker == owner ? -20 : -36 - Float(speaker)
+            let lo = max(0, Int(a * 100)), hi = min(frames, Int(b * 100))
+            if lo < hi { for f in lo..<hi { levels[f] = level } }
+        }
+        var number = 1
+        let speakers = (0..<3).map { index -> MeetingSpeaker in
+            if index == owner {
+                return MeetingSpeaker(key: keys[index], label: ownerName, isOwner: true, labelSource: "voice-profile")
+            }
+            number += 1
+            return MeetingSpeaker(key: keys[index], label: "Speaker \(number)", labelSource: "default")
+        }
+        var transcript = MeetingTranscript(
+            meetingID: "local-\(owner)", title: "Private title \(owner)", startedAt: t0.addingTimeInterval(delay),
+            durationSeconds: t - delay, projectStableID: "private-project", projectName: "Private project",
+            attendees: ["Someone typed"], speakers: speakers, turns: turns, notes: "private notes",
+            engine: MeetingEngineInfo(transcription: "test", locale: "en_US"), recordedOn: "iphone")
+        transcript.words = words
+        return (transcript, levels)
+    }
 }

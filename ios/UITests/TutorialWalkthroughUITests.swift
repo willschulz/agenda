@@ -41,6 +41,16 @@ final class TutorialWalkthroughUITests: XCTestCase {
         try playTour(only: only)
     }
 
+    /// Shared meetings (Labs): its chapter is offered only with the switch
+    /// on, and plays on the board and in Meetings.
+    func testSharedMeetingsChapter() throws {
+        app.launchArguments += ["-UITestTutorialReset", "-agenda.labs.sharedMeetings", "YES",
+                                "-UITestTutorialChapter", "shared-meetings"]
+        app.launch()
+        try playTour(only: "shared-meetings")
+        XCTAssertFalse(any("tutorial.card").exists, "the chapter ended")
+    }
+
     /// The same tour on Try a sample board, as someone without a Mac (an
     /// App Store reviewer, say) would play it: no preview data, an empty
     /// board waiting for the Mac, then the sample and its own stand-in Mac.
@@ -160,6 +170,7 @@ final class TutorialWalkthroughUITests: XCTestCase {
             for _ in 0..<3 where !row.exists { app.swipeUp() }
             XCTAssertTrue(row.exists, id)
         }
+        XCTAssertFalse(any("tutorial.chapter.shared-meetings").exists, "a Labs chapter shows only with its switch on")
         let search = any("tutorial.chapter.search")
         for _ in 0..<3 where !(search.exists && search.isHittable) { app.swipeDown() }
         search.tap()

@@ -183,6 +183,10 @@ nonce (≥ 16 bytes) in each QR code and accepts each nonce once; checked by
 
 ## Stage 1: two people by QR
 
+> Stage 3 replaced this stage's wire formats (`AGJN1`, `AGTX1`,
+> `agenda-shared-pairing-1`); this section and stage 2's are kept as the
+> record of how they worked. Current formats are under "Stage 3".
+
 Code: `SharedMeetingInvite.swift`, `SharedMeetingSession.swift`,
 `SharedTranscript.swift`, `SharedMeetingLink.swift`; tests in
 `SharedMeetingSessionTests.swift` (protocol) and
@@ -208,10 +212,13 @@ The iPhone side is `ios/Sources/Meetings/SharedMeeting*.swift`.
 5. When each phone's own recording is transcribed, it sends its
    `SharedTranscript` as `chunk`s. Each side files the other's as a new
    meeting in the same session (`recordedOn: "shared"`), which its own Mac
-   combines like any other device's recording. Planned: the Mac labels it
-   by the sender's name, never a device name ("Avery's recording"), and
-   keeps it tied to the receiver's meeting so later title and project
-   edits apply to it.
+   combines like any other device's recording. The filed transcript
+   carries `sharedBy` (the sender's name); the Mac labels it "Avery's
+   recording" in the combined transcript, never with a device type
+   (`meeting_store._shared_recording_label`). On the iPhone it stays tied
+   to the receiver's meeting: editing that meeting's title or projects
+   updates the shared recording too (`MeetingLibrary.followSharedRecordings`),
+   which resends it to the Mac.
 6. Guest sends a signed `leave`; host removes them and `rotate`s to a new
    epoch, sending `rekey` envelopes to anyone still in (none, with two).
 
@@ -246,11 +253,13 @@ startedAt, duration, words (text, start, end), a speaker key per word,
 speakers (key, label, isSender), separated, levels (Int8 dB per frame,
 -127...0) and their rate. Never audio, title, project, notes, attendees or
 bookmarks. The sender's own voice is the speaker its voice profile matched,
-else the one it heard at least 3 dB louder than the rest
-(`SharedTranscript.loudest`); it is named after the sender. Planned
-(decided 2026-12-17): a voice profile becomes required to host or join,
-and the 3 dB fallback is removed from shared transcripts, because a closer
-or louder other person put words under the wrong name on both sides.
+and only that one; it is named after the sender. If the profile matched no
+speaker, nobody is marked as the sender (`namesSender` is false), the
+receivers see the sender as "Speaker N", and the sender's phone says so.
+There is no loudness guess (removed 2026-12-18, decision D1): a closer or
+louder other person put words under the wrong name on both sides. A voice
+profile is required to host or join (the iPhone shows "First, teach
+Agenda your voice" instead of the first step until there is one).
 Other speakers are renamed `Speaker N`, so names the sender typed don't
 travel. The receiver uses it as a `MeetingCombineInput`
 (sender's voice: `isOwner = false`, `labelSource = "participant"`, so the
@@ -280,7 +289,7 @@ completes when all its pieces have arrived.
 - No audio type exists in the protocol; the shared transcript's keys are
   pinned by a test.
 
-## Stage 2: swapping later
+## Stage 2: swapping later (superseded by stage 3)
 
 Code: `SharedMeetingSwap.swift` (`SharedMeetingPairing`, the pairing stores,
 `SharedMeetingSwap`), reconnect parameters in `SharedMeetingLink.swift`;
@@ -375,13 +384,142 @@ the pairing's (`staleEpoch` otherwise).
   meeting or turning the switch off stops it. Planned: a **Stop waiting**
   button that wipes the pairing and keeps the own transcript.
 
-### Planned beyond stage 2
+## Stage 3: up to six people (Agenda todo 2765)
 
-- Three or more people: the host-listens/guest-dials split and the single
-  peer per pairing assume two. Needs a host admitting several guests (each
-  with its own approval and consent), every transcript reaching every
-  other participant (still local only), reconnect per peer, and a new
-  epoch when anyone leaves.
-- Mac participants: a Mac recording shared alongside or instead of an
-  iPhone's, the Mac as host or guest (joining without a camera), and the
-  same consent screen and voice-profile requirement on the Mac.
+Code: `SharedMeetingSession.swift` (consent v2, roster, messages,
+`SharedMeetingChannel`), `SharedMeetingHub.swift` (host),
+`SharedMeetingMember.swift` (guest), `SharedTranscript.swift` (`AGTX2`,
+trimming), `SharedMeetingPairing.swift` (pairing v2, spools),
+`SharedMeetingInvite.swift` (`AGJN2`), `SharedMeetingLink.swift`. Tests:
+`SharedMeetingGroupTests` (an in-memory room routing guest ↔ host only:
+admissions, late joiners, sensitivity, forgery, tamper, replay, dropped
+links, host and guest relaunch, removal, stop, empty, six people, pinned
+formats), `SharedMeetingLinkTests` (three people over loopback, one link
+through a wiretap; a guest reconnecting through the per-epoch service),
+`SharedMeetingSessionTests` (invite, consent). The iPhone side is
+`SharedMeetingController`; the design and its decisions are in
+`SHARED_MEETINGS_STAGE3_DESIGN.md`.
+
+### Shape
+
+The host's device is the hub. Guests link only to the host; the host
+relays each guest's sealed copies to the others unchanged and keeps
+(`SharedMeetingSpool`) what it couldn't deliver yet. Guests never link to
+each other. Everything stays on the local network.
+
+### Invite (`AGJN2`)
+
+`AGJN2.` + base64url(JSON): stage 1's fields (`m` meeting, `h` host card,
+`n` hostName, `k` nonce, `s` link secret, `b` Bonjour name, `e` expiry)
+plus `c` capacity (≤ 6), `v` sensitivity (`normal` | `sensitive`), `a`
+arrival (`qr` | `airdrop`; the design called it `h`, already the host
+card). Link PSK salt `agenda-shared-meeting-link-v2`, PSK identity
+`agenda-meet-2`. An `AGJN1` code decodes only to
+`unsupportedVersion("AGJN1")` ("from an older Agenda"). One code admits
+each person once (spent per proof, not per code), until it expires (15
+min), is closed, or the meeting is full; `makeInvite` replaces it.
+
+### Consent v2
+
+Terms `transcripts-only-v2`: transcripts go to everyone on the roster,
+including people admitted later, who may receive the whole meeting; audio
+and board data never travel. Signed fields add `sensitivity`. A hello's
+consent must be at least the invite's sensitivity; stricter raises the
+meeting.
+
+### Roster (purpose `roster`)
+
+Signed by the host: meeting id, version (UInt32, rising), epoch,
+sensitivity, members (host first: consent, arrival, `from` Unix ms or
+none), `gone` (stopped or removed, never re-admitted), `empty` (nothing to
+send). Verify: the host's signature, host first and only once, every
+consent valid for its role and no stricter than the roster, no duplicates,
+≤ 6, `gone` disjoint from members. A member accepts a newer roster only if
+the version rises, the epoch doesn't drop, sensitivity doesn't drop and
+`gone` only grows.
+
+### Epochs
+
+The host rotates the meeting key on every admission and every departure
+or removal (not on `done`), and re-signs the roster. Members get the new
+key in an `AGKE1` envelope inside `update` (or `welcome`). A joiner gets
+only the current key; someone gone gets none. Chunks open under any epoch
+the member holds, provided the sender is on the current roster. No
+resealing on rekey.
+
+### Messages
+
+`hello` (card, proof, consent) · `welcome` (host consent, envelope,
+roster) · `declined` · `update` (roster, envelope?) · `chunk` (`AGTX2`) ·
+`depart` (`done` | `stopped` | `removed` | `ended`; signed by the member,
+or by the host for `removed` / `ended`) · `empty` (signed: nothing to
+send) · `resume` (signed: meeting, participant, epoch, roster version,
+holdings, each `sender>recipient`, complete, transfer id, held pieces).
+
+### Sealed chunk (`AGTX2`)
+
+Stage 1's chunk plus `recipientID` (signed, in the header after
+`senderID`). Key = HKDF-SHA256(epoch key, salt
+`agenda-transcript-chunk-v2`, info lp(sender) ‖ lp(recipient)), so a copy
+opens only for its recipient and can't be re-addressed. Replay: a new
+transfer must use a sequence number above the last one taken from that
+sender; within the current transfer, gaps may be filled and duplicates are
+ignored. The floor stored across relaunches is the last *complete*
+transfer's.
+
+### Trimming (`from`)
+
+`SharedTranscript.trimmed(from:)`: words before `from` dropped, times
+shifted, `startedAt` moved, levels cut, speakers with no words left
+dropped. The sender trims each copy for a member admitted "Only from
+now"; the cut is in the host-signed roster, so the member can't widen it.
+
+### Relay and finishing
+
+- Each member seals its transcript once per other member (trimmed as the
+  roster says) and sends all copies to the host. The host opens copies
+  addressed to it, checks the signature of the rest and spools them, and
+  forwards what each linked guest lacks (by the guest's `resume`
+  holdings).
+- On every link, each side opens with `resume`; the other sends only
+  missing pieces. A guest that missed a rekey gets an `update` with the
+  current envelope first (the host listens on each epoch a guest may still
+  hold: `listeningEpochs`).
+- A guest is finished when it holds a copy from every non-empty member and
+  the host holds all of its copies; it sends `depart(done)` and wipes. The
+  host is finished when every guest has departed `done` and it has
+  received from every non-empty guest; it wipes the pairing and the spool.
+- Removal: rotate, mark `gone`, drop spooled copies to and from them, tell
+  them (`depart(removed)`) if linked; their later `resume` gets the same.
+  End for everyone: `depart(ended)` to each linked guest, then wipe.
+
+### Pairing record (`agenda-shared-pairing-2`)
+
+Meeting id, role, own id and name, host card, `localRef`, created/expires
+(24 h), roster, keys per epoch, `nextSeq`, `lastSeq` (complete-transfer
+floors), `received`, `delivered`, `sentEmpty`, `relayed` (`s>r` pairs the
+host passed on), `done`, `memberEpochs`. Stage 2 records fail to decode
+and are deleted (`purgeExpired`, keychain read); a stage 2 swap still
+waiting at the update is dropped, not finished.
+
+Reconnect PSK per epoch: HKDF-SHA256(epoch key, salt
+`agenda-shared-meeting-resume-v2`, info `message(.resume, [meeting id,
+epoch])`); Bonjour name `agenda-` + hex(HKDF(epoch key, salt
+`agenda-shared-meeting-resume-name-v2`, info meeting id ‖ epoch, 6
+bytes)).
+
+Spools: `MemorySharedMeetingSpool` and `FileSharedMeetingSpool(folder:)`
+(one JSON per sealed chunk, named by a hash of `sender>recipient` plus
+transfer and index; the iPhone uses `shared-relay/` in the meeting's
+folder). They hold only ciphertext.
+
+### Invariants (stage 3)
+
+- Every member's consent (v2 terms) is on the host-signed roster before
+  anything is sealed for or opened from them.
+- A copy opens only for its recipient, only from someone on the current
+  roster, never twice, never after the member left or was removed.
+- Sensitivity never drops; every copy carries the roster's.
+- Six people at most; the host is always first and never changes.
+- No sending beyond the local network; no audio, no board data.
+

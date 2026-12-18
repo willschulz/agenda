@@ -363,6 +363,7 @@ final class MeetingLibrary: ObservableObject {
         }
         meeting.revision += 1
         save(meeting)
+        followSharedRecordings(of: meeting)
     }
 
     func editTranscript(_ id: String, mutate: (inout MeetingTranscript) -> Void) {

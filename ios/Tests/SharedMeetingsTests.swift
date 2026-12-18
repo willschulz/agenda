@@ -4,10 +4,11 @@ import Network
 import XCTest
 @testable import Agenda
 
-/// Shared meetings (Labs) on the iPhone, in the simulator: two people's
+/// Shared meetings (Labs) on the iPhone, in the simulator: three people's
 /// phones, each with its own meetings library and identity, meet over the
-/// real local-network link (Bonjour + TLS-PSK), swap sealed transcripts,
-/// and file the other's as another recording of the same meeting.
+/// real local-network link (TLS-PSK on loopback), the host's phone passing
+/// each guest's sealed transcript on to the others, and each files the
+/// others' transcripts as more recordings of the same meeting.
 @MainActor
 final class SharedMeetingsTests: XCTestCase {
     private var created: [String] = []
@@ -42,155 +43,58 @@ final class SharedMeetingsTests: XCTestCase {
         XCTAssertEqual(library.meetings.count, before)
         let files = try FileManager.default.contentsOfDirectory(atPath: MeetingFiles.folder(meeting.id).path)
         XCTAssertFalse(files.contains("shared-consent.json"))
+        XCTAssertFalse(files.contains("shared-relay"))
+        XCTAssertNil(library.meeting(meeting.id)?.transcript?.sharedSensitivity)
 
-        // Stage 2: a swap left waiting (say, from before the switch was
-        // turned off some other way) is neither resumed nor touched, and
-        // deleting a meeting doesn't reach for the store.
+        // A meeting left unfinished (say, from before the switch was turned
+        // off some other way) is neither resumed nor touched, and deleting
+        // a meeting doesn't reach for the store.
         let store = MemorySharedMeetingPairingStore()
-        let pairing = try SharedMeetingPairing(
-            meetingID: "s", role: "guest", me: MeetingIdentity().id, myName: "Blake",
-            peer: try MeetingIdentity().card(), peerName: "Avery",
-            grant: MeetingKeyGrant(meetingID: "s", epoch: 1, key: SymmetricKey(size: .bits256)), localRef: meeting.id)
-        try store.save(pairing)
+        let hub = try SharedMeetingHub(identity: MeetingIdentity(), name: "Avery", meetingID: "s",
+                                       localRef: meeting.id)
+        try store.save(hub.pairing)
         library.shared.pairingStore = store
         library.shared.resumePending()
         XCTAssertEqual(library.shared.phase, .idle)
-        XCTAssertNil(library.shared.listeningPort)
+        XCTAssertNil(library.shared.joinPort)
+        XCTAssertTrue(library.shared.resumePorts.isEmpty)
         library.shared.forget(localMeetingID: meeting.id)
-        XCTAssertEqual(try store.all(), [pairing], "off: the store is left alone")
+        XCTAssertEqual(try store.all(), [hub.pairing], "off: the store is left alone")
     }
 
-    func testTwoPhonesShareAMeetingEndToEnd() async throws {
-        UserDefaults.standard.set(true, forKey: SharedMeetingsLab.key)
-        let hostPhone = MeetingLibrary()
-        let guestPhone = MeetingLibrary()
-        hostPhone.shared.identityStore = MemoryParticipantIdentityStore()
-        guestPhone.shared.identityStore = MemoryParticipantIdentityStore()
-        let host = hostPhone.shared
-        let guest = guestPhone.shared
+    // MARK: Three phones
 
-        // Host is recording a meeting and shows the code.
-        let (hostMeeting, _) = hostPhone.beginRecording(title: "Survey results", projectStableID: nil,
-                                                        projectName: nil, attendees: [], expectedSpeakers: 2)
-        created.append(hostMeeting.id)
-        let sessionID = UUID().uuidString
-        hostPhone.updateDraft(hostMeeting.id) { $0.sessionID = sessionID }
-        host.startHosting(localMeetingID: hostMeeting.id, sessionID: sessionID, name: "Avery")
-        XCTAssertEqual(host.phase, .inviting)
-        let code = try XCTUnwrap(host.invite?.encoded)
-
-        // Guest scans it (here: the text), agrees, starts recording.
-        let invite = try SharedMeetingController.read(code: code)
-        XCTAssertEqual(invite.hostName, "Avery")
-        let (guestMeeting, _) = guestPhone.beginRecording(title: "Meeting with Avery", projectStableID: nil,
-                                                          projectName: nil, attendees: ["Avery"],
-                                                          expectedSpeakers: 2, joiningSession: invite.meetingID)
-        created.append(guestMeeting.id)
-        guestPhone.updateDraft(guestMeeting.id) { $0.sessionID = invite.meetingID }
-        guest.join(invite, localMeetingID: guestMeeting.id, name: "Blake")
-        XCTAssertEqual(guest.phase, .waitingForHost)
-
-        // Host sees who wants in, with their code, and approves.
-        try await waitUntil("host asked to approve") { if case .approving = host.phase { return true }; return false }
-        guard case .approving(let name, let fingerprint) = host.phase else { return XCTFail() }
-        XCTAssertEqual(name, "Blake")
-        XCTAssertEqual(fingerprint, guest.myFingerprint)
-        host.approve()
-        try await waitUntil("both connected") { host.phase == .connected && guest.phase == .connected }
-        XCTAssertTrue(host.isShared && guest.isShared)
-        for meeting in [hostMeeting, guestMeeting] {
-            let consent = MeetingFiles.folder(meeting.id).appendingPathComponent("shared-consent.json")
-            let log = try MeetingFiles.decoder().decode([SharedMeetingConsent].self, from: Data(contentsOf: consent))
-            XCTAssertEqual(log.map(\.name), ["Avery", "Blake"])
-            XCTAssertEqual(log.map(\.role), ["host", "guest"])
-        }
-
-        // Each phone finishes transcribing its own recording.
-        hostPhone.updateDraft(hostMeeting.id) {
-            $0.transcript = Self.transcript(owner: 0, name: "Avery", sessionID: sessionID)
-            $0.phase = .ready
-        }
-        guestPhone.updateDraft(guestMeeting.id) {
-            $0.transcript = Self.transcript(owner: 1, name: "Blake", sessionID: sessionID)
-            $0.phase = .ready
-        }
-        try await waitUntil("transcripts swapped") { host.phase == .finished && guest.phase == .finished }
-
-        // Each phone filed the other's transcript beside its own.
-        let fromGuest = try XCTUnwrap(hostPhone.meetings.first { $0.sessionID == sessionID && $0.id != hostMeeting.id })
-        let fromHost = try XCTUnwrap(guestPhone.meetings.first { $0.sessionID == sessionID && $0.id != guestMeeting.id })
-        created += [fromGuest.id, fromHost.id]
-        XCTAssertEqual(fromGuest.phase, .ready)
-        XCTAssertTrue(fromGuest.title.contains("Blake"))
-        XCTAssertEqual(fromGuest.transcript?.recordedOn, "shared")
-        XCTAssertNil(fromGuest.archiveAudioFile, "no audio crossed")
-        XCTAssertEqual(fromGuest.transcript?.speakers.first { $0.labelSource == "participant" }?.label, "Blake")
-        XCTAssertEqual(fromHost.transcript?.speakers.first { $0.labelSource == "participant" }?.label, "Avery")
-        XCTAssertFalse(fromHost.transcript?.notes.contains("private") ?? true)
-
-        // The Mac's combiner sees two devices and names both people.
-        let own = try XCTUnwrap(hostPhone.meeting(hostMeeting.id)?.transcript)
-        let mine = SharedTranscript(transcript: own, meetingID: sessionID, senderID: "me", senderName: "Avery")
-        let input = MeetingCombineInput(recordingID: "own", device: "iPhone", startedAt: own.startedAt,
-                                        words: mine.words, wordSpeakers: mine.wordSpeakers, speakers: own.speakers,
-                                        separated: true)
-        let theirs = try XCTUnwrap(fromGuest.transcript)
-        let theirsShared = SharedTranscript(transcript: theirs, meetingID: sessionID, senderID: "them", senderName: "Blake")
-        let other = MeetingCombineInput(recordingID: "theirs", device: "Blake's iPhone", startedAt: theirs.startedAt,
-                                        words: theirsShared.words, wordSpeakers: theirsShared.wordSpeakers,
-                                        speakers: theirs.speakers, separated: true)
-        let combined = MeetingCombiner.combine([input, other], title: "Survey results")
-        let labels = Dictionary(uniqueKeysWithValues: combined.speakers.map { ($0.key, $0.label) })
-        XCTAssertEqual(combined.turns.map { labels[$0.speakerKey] ?? "?" }, ["Avery", "Blake", "Avery", "Blake"])
+    /// One person's phone: its library, identity and pairing store (kept so
+    /// a "relaunched" phone can reuse them), and the meeting it records.
+    @MainActor
+    private struct Phone {
+        var library: MeetingLibrary
+        let identity: MemoryParticipantIdentityStore
+        let pairings: MemorySharedMeetingPairingStore
+        let meeting: StoredMeeting
+        let name: String
+        let owner: Int
+        var shared: SharedMeetingController { library.shared }
     }
 
-    // MARK: Swapping later (stage 2)
-
-    /// Two phones joined and recording, each with its own identity and
-    /// pairing store (kept so a "relaunched" phone can reuse them).
-    private struct Joined {
-        let hostPhone: MeetingLibrary, guestPhone: MeetingLibrary
-        let hostMeeting: StoredMeeting, guestMeeting: StoredMeeting
+    private struct Room {
+        var host: Phone
+        var guests: [Phone]
         let sessionID: String
-        let hostIdentity: MemoryParticipantIdentityStore, guestIdentity: MemoryParticipantIdentityStore
-        let hostPairings: MemorySharedMeetingPairingStore, guestPairings: MemorySharedMeetingPairingStore
+        var everyone: [Phone] { [host] + guests }
     }
 
-    private func joinedPhones() async throws -> Joined {
-        UserDefaults.standard.set(true, forKey: SharedMeetingsLab.key)
-        let hostPhone = MeetingLibrary(), guestPhone = MeetingLibrary()
-        let sessionID = UUID().uuidString
-        let hostIdentity = MemoryParticipantIdentityStore(), guestIdentity = MemoryParticipantIdentityStore()
-        let hostPairings = MemorySharedMeetingPairingStore(), guestPairings = MemorySharedMeetingPairingStore()
-        configure(hostPhone.shared, hostIdentity, hostPairings)
-        configure(guestPhone.shared, guestIdentity, guestPairings)
-        let host = hostPhone.shared, guest = guestPhone.shared
-        let (hostMeeting, _) = hostPhone.beginRecording(title: "Later", projectStableID: nil, projectName: nil,
-                                                        attendees: [], expectedSpeakers: 2)
-        created.append(hostMeeting.id)
-        hostPhone.updateDraft(hostMeeting.id) { $0.sessionID = sessionID }
-        host.startHosting(localMeetingID: hostMeeting.id, sessionID: sessionID, name: "Avery")
-        try await waitUntil("host listening") { host.listeningPort != nil }
-        let joinPort = try XCTUnwrap(host.listeningPort)
-        guest.endpointOverride = .hostPort(host: "127.0.0.1", port: .init(rawValue: joinPort)!)
-        let invite = try SharedMeetingController.read(code: try XCTUnwrap(host.invite?.encoded))
-        let (guestMeeting, _) = guestPhone.beginRecording(title: "Meeting with Avery", projectStableID: nil,
-                                                          projectName: nil, attendees: ["Avery"],
-                                                          expectedSpeakers: 2, joiningSession: invite.meetingID)
-        created.append(guestMeeting.id)
-        guestPhone.updateDraft(guestMeeting.id) { $0.sessionID = invite.meetingID }
-        guest.join(invite, localMeetingID: guestMeeting.id, name: "Blake")
-        try await waitUntil("asked to approve") { if case .approving = host.phase { return true }; return false }
-        host.approve()
-        try await waitUntil("both connected") { host.phase == .connected && guest.phase == .connected }
-        // The host now listens on its reconnect service instead.
-        try await waitUntil("reconnect listener") { (host.listeningPort ?? joinPort) != joinPort }
-        pointGuest(guest, at: host)
-        XCTAssertEqual(try hostPairings.all().count, 1)
-        XCTAssertEqual(try guestPairings.all().count, 1)
-        return Joined(hostPhone: hostPhone, guestPhone: guestPhone, hostMeeting: hostMeeting,
-                      guestMeeting: guestMeeting, sessionID: sessionID, hostIdentity: hostIdentity,
-                      guestIdentity: guestIdentity, hostPairings: hostPairings, guestPairings: guestPairings)
+    private func phone(_ name: String, owner: Int, title: String, session: String?) -> Phone {
+        let library = MeetingLibrary()
+        let identity = MemoryParticipantIdentityStore(), pairings = MemorySharedMeetingPairingStore()
+        configure(library.shared, identity, pairings)
+        let (meeting, _) = library.beginRecording(title: title, projectStableID: nil, projectName: nil,
+                                                  attendees: [], expectedSpeakers: 3, joiningSession: session)
+        created.append(meeting.id)
+        // A live recording gets its session id from the live link; here it's set by hand.
+        library.updateDraft(meeting.id) { $0.sessionID = session ?? UUID().uuidString }
+        return Phone(library: library, identity: identity, pairings: pairings,
+                     meeting: library.meeting(meeting.id)!, name: name, owner: owner)
     }
 
     private func configure(_ shared: SharedMeetingController, _ identity: ParticipantIdentityStore,
@@ -201,170 +105,269 @@ final class SharedMeetingsTests: XCTestCase {
         shared.retryDelays = [0.2]
     }
 
-    private func pointGuest(_ guest: SharedMeetingController, at host: SharedMeetingController) {
-        if let port = host.listeningPort {
-            guest.endpointOverride = .hostPort(host: "127.0.0.1", port: .init(rawValue: port)!)
+    /// Avery hosts; Blake, then Casey, scan the code and are let in.
+    private func room(sensitivity: SharedMeetingSensitivity = .normal,
+                      caseyAsks: SharedMeetingSensitivity? = nil, caseyOnlyFromNow: Bool = false) async throws -> Room {
+        UserDefaults.standard.set(true, forKey: SharedMeetingsLab.key)
+        let host = phone("Avery", owner: 0, title: "Survey results", session: nil)
+        let sessionID = try XCTUnwrap(host.library.meeting(host.meeting.id)?.sessionID)
+        host.shared.startHosting(localMeetingID: host.meeting.id, sessionID: sessionID, name: "Avery",
+                                 sensitivity: sensitivity)
+        XCTAssertEqual(host.shared.phase, .hosting)
+        try await waitUntil("host listening") { host.shared.joinPort != nil }
+        let joinPort = try XCTUnwrap(host.shared.joinPort)
+        let invite = try SharedMeetingController.read(code: try XCTUnwrap(host.shared.invite?.encoded))
+        XCTAssertEqual(invite.hostName, "Avery")
+        var guests: [Phone] = []
+        for (index, name) in ["Blake", "Casey"].enumerated() {
+            let guest = phone(name, owner: index + 1, title: "\(name)’s notes", session: invite.meetingID)
+            guest.shared.endpointOverride = .hostPort(host: "127.0.0.1", port: .init(rawValue: joinPort)!)
+            guest.shared.join(invite, localMeetingID: guest.meeting.id, name: name,
+                              sensitivity: name == "Casey" ? caseyAsks : nil)
+            XCTAssertEqual(guest.shared.phase, .waitingForHost)
+            try await waitUntil("\(name) asks to join") { host.shared.approvals.contains { $0.name == name } }
+            let approval = try XCTUnwrap(host.shared.approvals.first { $0.name == name })
+            XCTAssertEqual(approval.fingerprint, guest.shared.myFingerprint, "the host compares this code")
+            host.shared.approve(approval.id, onlyFromNow: name == "Casey" && caseyOnlyFromNow)
+            try await waitUntil("\(name) joined") { guest.shared.phase == .joined }
+            guests.append(guest)
         }
+        try await waitUntil("everyone sees three people") {
+            ([host] + guests).allSatisfy { $0.shared.people.count == 3 }
+        }
+        lastRoom = Room(host: host, guests: guests, sessionID: sessionID)
+        return lastRoom!
     }
 
-    private func transcribe(_ phone: MeetingLibrary, _ meeting: StoredMeeting, owner: Int, name: String, sessionID: String) {
-        phone.updateDraft(meeting.id) {
-            $0.transcript = Self.transcript(owner: owner, name: name, sessionID: sessionID)
+    private func transcribe(_ phone: Phone, sessionID: String) {
+        phone.library.updateDraft(phone.meeting.id) {
+            $0.transcript = Self.transcript(owner: phone.owner, name: phone.name, sessionID: sessionID)
             $0.phase = .ready
         }
     }
 
-    /// What `phone` filed from the other person, beside its own `meeting`.
-    /// (In tests both "phones" share one folder, so a relaunched library
-    /// also loads the other's filed copy: match the title.)
-    private func filed(_ phone: MeetingLibrary, besides meeting: StoredMeeting, sessionID: String) -> [StoredMeeting] {
-        phone.meetings.filter {
-            $0.sessionID == sessionID && $0.transcript?.recordedOn == "shared" && $0.id != meeting.id
-                && $0.title.hasPrefix(meeting.title)
+    /// What `phone` filed from the others, beside its own meeting. (In
+    /// tests every "phone" shares one folder, so match the title.)
+    private func filed(_ phone: Phone, sessionID: String) -> [StoredMeeting] {
+        phone.library.meetings.filter {
+            $0.sessionID == sessionID && $0.transcript?.recordedOn == "shared" && $0.id != phone.meeting.id
+                && $0.title.hasPrefix(phone.library.meeting(phone.meeting.id)?.displayTitle ?? phone.meeting.title)
         }
     }
 
-    func testLinkDropsThenTheySwapLater() async throws {
-        let j = try await joinedPhones()
-        let host = j.hostPhone.shared, guest = j.guestPhone.shared
-
-        // The phones move apart before either has transcribed.
-        guest.dropLinkForTesting()
-        try await waitUntil("both waiting") {
-            host.phase == .waitingToSwap || guest.phase == .waitingToSwap
+    /// Points a guest at the host's reconnect service for the key it holds.
+    private func aim(_ guest: Phone, at host: Phone) async throws {
+        try await waitUntil("reconnect service") {
+            guard let epoch = guest.shared.currentEpoch else { return false }
+            return host.shared.resumePorts[epoch] != nil
         }
-        // The host transcribes while apart; nothing is lost.
-        transcribe(j.hostPhone, j.hostMeeting, owner: 0, name: "Avery", sessionID: j.sessionID)
-        // The guest keeps dialing and gets back in; then it transcribes.
-        try await waitUntil("guest got the host's transcript") { guest.receivedTranscript }
-        transcribe(j.guestPhone, j.guestMeeting, owner: 1, name: "Blake", sessionID: j.sessionID)
-        try await waitUntil("swapped") { host.phase == .finished && guest.phase == .finished }
-        try await waitUntil("host saw the guest leave") { (try? j.hostPairings.all().isEmpty) == true }
-
-        let fromGuest = filed(j.hostPhone, besides: j.hostMeeting, sessionID: j.sessionID)
-        let fromHost = filed(j.guestPhone, besides: j.guestMeeting, sessionID: j.sessionID)
-        created += (fromGuest + fromHost).map(\.id)
-        XCTAssertEqual(fromGuest.count, 1)
-        XCTAssertEqual(fromHost.count, 1)
-        XCTAssertTrue(try j.guestPairings.all().isEmpty, "pairing wiped after the swap")
+        let port = host.shared.resumePorts[guest.shared.currentEpoch!]!
+        guest.shared.endpointOverride = .hostPort(host: "127.0.0.1", port: .init(rawValue: port)!)
     }
 
-    func testRelaunchThenSwap() async throws {
-        let j = try await joinedPhones()
-        // The guest transcribes and sends; then both apps are quit before
-        // the host has transcribed.
-        transcribe(j.guestPhone, j.guestMeeting, owner: 1, name: "Blake", sessionID: j.sessionID)
-        try await waitUntil("host got the guest's transcript") { j.hostPhone.shared.receivedTranscript }
-        j.hostPhone.shared.reset()
-        j.guestPhone.shared.reset()
-        XCTAssertEqual(try j.hostPairings.all().count, 1, "kept across the quit")
-        XCTAssertEqual(try j.guestPairings.all().count, 1)
-
-        // Relaunched: new libraries, same identities and pairing stores.
-        let hostPhone = MeetingLibrary(), guestPhone = MeetingLibrary()
-        configure(hostPhone.shared, j.hostIdentity, j.hostPairings)
-        configure(guestPhone.shared, j.guestIdentity, j.guestPairings)
-        hostPhone.shared.resumePending()
-        XCTAssertEqual(hostPhone.shared.phase, .waitingToSwap)
-        XCTAssertEqual(hostPhone.shared.localMeetingID, j.hostMeeting.id)
-        try await waitUntil("reconnect listener") { hostPhone.shared.listeningPort != nil }
-        pointGuest(guestPhone.shared, at: hostPhone.shared)
-        guestPhone.shared.resumePending()
-        XCTAssertEqual(guestPhone.shared.peerName, "Avery")
-        try await waitUntil("relinked") { hostPhone.shared.phase == .connected }
-
-        // The host finally transcribes; the swap completes.
-        transcribe(hostPhone, j.hostMeeting, owner: 0, name: "Avery", sessionID: j.sessionID)
-        try await waitUntil("swapped") {
-            hostPhone.shared.phase == .finished && guestPhone.shared.phase == .finished
+    func testThreePhonesShareAMeetingEndToEnd() async throws {
+        let r = try await room()
+        let (host, blake, casey) = (r.host, r.guests[0], r.guests[1])
+        XCTAssertEqual(blake.shared.notice, "Casey joined", "everyone is told who joined")
+        XCTAssertEqual(host.shared.people.map(\.name), ["Avery", "Blake", "Casey"])
+        XCTAssertEqual(casey.shared.people.map(\.name), ["Avery", "Blake", "Casey"])
+        for phone in r.everyone {
+            let consent = MeetingFiles.folder(phone.meeting.id).appendingPathComponent("shared-consent.json")
+            let log = try MeetingFiles.decoder().decode([SharedMeetingConsent].self, from: Data(contentsOf: consent))
+            XCTAssertEqual(log.map(\.name), ["Avery", "Blake", "Casey"], phone.name)
+            XCTAssertEqual(log.map(\.role), ["host", "guest", "guest"])
         }
-        try await waitUntil("pairings wiped") {
-            (try? j.hostPairings.all().isEmpty) == true && (try? j.guestPairings.all().isEmpty) == true
+
+        // Each phone finishes transcribing its own recording, in any order.
+        transcribe(blake, sessionID: r.sessionID)
+        transcribe(host, sessionID: r.sessionID)
+        transcribe(casey, sessionID: r.sessionID)
+        try await waitUntil("everyone has everyone's") { r.everyone.allSatisfy { $0.shared.phase == .finished } }
+        try await waitUntil("pairings wiped") { r.everyone.allSatisfy { (try? $0.pairings.all().isEmpty) == true } }
+
+        for phone in r.everyone {
+            let others = filed(phone, sessionID: r.sessionID)
+            created += others.map(\.id)
+            let names = Set(others.compactMap { $0.transcript?.sharedBy })
+            XCTAssertEqual(names, Set(["Avery", "Blake", "Casey"]).subtracting([phone.name]), phone.name)
+            for other in others {
+                XCTAssertEqual(other.phase, .ready)
+                XCTAssertTrue(other.title.hasSuffix("(\(other.transcript!.sharedBy!)’s recording)"))
+                XCTAssertNil(other.archiveAudioFile, "no audio crossed")
+                XCTAssertFalse(other.transcript?.notes.contains("private") ?? true)
+                XCTAssertEqual(other.transcript?.speakers.first { $0.labelSource == "participant" }?.label,
+                               other.transcript?.sharedBy)
+            }
         }
-        let fromGuest = filed(hostPhone, besides: j.hostMeeting, sessionID: j.sessionID)
-        let fromHost = filed(guestPhone, besides: j.guestMeeting, sessionID: j.sessionID)
-        created += (fromGuest + fromHost).map(\.id)
-        XCTAssertEqual(fromGuest.count, 1, "filed once, not again after the relaunch")
-        XCTAssertEqual(fromHost.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: SharedMeetingController.spoolFolder(host.meeting.id).path)
+                       && !((try? FileManager.default.contentsOfDirectory(
+                           atPath: SharedMeetingController.spoolFolder(host.meeting.id).path)) ?? []).isEmpty,
+                       "nothing left in the host's relay folder")
     }
 
-    func testStoppingWhileApartWipesThePairing() async throws {
-        let j = try await joinedPhones()
-        j.guestPhone.shared.dropLinkForTesting()
-        try await waitUntil("waiting") { j.guestPhone.shared.phase == .waitingToSwap }
-        // Deleting the meeting on the guest stops sharing it and wipes its pairing.
-        j.guestPhone.delete(j.guestMeeting.id)
-        XCTAssertEqual(j.guestPhone.shared.phase, .idle)
-        XCTAssertTrue(try j.guestPairings.all().isEmpty)
-        // Turning the switch off on the host wipes every pairing there.
-        j.hostPhone.shared.turnedOff()
-        XCTAssertTrue(try j.hostPairings.all().isEmpty)
-        XCTAssertEqual(j.hostPhone.shared.phase, .idle)
+    func testAJoinerCanMakeItSensitiveAndOnlyGetFromNow() async throws {
+        let r = try await room(caseyAsks: .sensitive, caseyOnlyFromNow: true)
+        let (host, blake, casey) = (r.host, r.guests[0], r.guests[1])
+        for phone in r.everyone { XCTAssertEqual(phone.shared.sensitivity, .sensitive, phone.name) }
+        XCTAssertNotNil(casey.shared.people.first { $0.name == "Casey" }?.from, "only from when Casey joined")
+        for phone in r.everyone { transcribe(phone, sessionID: r.sessionID) }
+        try await waitUntil("finished") { r.everyone.allSatisfy { $0.shared.phase == .finished } }
+        for phone in r.everyone {
+            XCTAssertEqual(phone.library.meeting(phone.meeting.id)?.transcript?.sharedSensitivity, "sensitive",
+                           "\(phone.name)'s own recording carries the mark to its Mac")
+            let others = filed(phone, sessionID: r.sessionID)
+            created += others.map(\.id)
+            XCTAssertEqual(others.count, 2)
+            XCTAssertTrue(others.allSatisfy { $0.transcript?.sharedSensitivity == "sensitive" })
+        }
+        // Casey's copies start when Casey was let in (after the recordings
+        // began), so they're shorter than Blake's.
+        let blakeGot = filed(blake, sessionID: r.sessionID).first { $0.transcript?.sharedBy == "Avery" }
+        let caseyGot = filed(casey, sessionID: r.sessionID).first { $0.transcript?.sharedBy == "Avery" }
+        XCTAssertNotNil(blakeGot)
+        XCTAssertNotNil(caseyGot)
+        XCTAssertGreaterThan(caseyGot!.startedAt, blakeGot!.startedAt)
+        XCTAssertLessThan(caseyGot!.transcript!.wordCount, blakeGot!.transcript!.wordCount)
+        _ = host
     }
 
-    func testStopWaitingWhileApartWipesThePairingAndKeepsTheTranscript() async throws {
-        let j = try await joinedPhones()
-        let host = j.hostPhone.shared, guest = j.guestPhone.shared
-        XCTAssertFalse(host.canStopWaiting, "linked: nothing to stop waiting for")
-        // The guest's app is quit while the phones are apart (its pairing stays).
-        guest.dropLinkForTesting()
-        try await waitUntil("host waiting") { host.phase == .waitingToSwap }
-        guest.reset()
-        transcribe(j.hostPhone, j.hostMeeting, owner: 0, name: "Avery", sessionID: j.sessionID)
-        XCTAssertTrue(host.canStopWaiting)
-
-        host.stopWaiting()
-        XCTAssertEqual(host.phase, .idle)
-        XCTAssertNil(host.listeningPort, "stopped listening")
-        XCTAssertTrue(try j.hostPairings.all().isEmpty, "pairing wiped")
-        let own = try XCTUnwrap(j.hostPhone.meeting(j.hostMeeting.id))
-        XCTAssertNotNil(own.transcript, "own transcript stays")
-        XCTAssertNil(own.shreddedAt)
-        // Relaunching doesn't bring the swap back.
-        host.resumePending()
-        XCTAssertEqual(host.phase, .idle)
-
-        // The guest, relaunched and still apart, can stop waiting too.
-        guest.resumePending()
-        XCTAssertEqual(guest.phase, .waitingToSwap)
-        XCTAssertTrue(guest.canStopWaiting)
-        guest.stopWaiting()
-        XCTAssertEqual(guest.phase, .idle)
-        XCTAssertTrue(try j.guestPairings.all().isEmpty)
+    func testALinkDropsThenTheyFinishLater() async throws {
+        let r = try await room()
+        let (host, blake, casey) = (r.host, r.guests[0], r.guests[1])
+        // Blake walks out before anyone has transcribed.
+        try await aim(blake, at: host)
+        blake.shared.dropLinkForTesting()
+        try await waitUntil("Blake waiting") { blake.shared.phase == .waitingToSwap || blake.shared.phase == .joined }
+        transcribe(host, sessionID: r.sessionID)
+        transcribe(casey, sessionID: r.sessionID)
+        // Blake keeps dialing, gets back in, catches up, and transcribes.
+        try await waitUntil("Blake got the others'") {
+            blake.shared.people.filter { !$0.isMe && $0.receivedTheirs }.count == 2
+        }
+        transcribe(blake, sessionID: r.sessionID)
+        try await waitUntil("finished") { r.everyone.allSatisfy { $0.shared.phase == .finished } }
+        for phone in r.everyone {
+            let others = filed(phone, sessionID: r.sessionID)
+            created += others.map(\.id)
+            XCTAssertEqual(others.count, 2, phone.name)
+        }
     }
 
-    func testStopWaitingWhileLinkedTellsTheOtherPhone() async throws {
-        let j = try await joinedPhones()
-        let host = j.hostPhone.shared, guest = j.guestPhone.shared
-        // Linked: the signed leave goes across, and the other phone wipes
-        // its pairing and says the person stopped sharing.
-        host.stopWaiting()
-        XCTAssertTrue(try j.hostPairings.all().isEmpty)
-        try await waitUntil("guest heard the leave") {
-            if case .failed = guest.phase { return true }
+    func testTheHostRelaunchesThenTheyFinish() async throws {
+        var r = try await room()
+        let (blake, casey) = (r.guests[0], r.guests[1])
+        // Blake and the host transcribe; Casey isn't done yet; then the
+        // host's app is quit (its recording already stopped), holding
+        // Blake's copy for Casey. (An app quit mid-recording with no audio
+        // ends with a failed recording, and the others stop waiting for it.)
+        transcribe(blake, sessionID: r.sessionID)
+        transcribe(r.host, sessionID: r.sessionID)
+        try await waitUntil("host got Blake's") {
+            r.host.shared.people.first { $0.name == "Blake" }?.receivedTheirs == true
+        }
+        r.host.shared.reset()
+        XCTAssertEqual(try r.host.pairings.all().count, 1, "kept across the quit")
+
+        // Relaunched: a new library, the same identity and pairing store.
+        let relaunched = MeetingLibrary()
+        configure(relaunched.shared, r.host.identity, r.host.pairings)
+        relaunched.shared.resumePending()
+        XCTAssertEqual(relaunched.shared.phase, .hosting)
+        XCTAssertEqual(relaunched.shared.localMeetingID, r.host.meeting.id)
+        r.host.library = relaunched
+        for guest in [blake, casey] { try await aim(guest, at: r.host) }
+
+        lastRoom = r
+        transcribe(casey, sessionID: r.sessionID)
+        try await waitUntil("finished") { r.everyone.allSatisfy { $0.shared.phase == .finished } }
+        for phone in r.everyone {
+            let others = filed(phone, sessionID: r.sessionID)
+            created += others.map(\.id)
+            XCTAssertEqual(others.count, 2, "\(phone.name): filed once each, not again after the relaunch")
+        }
+    }
+
+    func testTheHostRemovesSomeoneThenEndsForEveryone() async throws {
+        let r = try await room()
+        let (host, blake, casey) = (r.host, r.guests[0], r.guests[1])
+        let caseyID = try XCTUnwrap(host.shared.people.first { $0.name == "Casey" }?.id)
+        host.shared.remove(caseyID)
+        try await waitUntil("Casey told") {
+            if case .over = casey.shared.phase { return true }
             return false
         }
-        XCTAssertTrue(try j.guestPairings.all().isEmpty)
-        XCTAssertNotNil(j.guestPhone.meeting(j.guestMeeting.id), "the guest's own meeting stays")
+        XCTAssertTrue(try casey.pairings.all().isEmpty)
+        XCTAssertNotNil(casey.library.meeting(casey.meeting.id), "Casey's own meeting stays")
+        try await waitUntil("Blake sees two") { blake.shared.people.count == 2 }
+        XCTAssertEqual(blake.shared.notice, "Casey left the meeting")
+        XCTAssertEqual(host.shared.notice, "You removed Casey")
+
+        // Anything Blake shares now never reaches Casey.
+        transcribe(blake, sessionID: r.sessionID)
+        try await waitUntil("host got Blake's") {
+            host.shared.people.first { $0.name == "Blake" }?.receivedTheirs == true
+        }
+        host.shared.endForEveryone()
+        guard case .over = host.shared.phase else { return XCTFail("host: \(host.shared.phase)") }
+        try await waitUntil("Blake told") {
+            if case .over = blake.shared.phase { return true }
+            return false
+        }
+        XCTAssertTrue(try host.pairings.all().isEmpty)
+        XCTAssertTrue(try blake.pairings.all().isEmpty)
+        XCTAssertTrue(filed(casey, sessionID: r.sessionID).isEmpty)
+        created += r.everyone.flatMap { filed($0, sessionID: r.sessionID) }.map(\.id)
     }
 
-    func testStopWaitingIsLabsOnly() async throws {
-        let j = try await joinedPhones()
-        let host = j.hostPhone.shared, guest = j.guestPhone.shared
-        guest.dropLinkForTesting()
-        try await waitUntil("host waiting") { host.phase == .waitingToSwap }
-        guest.reset()
-        XCTAssertTrue(host.canStopWaiting)
+    func testAGuestStopsWaitingWhileApart() async throws {
+        let r = try await room()
+        let (host, blake) = (r.host, r.guests[0])
+        XCTAssertFalse(blake.shared.canStopWaiting, "linked: nothing to stop waiting for")
+        // Blake's app is quit while apart from the host (its pairing stays).
+        blake.shared.reset()
+        try await waitUntil("host sees Blake gone") { host.shared.people.first { $0.name == "Blake" }?.linked == false }
+        blake.shared.endpointOverride = .hostPort(host: "127.0.0.1", port: 9) // nobody there
+        blake.shared.resumePending()
+        XCTAssertEqual(blake.shared.phase, .waitingToSwap)
+        XCTAssertTrue(blake.shared.canStopWaiting)
+        blake.shared.stopWaiting()
+        guard case .over = blake.shared.phase else { return XCTFail("\(blake.shared.phase)") }
+        XCTAssertTrue(try blake.pairings.all().isEmpty)
+        XCTAssertNotNil(blake.library.meeting(blake.meeting.id), "own meeting stays")
+        // Off: no button.
         UserDefaults.standard.removeObject(forKey: SharedMeetingsLab.key)
-        XCTAssertFalse(host.canStopWaiting, "switch off: no button")
+        XCTAssertFalse(blake.shared.canStopWaiting)
+    }
+
+    func testDeletingTheMeetingOrTurningTheSwitchOffWipesThePairing() async throws {
+        let r = try await room()
+        let (host, blake) = (r.host, r.guests[0])
+        blake.library.delete(blake.meeting.id)
+        XCTAssertEqual(blake.shared.phase, .idle)
+        XCTAssertTrue(try blake.pairings.all().isEmpty)
+        host.shared.turnedOff()
+        XCTAssertTrue(try host.pairings.all().isEmpty)
+        XCTAssertEqual(host.shared.phase, .idle)
     }
 
     // MARK: Helpers
 
+    /// Each phone's phase and what it knows of the others (for failures).
+    private var lastRoom: Room?
+
+    private func describe(_ room: Room?) -> String {
+        guard let room else { return "" }
+        return room.everyone.map { phone in
+            "\(phone.name): \(phone.shared.phase) " + phone.shared.people.map {
+                "[\($0.name) got:\($0.receivedTheirs) mine:\($0.hasMine) linked:\($0.linked) done:\($0.done) empty:\($0.empty)]"
+            }.joined(separator: " ")
+        }.joined(separator: " | ")
+    }
+
     private func waitUntil(_ what: String, timeout: TimeInterval = 20, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() {
-            if Date() > deadline { return XCTFail("timed out: \(what)") }
+            if Date() > deadline { return XCTFail("timed out: \(what) -- \(describe(lastRoom))") }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
     }
@@ -372,13 +375,53 @@ final class SharedMeetingsTests: XCTestCase {
     private static let script: [(Int, String)] = [
         (0, "thanks for making time today we should go through the survey results"),
         (1, "sure the main effect holds up but the subgroup estimates are noisy"),
+        (2, "the panel data agree with that so the appendix can carry the subgroups"),
         (0, "then keep the subgroups in the appendix and lead with the main figure"),
         (1, "agreed I can redo the figure this week with the new colors"),
+        (2, "and I will write the summary for the group by friday"),
     ]
 
-    /// What one phone transcribed: its owner named, the other "Speaker 2".
+    /// D2: another person's recording stays part of this meeting: a later
+    /// change to the meeting's title or project applies to it too, and it
+    /// is named after its person.
+    func testSharedRecordingFollowsTheMeetingsTitleAndProject() throws {
+        let library = MeetingLibrary()
+        let (local, _) = library.beginRecording(title: "Survey results", projectStableID: "p-1",
+                                                projectName: "Project one", attendees: [], expectedSpeakers: 2)
+        created.append(local.id)
+        let session = UUID().uuidString
+        library.updateDraft(local.id) { $0.sessionID = session }
+        library.updateDraft(local.id) {
+            $0.transcript = Self.transcript(owner: 0, name: "Avery", sessionID: session)
+            $0.phase = .ready
+        }
+        let shared = SharedTranscript(transcript: Self.transcript(owner: 1, name: "Blake", sessionID: session),
+                                      meetingID: session, senderID: "blake-id", senderName: "Blake")
+        let filed = library.addSharedRecording(shared, alongside: library.meeting(local.id)!, sessionID: session)
+        created.append(filed)
+        XCTAssertEqual(library.meeting(filed)?.title, "Survey results (Blake’s recording)")
+        XCTAssertEqual(library.meeting(filed)?.transcript?.sharedBy, "Blake")
+        let revision = library.meeting(filed)?.revision ?? 0
+
+        library.edit(local.id) {
+            $0.title = "Survey results, final"
+            $0.projectStableID = "p-2"
+            $0.projectName = "Project two"
+        }
+        let followed = try XCTUnwrap(library.meeting(filed))
+        XCTAssertEqual(followed.title, "Survey results, final (Blake’s recording)")
+        XCTAssertEqual(followed.projectStableID, "p-2")
+        XCTAssertEqual(followed.transcript?.title, "Survey results, final (Blake’s recording)")
+        XCTAssertEqual(followed.transcript?.projectStableID, "p-2")
+        XCTAssertGreaterThan(followed.revision, revision, "resent to the Mac with the change")
+        // Editing the shared recording itself doesn't move the meeting.
+        library.edit(filed) { $0.title = "Renamed copy" }
+        XCTAssertEqual(library.meeting(local.id)?.title, "Survey results, final")
+    }
+
+    /// What one phone transcribed: its owner named, the others "Speaker N".
     static func transcript(owner: Int, name: String, sessionID: String) -> MeetingTranscript {
-        let keys = owner == 0 ? ["A", "B"] : ["Y", "X"]
+        let keys = (0..<3).map { "P\(owner)-\($0)" }
         var words: [MeetingWord] = []
         var turns: [MeetingTurn] = []
         var t = 0.5
@@ -391,13 +434,17 @@ final class SharedMeetingsTests: XCTestCase {
             turns.append(MeetingTurn(speakerKey: keys[speaker], start: start, end: t, text: line))
             t += 1
         }
+        var number = 1
+        let speakers = (0..<3).map { index -> MeetingSpeaker in
+            if index == owner {
+                return MeetingSpeaker(key: keys[index], label: name, isOwner: true, labelSource: "voice-profile")
+            }
+            number += 1
+            return MeetingSpeaker(key: keys[index], label: "Speaker \(number)")
+        }
         var transcript = MeetingTranscript(
-            meetingID: "m-\(owner)", title: "t", startedAt: Date(timeIntervalSince1970: 1_800_000_000),
-            durationSeconds: t, attendees: ["private attendee"],
-            speakers: [
-                MeetingSpeaker(key: keys[owner], label: name, isOwner: true, labelSource: "voice-profile"),
-                MeetingSpeaker(key: keys[1 - owner], label: "Speaker 2"),
-            ],
+            meetingID: "m-\(owner)", title: "t", startedAt: Date().addingTimeInterval(-20),
+            durationSeconds: t, attendees: ["private attendee"], speakers: speakers,
             turns: turns, notes: "private notes",
             engine: MeetingEngineInfo(transcription: "test", locale: "en_US"), sessionID: sessionID,
             recordedOn: "iphone")

@@ -8,7 +8,7 @@ import Foundation
 /// attendees, bookmarks or title. Other speakers keep only neutral labels
 /// ("Speaker 2"), so names the sender typed don't travel.
 public struct SharedTranscript: Codable, Equatable, Sendable {
-    public static let currentFormat = "agenda-shared-transcript-1"
+    public static let currentFormat = "agenda-shared-transcript-2"
 
     public struct Speaker: Codable, Equatable, Sendable {
         public var key: String
@@ -31,11 +31,14 @@ public struct SharedTranscript: Codable, Equatable, Sendable {
     /// Level envelope, one signed byte (whole dB, -127...0) per frame.
     public var levels: Data
     public var levelRate: Double
+    /// The meeting's sensitivity when this was sealed (the strictest any
+    /// participant chose). Receivers mark their copy with it.
+    public var sensitivity: SharedMeetingSensitivity
 
     /// The shareable part of `transcript`. `levels` are dB at `levelRate`
     /// frames a second (from the recording, before it's discarded).
     public init(transcript: MeetingTranscript, meetingID: String, senderID: String, senderName: String,
-                levels: [Float] = [], levelRate: Double = 100) {
+                levels: [Float] = [], levelRate: Double = 100, sensitivity: SharedMeetingSensitivity = .normal) {
         format = Self.currentFormat
         self.meetingID = meetingID
         self.senderID = senderID
@@ -45,11 +48,11 @@ public struct SharedTranscript: Codable, Equatable, Sendable {
         let (w, s) = Self.wordsWithSpeakers(transcript)
         words = w
         wordSpeakers = s
-        // The sender's voice: the one this device's voice profile matched,
-        // else the one it heard clearly loudest (the phone sits in front
-        // of its owner).
+        // The sender's voice: only the one this device's voice profile
+        // matched. Guessing (say, the loudest voice) put words under the
+        // wrong name on every receiver when someone else sat closer, so an
+        // unmatched sender is named nowhere and appears as "Speaker N".
         let senderKey = transcript.speakers.first(where: \.isOwner)?.key
-            ?? Self.loudest(words: w, speakers: s, levels: levels, rate: levelRate)
         var number = 0
         speakers = transcript.speakers.map { speaker in
             if speaker.key == senderKey { return Speaker(key: speaker.key, label: senderName, isSender: true) }
@@ -59,9 +62,41 @@ public struct SharedTranscript: Codable, Equatable, Sendable {
         separated = transcript.speakers.count > 1
         self.levels = Data(levels.map { UInt8(bitPattern: Int8(max(-127, min(0, $0.rounded())))) })
         self.levelRate = levelRate
+        self.sensitivity = sensitivity
+    }
+
+    /// The part a recipient admitted "only from now" receives: words that
+    /// start at or after `from`, with times, level envelope and start
+    /// moved to begin there. Speakers with no words left are dropped. The
+    /// whole transcript when `from` is nil or before it started.
+    public func trimmed(from: Date?) -> SharedTranscript {
+        guard let from else { return self }
+        let offset = from.timeIntervalSince(startedAt)
+        guard offset > 0 else { return self }
+        var copy = self
+        var keptWords: [MeetingWord] = []
+        var keptSpeakers: [String] = []
+        for (word, speaker) in zip(words, wordSpeakers) where word.start >= offset {
+            keptWords.append(MeetingWord(text: word.text, start: word.start - offset, end: word.end - offset))
+            keptSpeakers.append(speaker)
+        }
+        copy.words = keptWords
+        copy.wordSpeakers = keptSpeakers
+        let present = Set(keptSpeakers)
+        copy.speakers = speakers.filter { present.contains($0.key) }
+        copy.startedAt = from
+        copy.durationSeconds = max(0, durationSeconds - offset)
+        let drop = min(levels.count, max(0, Int((offset * levelRate).rounded())))
+        copy.levels = levels.subdata(in: drop..<levels.count)
+        return copy
     }
 
     public var levelValues: [Float] { levels.map { Float(Int8(bitPattern: $0)) } }
+
+    /// Whether the sender's own voice is named in this transcript (its
+    /// voice profile matched a speaker). If not, receivers see the sender
+    /// only as "Speaker N", and the sender's phone says so.
+    public var namesSender: Bool { speakers.contains(where: \.isSender) }
 
     /// This recording as another device for `MeetingCombiner`. The sender's
     /// voice keeps the sender's name but isn't the receiver's owner.
@@ -101,26 +136,11 @@ public struct SharedTranscript: Codable, Equatable, Sendable {
             durationSeconds: durationSeconds, speakers: meetingSpeakers, turns: turns,
             engine: MeetingEngineInfo(transcription: "shared by \(senderName)", locale: locale),
             sessionID: sessionID, recordedOn: "shared")
+        transcript.sharedBy = senderName
+        if sensitivity == .sensitive { transcript.sharedSensitivity = sensitivity.rawValue }
         transcript.words = words
         transcript.refreshSpeakingSeconds()
         return transcript
-    }
-
-    /// The speaker whose words were loudest on average, if at least 3 dB
-    /// louder than every other speaker with 5 or more words.
-    static func loudest(words: [MeetingWord], speakers: [String], levels: [Float], rate: Double) -> String? {
-        guard !levels.isEmpty, rate > 0 else { return nil }
-        var totals: [String: (Double, Int)] = [:]
-        for (word, key) in zip(words, speakers) {
-            let a = max(0, Int(word.start * rate)), b = min(levels.count, max(a + 1, Int(word.end * rate)))
-            guard a < b else { continue }
-            let mean = levels[a..<b].reduce(0, +) / Float(b - a)
-            totals[key, default: (0, 0)].0 += Double(mean)
-            totals[key, default: (0, 0)].1 += 1
-        }
-        let ranked = totals.filter { $0.value.1 >= 5 }.mapValues { $0.0 / Double($0.1) }.sorted { $0.value > $1.value }
-        guard let top = ranked.first, ranked.count >= 2, top.value - ranked[1].value >= 3 else { return nil }
-        return top.key
     }
 
     /// Words with a speaker each: the recognizer's timed words assigned to
@@ -153,12 +173,15 @@ public struct SharedTranscript: Codable, Equatable, Sendable {
     }
 }
 
-/// One sealed piece of a `SharedTranscript` (`AGTX1`), as it crosses the
-/// network. ChaCha20-Poly1305 under a per-sender key derived from the
-/// meeting key of `epoch`; the header is the authenticated data and, with
-/// the ciphertext, is signed by the sender's identity.
+/// One sealed piece of one recipient's copy of a `SharedTranscript`
+/// (`AGTX2`), as it crosses the network, possibly relayed by the host.
+/// ChaCha20-Poly1305 under a key derived from the meeting key of `epoch`,
+/// the sender and the recipient; the header (which names both) is the
+/// authenticated data and, with the ciphertext, is signed by the sender.
+/// A relay can't change it or pass it off as someone else's, and a
+/// recipient refuses a copy addressed to anyone else.
 public struct SharedTranscriptChunk: Codable, Equatable, Sendable {
-    public static let currentFormat = "AGTX1"
+    public static let currentFormat = "AGTX2"
     /// Plaintext bytes per chunk.
     public static let pieceSize = 192 * 1024
     public static let maxChunks: UInt32 = 64
@@ -167,6 +190,7 @@ public struct SharedTranscriptChunk: Codable, Equatable, Sendable {
     public let meetingID: String
     public let epoch: UInt32
     public let senderID: String
+    public let recipientID: String
     /// Strictly increasing per sender across the meeting (replay guard).
     public let seq: UInt64
     /// One id per shared transcript; `index` of `count` within it.
@@ -178,22 +202,27 @@ public struct SharedTranscriptChunk: Codable, Equatable, Sendable {
 
     var headerFields: [Data] {
         [Data(format.utf8), Data(meetingID.utf8), MeetingTrust.uint32(epoch), Data(senderID.utf8),
-         MeetingTrust.uint64(seq), Data(transfer.utf8), MeetingTrust.uint32(index), MeetingTrust.uint32(count)]
+         Data(recipientID.utf8), MeetingTrust.uint64(seq), Data(transfer.utf8), MeetingTrust.uint32(index), MeetingTrust.uint32(count)]
     }
 
     var header: Data { MeetingTrust.message(purpose: .transcriptChunk, fields: headerFields) }
 
-    static func key(_ meetingKey: SymmetricKey, senderID: String) -> SymmetricKey {
-        HKDF<SHA256>.deriveKey(inputKeyMaterial: meetingKey, salt: Data("agenda-transcript-chunk-v1".utf8),
-                               info: Data(senderID.utf8), outputByteCount: 32)
+    static func key(_ meetingKey: SymmetricKey, senderID: String, recipientID: String) -> SymmetricKey {
+        var info = Data()
+        MeetingTrust.appendLengthPrefixed(Data(senderID.utf8), to: &info)
+        MeetingTrust.appendLengthPrefixed(Data(recipientID.utf8), to: &info)
+        return HKDF<SHA256>.deriveKey(inputKeyMaterial: meetingKey, salt: Data("agenda-transcript-chunk-v2".utf8),
+                                      info: info, outputByteCount: 32)
     }
 
-    init(format: String = currentFormat, meetingID: String, epoch: UInt32, senderID: String, seq: UInt64,
+    init(format: String = currentFormat, meetingID: String, epoch: UInt32, senderID: String, recipientID: String,
+         seq: UInt64,
          transfer: String, index: UInt32, count: UInt32, sealed: Data, signature: Data) {
         self.format = format
         self.meetingID = meetingID
         self.epoch = epoch
         self.senderID = senderID
+        self.recipientID = recipientID
         self.seq = seq
         self.transfer = transfer
         self.index = index
@@ -202,15 +231,16 @@ public struct SharedTranscriptChunk: Codable, Equatable, Sendable {
         self.signature = signature
     }
 
-    static func seal(piece: Data, grant: MeetingKeyGrant, sender: MeetingIdentity, seq: UInt64,
+    static func seal(piece: Data, grant: MeetingKeyGrant, sender: MeetingIdentity, recipient: String, seq: UInt64,
                      transfer: String, index: UInt32, count: UInt32) throws -> SharedTranscriptChunk {
         let blank = SharedTranscriptChunk(meetingID: grant.meetingID, epoch: grant.epoch, senderID: sender.id,
-                                          seq: seq, transfer: transfer, index: index, count: count,
-                                          sealed: Data(), signature: Data())
-        let box = try ChaChaPoly.seal(piece, using: key(grant.key, senderID: sender.id), authenticating: blank.header)
+                                          recipientID: recipient, seq: seq, transfer: transfer, index: index,
+                                          count: count, sealed: Data(), signature: Data())
+        let box = try ChaChaPoly.seal(piece, using: key(grant.key, senderID: sender.id, recipientID: recipient),
+                                      authenticating: blank.header)
         let signature = try sender.sign(purpose: .transcriptChunk, fields: blank.headerFields + [box.combined])
         return SharedTranscriptChunk(meetingID: blank.meetingID, epoch: blank.epoch, senderID: blank.senderID,
-                                     seq: seq, transfer: transfer, index: index, count: count,
+                                     recipientID: recipient, seq: seq, transfer: transfer, index: index, count: count,
                                      sealed: box.combined, signature: signature)
     }
 
@@ -222,7 +252,8 @@ public struct SharedTranscriptChunk: Codable, Equatable, Sendable {
     func open(with meetingKey: SymmetricKey) throws -> Data {
         do {
             let box = try ChaChaPoly.SealedBox(combined: sealed)
-            return try ChaChaPoly.open(box, using: Self.key(meetingKey, senderID: senderID), authenticating: header)
+            return try ChaChaPoly.open(box, using: Self.key(meetingKey, senderID: senderID, recipientID: recipientID),
+                                       authenticating: header)
         } catch {
             throw MeetingTrustError.decryptFailed
         }

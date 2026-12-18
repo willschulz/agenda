@@ -23,7 +23,8 @@ enum TutorialEvent {
         "detailsSaved", "detailsClosed", "zoomedOut", "zoomedIn",
         "dayOpened", "dayClosed", "headerExpanded", "searchOpened",
         "searchResults", "searchClosed", "projectOpened", "projectClosed",
-        "settingsOpened", "settingsClosed", "boardRefreshed",
+        "settingsOpened", "settingsClosed", "boardRefreshed", "meetingsOpened",
+        "meetingsClosed",
     ]
 }
 
@@ -135,7 +136,8 @@ final class TutorialCenter: ObservableObject {
 
     // MARK: - Progress
 
-    var chapters: [TutorialChapter] { content.chapters }
+    /// The chapters offered now: a Labs feature's only while it's on.
+    var chapters: [TutorialChapter] { content.chapters.filter(\.isAvailable) }
 
     var allDone: Bool { chapters.allSatisfy { completed.contains($0.id) } }
 
