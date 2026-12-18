@@ -125,6 +125,7 @@ struct AgendaSampleBanner: View {
                 .strokeBorder(AgendaPalette.reviewBar.opacity(0.35), lineWidth: 1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .tutorialAnchor(TutorialAnchorID.sampleBanner)
         .padding(.bottom, 12)
     }
 }

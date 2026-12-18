@@ -13,6 +13,13 @@
       "wrapUp": "That's the board: rows of project cards, the overview for the whole picture, and a dot for every day.",
       "steps": [
         {
+          "id": "sample",
+          "onlyIfPresent": "sample.banner",
+          "anchor": "sample.banner",
+          "title": "A sample board",
+          "body": "Made-up projects to try Agenda on. Nothing here syncs or leaves this iPhone. Exit throws it away, and when your Mac's board arrives, this bar offers to open it."
+        },
+        {
           "id": "cards",
           "anchor": "board.cardHeader.{project}",
           "title": "Your board, from your Mac",
@@ -177,10 +184,18 @@
           "anchor": "board.row.{made:todo3}",
           "waitsForMac": "{made:todo3}",
           "title": "Open its details",
-          "body": "Details has every status, who's responsible, effort and a deadline. The todo's number on your Mac (#…) sits at the top right once the Mac has it.",
+          "body": "Details has every status, who's responsible, effort and a deadline.",
           "doThis": "Touch and hold, then Details…",
           "completeOn": "detailsOpened",
           "param": "{made:todo3}"
+        },
+        {
+          "id": "number",
+          "onlyIfPresent": "details.number",
+          "anchor": "details.number",
+          "padding": 6,
+          "title": "Its number",
+          "body": "The todo's number on your Mac, the one your agents use. Copy Task #… in a todo's touch-and-hold menu copies it, ready to give them."
         },
         {
           "id": "deadline",
@@ -356,6 +371,15 @@
           "anchor": "header.more",
           "title": "Your Mac is home base",
           "body": "Your board lives on your Mac, and this iPhone shows it through your own iCloud, offline too. While changes wait for the Mac, ⋯ turns into a cloud. New projects and rows are made on the Mac."
+        },
+        {
+          "id": "refresh",
+          "placement": "bottom",
+          "allowOutsideTouches": true,
+          "title": "Check now",
+          "body": "Changes from your Mac arrive on their own. To look for them right away, pull the board down.",
+          "doThis": "Pull down on the board",
+          "completeOn": "boardRefreshed"
         }
       ]
     }

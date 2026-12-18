@@ -266,6 +266,11 @@ final class TutorialWalkthroughUITests: XCTestCase {
             toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         case "search.type":
             app.typeText("review")
+        case "settings.refresh":
+            // Pull the board down from high on it, clear of the card at the bottom.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.1,
+                       thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
         default:
             // A step that waits for the Mac asks nothing of the person.
             if !any("tutorial.doThis").exists && !any("tutorial.waitingForMac").exists {

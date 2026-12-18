@@ -51,6 +51,9 @@ agent writes it before merging: a contribution is never merged without one.
   and the selectors its conditions and `onStart` use);
 - an iPhone step names an anchor that isn't a `TutorialAnchorID`, or an
   anchor is declared but no view attaches it any more;
+- an iPhone step has a field the app doesn't read (a typo is otherwise
+  silently ignored), waits for an event nothing emits any more, or runs an
+  `onStart` action no screen registers;
 - a feature switch names neither `tutorial=` nor `no_tutorial=`, its
   reference names a chapter or step that doesn't exist, its doc page's
   `**Tutorial:**` line is missing or disagrees, or a feature chapter belongs
@@ -85,7 +88,12 @@ chapter that needs something on a fresh board (a meeting, say) also gets a
 On iPhone, steps name anchors from `TutorialAnchorID` (`TutorialModel.swift`)
 that views attach with `.tutorialAnchor(...)`; a new anchor is added to both,
 and a step that needs more than a tap gets a case in `act(_:)` in
-`TutorialWalkthroughUITests`.
+`TutorialWalkthroughUITests`. A step about something only some boards
+show (the sample board's banner, a todo's number once the Mac has sent it)
+names it in `onlyIfPresent` and is skipped where it isn't drawn;
+`skipIfVisible` does the opposite. The walkthrough plays the tour on both
+the preview board and Try a sample board, so such a step is seen on one of
+them.
 
 ## Check it by playing it
 

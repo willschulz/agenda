@@ -10,6 +10,9 @@ Fast, static checks that run everywhere CI does, no browser needed:
   and cleanup demos) is one the server still answers (a route in main.py).
 - Every anchor an iPhone step names is one the app declares
   (TutorialAnchorID), and every declared anchor is still attached to a view.
+- Every iPhone step uses only fields the app reads (a misspelt one would be
+  silently ignored), waits only for events the app still emits, and runs
+  only onStart actions a screen still registers.
 - Every feature switch says where it's taught: its `tutorial` reference names
   a chapter (and step) that exists, or `no_tutorial` says why it needs none.
   Its doc page's agent appendix says the same.
@@ -37,6 +40,11 @@ WEB_SOURCES = (ROOT / "static" / "index.html", ROOT / "static" / "tutorial" / "t
 IOS_CONTENT = ROOT / "ios" / "Sources" / "Tutorial" / "tutorial-chapters.json"
 IOS_SOURCES = ROOT / "ios" / "Sources"
 IOS_ANCHOR_MODEL = IOS_SOURCES / "Tutorial" / "TutorialModel.swift"
+IOS_ENGINE = IOS_SOURCES / "Tutorial" / "TutorialCenter.swift"
+# onStart actions the engine runs itself rather than a screen registering.
+IOS_ENGINE_ACTIONS = {"dismissKeyboard"}
+# Events the engine finishes itself (it watches the Mac's confirmation).
+IOS_ENGINE_EVENTS = {"macConfirmed"}
 
 # Step fields whose value is a CSS selector.
 SELECTOR_FIELDS = ("anchor", "also", "keepClear", "keepVisible", "reveal", "dim", "countIf")
@@ -179,13 +187,48 @@ def ios_problems(content: dict, declared: dict[str, str], view_sources: str) -> 
     problems = []
     for chapter in content["chapters"]:
         for step in chapter["steps"]:
-            for field in ("anchor", "skipIfVisible"):
+            for field in ("anchor", "skipIfVisible", "onlyIfPresent"):
                 anchor = step.get(field)
                 if anchor and not ios_known(anchor, declared):
                     problems.append(f"ios {chapter['id']}.{step['id']} ({field}): {anchor} isn't a TutorialAnchorID")
     for name, anchor in declared.items():
         if not re.search(r"TutorialAnchorID\." + re.escape(name) + r"\b", view_sources):
             problems.append(f"ios anchor {anchor} (TutorialAnchorID.{name}) is no longer attached to any view")
+    return problems
+
+
+def ios_step_fields(model_source: str) -> set[str]:
+    """The fields TutorialStep decodes (its stored `let`s)."""
+    block = model_source.split("struct TutorialStep", 1)[1].split("\n}", 1)[0]
+    return set(re.findall(r"^\s*let (\w+)\s*:", block, re.MULTILINE))
+
+
+def ios_declared_events(engine_source: str) -> set[str]:
+    """TutorialEvent.all: the events chapters may wait for."""
+    block = engine_source.split("enum TutorialEvent", 1)[1].split("]", 1)[0]
+    return set(re.findall(r'"(\w+)"', block))
+
+
+def ios_behaviour_problems(content: dict, step_fields: set[str], events: set[str],
+                           view_sources: str) -> list[str]:
+    """Fields, events and onStart actions an iPhone step uses that the app
+    doesn't read, emit or register."""
+    emitted = set(re.findall(r'\bemit\(\s*"(\w+)"', view_sources)) | IOS_ENGINE_EVENTS
+    registered = set(re.findall(r'register\(\s*action:\s*"(\w+)"', view_sources)) | IOS_ENGINE_ACTIONS
+    problems = []
+    for chapter in content["chapters"]:
+        for step in chapter["steps"]:
+            where = f"ios {chapter['id']}.{step['id']}"
+            for field in sorted(set(step) - step_fields):
+                problems.append(f"{where}: {field!r} isn't a TutorialStep field, so the app ignores it")
+            event = step.get("completeOn")
+            if event and event not in events:
+                problems.append(f"{where}: completeOn {event!r} isn't in TutorialEvent.all")
+            elif event and event not in emitted:
+                problems.append(f"{where}: nothing emits {event!r} (Tutorial.emit) any more")
+            for action in (step.get("onStart") or "").split():
+                if action not in registered:
+                    problems.append(f"{where}: no screen registers the onStart action {action!r}")
     return problems
 
 
@@ -292,6 +335,15 @@ class TutorialSyncTests(unittest.TestCase):
                           if p != IOS_ANCHOR_MODEL)
         self.assertEqual(ios_problems(json.loads(IOS_CONTENT.read_text()), declared, views), [])
 
+    def test_ios_steps_use_fields_events_and_actions_the_app_has(self):
+        model = IOS_ANCHOR_MODEL.read_text(encoding="utf-8")
+        fields = ios_step_fields(model)
+        self.assertIn("onlyIfPresent", fields)
+        events = ios_declared_events(IOS_ENGINE.read_text(encoding="utf-8"))
+        self.assertIn("todoCreated", events)
+        sources = "\n".join(p.read_text(encoding="utf-8") for p in IOS_SOURCES.rglob("*.swift"))
+        self.assertEqual(ios_behaviour_problems(json.loads(IOS_CONTENT.read_text()), fields, events, sources), [])
+
     def test_every_switch_is_taught_or_says_why_not(self):
         self.assertEqual(feature_problems(features.FEATURES, features.DOCS_DIR, load_tutorials()), [])
 
@@ -345,6 +397,26 @@ class CheckerCatchesDriftTests(unittest.TestCase):
         self.assertIn("settings.gone isn't a TutorialAnchorID", problems)
         self.assertIn("TutorialAnchorID.done) is no longer attached", problems)
         self.assertNotIn("c.a", problems)
+
+    def test_ios_fields_events_and_actions_drift_fails(self):
+        fields = ios_step_fields("struct TutorialStep: Codable {\n    let id: String\n    let completeOn: String?\n"
+                                 "    let onStart: String?\n    var isAction: Bool { true }\n}\n")
+        self.assertEqual(fields, {"id", "completeOn", "onStart"})
+        events = ios_declared_events('enum TutorialEvent {\n static let all: Set<String> = [\n "opened", "gone",\n ]\n}')
+        self.assertEqual(events, {"opened", "gone"})
+        sources = 'Tutorial.emit("opened", id)\nTutorialCenter.shared.register(action: "showIt") { }'
+        content = {"chapters": [{"id": "c", "steps": [
+            {"id": "ok", "completeOn": "opened", "onStart": "dismissKeyboard showIt"},
+            {"id": "typo", "onlyIfVisibel": "x"},
+            {"id": "unknown", "completeOn": "closed"},
+            {"id": "silent", "completeOn": "gone"},
+            {"id": "noaction", "onStart": "showThat"}]}]}
+        problems = "\n".join(ios_behaviour_problems(content, fields, events, sources))
+        self.assertNotIn("c.ok", problems)
+        self.assertIn("c.typo: 'onlyIfVisibel' isn't a TutorialStep field", problems)
+        self.assertIn("c.unknown: completeOn 'closed' isn't in TutorialEvent.all", problems)
+        self.assertIn("c.silent: nothing emits 'gone'", problems)
+        self.assertIn("c.noaction: no screen registers the onStart action 'showThat'", problems)
 
     def test_feature_refs_and_doc_lines_are_checked(self):
         import tempfile

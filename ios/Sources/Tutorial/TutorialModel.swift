@@ -60,6 +60,10 @@ struct TutorialStep: Codable, Identifiable, Equatable {
     /// The step is skipped when this anchor is already on screen (opening
     /// the header's buttons when they're already out).
     let skipIfVisible: String?
+    /// The step is skipped unless this anchor is drawn (on screen or
+    /// scrolled out of view): a step about something only some boards have
+    /// (the sample board's banner, a todo's number once the Mac has sent it).
+    let onlyIfPresent: String?
     /// Extra points around the ring (default 4).
     let padding: Double?
 
@@ -132,6 +136,8 @@ enum TutorialAnchorID {
     static let detailsDeadline = "details.deadline"
     static let detailsSave = "details.save"
     static let detailsCancel = "details.cancel"
+    static let detailsNumber = "details.number"
+    static let sampleBanner = "sample.banner"
     static let searchField = "search.field"
     static let searchFirstResult = "search.firstResult"
     static let searchDone = "search.done"
@@ -146,6 +152,7 @@ enum TutorialAnchorID {
         card, cardHeader, addTodo, projectContext, later, row, check,
         todayDot, dayDetail, more, searchButton, settingsButton,
         projectSheet, projectDone, projectCompleted, detailsDeadline, detailsSave, detailsCancel,
+        detailsNumber, sampleBanner,
         searchField, searchFirstResult, searchDone,
         settingsBoard, settingsLearn, settingsDone,
     ]

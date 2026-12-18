@@ -23,7 +23,7 @@ enum TutorialEvent {
         "detailsSaved", "detailsClosed", "zoomedOut", "zoomedIn",
         "dayOpened", "dayClosed", "headerExpanded", "searchOpened",
         "searchResults", "searchClosed", "projectOpened", "projectClosed",
-        "settingsOpened", "settingsClosed",
+        "settingsOpened", "settingsClosed", "boardRefreshed",
     ]
 }
 
@@ -227,7 +227,7 @@ final class TutorialCenter: ObservableObject {
         guard isRunning, phase == .step else { return }
         // Skip back over steps that would be skipped again.
         var index = stepIndex - 1
-        while index > 0, shouldSkip(steps[index]) { index -= 1 }
+        while index >= 0, shouldSkip(steps[index]) { index -= 1 }
         guard index >= 0 else { return }
         enterStep(index)
     }
@@ -313,7 +313,9 @@ final class TutorialCenter: ObservableObject {
         dismissKeyboard()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
             guard let self, self.isRunning, self.chapter?.id == target.id, self.phase == .arriving else { return }
-            self.enterStep(0)
+            // The first step may be one this board skips (the sample's banner).
+            self.stepIndex = -1
+            self.advance()
         }
     }
 
@@ -328,8 +330,18 @@ final class TutorialCenter: ObservableObject {
     }
 
     private func shouldSkip(_ step: TutorialStep) -> Bool {
-        guard let id = step.skipIfVisible else { return false }
-        return visibleFrame(of: resolve(id)) != nil
+        if let id = step.skipIfVisible, visibleFrame(of: resolve(id)) != nil { return true }
+        if let id = step.onlyIfPresent, !isPresent(resolve(id)) { return true }
+        return false
+    }
+
+    /// Whether a view with this anchor is drawn, even scrolled out of view
+    /// or still sliding in with its sheet.
+    private func isPresent(_ id: String) -> Bool {
+        probes[id]?.contains { box in
+            guard let view = box.view, let host = view.window else { return false }
+            return !host.isHidden && !(host is TutorialOverlayWindow) && !view.isHiddenInHierarchy
+        } ?? false
     }
 
     private func enterStep(_ index: Int) {

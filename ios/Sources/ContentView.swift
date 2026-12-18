@@ -56,7 +56,10 @@ struct ContentView: View {
             if sync.store.projects.isEmpty {
                 waitingForMac
             } else {
-                AgendaBoardView(presentation: presentation) { [sync] in await sync.refresh() }
+                AgendaBoardView(presentation: presentation) { [sync] in
+                    await sync.refresh()
+                    Tutorial.emit("boardRefreshed")
+                }
             }
         }
         .onChange(of: Self.firstProjectKey(presentation), initial: true) { _, _ in
@@ -638,6 +641,7 @@ struct AgendaTodoEditSheet: View {
                                 .foregroundStyle(AgendaPalette.faint)
                                 .accessibilityLabel(Text(verbatim: "Task " + String(number)))
                                 .accessibilityIdentifier("todo-number")
+                                .tutorialAnchor(TutorialAnchorID.detailsNumber)
                         }
                     }
                 } footer: {

@@ -44,7 +44,7 @@ final class TutorialModelTests: XCTestCase {
     func testAnchorsExist() {
         for chapter in content.chapters {
             for step in chapter.steps {
-                for anchor in [step.anchor, step.skipIfVisible].compactMap({ $0 }) {
+                for anchor in [step.anchor, step.skipIfVisible, step.onlyIfPresent].compactMap({ $0 }) {
                     XCTAssertTrue(TutorialAnchorID.isKnown(anchor), "\(chapter.id).\(step.id): unknown anchor \(anchor)")
                 }
             }
