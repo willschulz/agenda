@@ -11,9 +11,10 @@ tell what exists from what is planned. When stage 3 is built, its formats
 move into `SHARED_MEETINGS.md` as "Stage 3" (and the feature page gets the
 plain-words part), and this file is deleted.
 
-Questions still open for the maintainer are marked **[T1]** to **[T6]**
-and listed at the end with a recommendation each. The design below assumes
-the recommended answers.
+The maintainer's answers to questions T1 to T6 (December 2026) are
+folded in below and listed under "Decisions" at the end. Two differ from
+the first draft: a late joiner gets the whole meeting by default **[T2]**,
+and the invitation code may also travel by AirDrop **[T5]**.
 
 ## In plain words
 
@@ -33,7 +34,10 @@ How it would work with three people, Avery, Blake and Casey:
    and asks Blake to agree. Avery checks Blake's short code and lets Blake
    in. Casey does the same with the same code (it stays usable while Avery
    keeps it on screen, at most 15 minutes, and every person still needs
-   Avery's approval).
+   Avery's approval). Avery can also send the code by AirDrop to someone
+   whose device can't scan it; that person still has to be approved, and
+   Avery's screen shows how each person arrived (camera or AirDrop)
+   **[T5]**.
 3. Everyone's screen shows the list of people in the meeting. When someone
    new is let in, everyone already in sees "Casey joined", and anyone can
    stop sharing before the swap if they object **[T1]**.
@@ -42,8 +46,17 @@ How it would work with three people, Avery, Blake and Casey:
    person ends up with everyone's transcript, filed as more recordings of
    their own meeting, named after the person who made them ("Blake's
    recording"), never after the device.
-5. Someone who joined late, or stopped recording early, gets only the part
-   of the others' transcripts that overlaps their own recording **[T2]**.
+5. Someone who joins late is caught up: by default they receive the
+   whole meeting's transcripts, including what was said before they
+   arrived. When letting a late joiner in, Avery can choose instead to
+   share with them only the part from when they joined **[T2]**. Everyone
+   already in agreed to this when they joined: their consent screen says
+   that people the host lets in later may receive the whole meeting.
+6. Someone who stops sharing early gets nothing further: only what had
+   already reached them. Avery can also remove a person at any time; the
+   meeting key changes, nothing further reaches them, and copies not yet
+   delivered to them are dropped. Transcripts already delivered can't be
+   called back, and the app says so.
 
 If people drift apart before the swap finishes, it finishes later the same
 way it does for two people today: open Agenda near the host within 24
@@ -75,8 +88,8 @@ A Mac can host or join, with its own microphone:
 - **Hosting on a Mac:** the code appears large in the recording window;
   phones scan it.
 - **Joining from a Mac:** the Mac reads the host's code with its camera (a
-  MacBook's built-in camera, or an iPhone used as the Mac's camera)
-  **[T5]**.
+  MacBook's built-in camera, or an iPhone used as the Mac's camera), or
+  receives it by AirDrop from the host **[T5]**.
 - The consent screen, the list of people and the "shared" banner look the
   same on the Mac as on the phone.
 - If you record on both your phone and your Mac, only one of them joins the
@@ -96,11 +109,18 @@ The same as for two people, plus:
 - Nobody, not even the host relaying it, can change what you sent or pass
   it off as someone else's; and a copy meant for Blake can't be delivered
   to Casey as if it were Casey's.
-- Someone who stops sharing gets nothing further, and whatever of theirs
-  hadn't been delivered yet is dropped.
+- Someone who stops sharing, or whom the host removes, gets nothing
+  further, and whatever of theirs hadn't been delivered yet is dropped.
+- A code sent by AirDrop to the wrong person only lets that person ask to
+  join: the host still sees their name and code and has to let them in.
+
+It can't take back what was already delivered. If the host removes
+someone after they received transcripts, they keep those.
 
 It does not protect against a participant keeping what they received. With
-three people that is two people who could keep your words, not one. The
+three people that is two people who could keep your words, not one. And
+because late joiners are caught up by default, you're trusting the host to
+let in only people you'd be happy to hear the whole meeting. The
 host sees everything that passes through it, but the host is a participant
 who would receive all of it anyway. Only share with people you'd trust with
 the transcript.
@@ -152,23 +172,38 @@ changing the formats below.
 ### C. Joining
 
 - **Invite `AGJN2`.** As `AGJN1` plus `c` capacity (2…6, default 6), `v`
-  sensitivity (`normal` | `sensitive`), and terms `transcripts-only-v2`.
+  sensitivity (`normal` | `sensitive`), `h` how it is delivered (`qr` |
+  `airdrop`), and terms `transcripts-only-v2`.
   The nonce admits up to `c − 1` people while the host keeps the code on
   screen (≤ 15 min); each joiner id is admitted at most once and each
   hello is single-use (join proof binds meeting id, nonce, joiner id, as
   today). The host can show a fresh code (new nonce and link secret) at any
   time; closing the code screen spends it. Size grows by a few characters;
   the QR version is unchanged.
+- **AirDrop [T5].** "Send by AirDrop" makes a separate code (own nonce and
+  link secret, `h = airdrop`, capacity one joiner, same 15 min expiry) and
+  hands it to the share sheet as a small `.agendainvite` file. Because the
+  host made that code for AirDrop, the host knows which way each joiner
+  arrived from the nonce its hello proves, without trusting the joiner's
+  word; the approval sheet shows "arrived by AirDrop" or "scanned the
+  code". A mis-sent code only lets the wrong person ask; the host still
+  approves by name and fingerprint.
 - **Consent v2** (purpose `consent`, new terms string): adds `sensitivity`
   to the signed fields. A guest may consent with a stricter value than the
-  invite; the host must accept it and raise the meeting (see F).
-- **Approval** stays with the host per person **[T1]**: name, fingerprint,
-  and the D3 marker ("met before" / "new" / "different code from the Blake
-  you met before").
+  invite; the host must accept it and raise the meeting (see F). The
+  `transcripts-only-v2` terms cover the stage 3 rules: the transcript goes
+  to everyone on the roster, including people the host admits later, who
+  may receive the whole meeting (G).
+- **Approval** stays with the host alone, per person **[T1]**: name,
+  fingerprint, how they arrived, and the D3 marker ("met before" / "new" /
+  "different code from the Blake you met before"). Admitting someone after
+  the meeting started offers **Share the whole meeting** (default) or
+  **Only from now** **[T2]**; the choice is the member's `from` (below).
+  Everyone else sees "Casey joined" and can stop sharing.
 - **Roster** (new, purpose `roster`): signed by the host over meeting id,
   roster version (UInt32, rising), epoch, sensitivity, and for each member
-  its card and its own signed consent, plus its recording window once
-  known (G). Sent in `welcome` and to every linked member on every change.
+  its card, its own signed consent, how it arrived, and its `from`
+  (Unix ms, or absent for the whole meeting) (G). Sent in `welcome` and to every linked member on every change.
   A member checks every consent's self-signature and card, that the host
   signed the roster, that versions only rise, and that sensitivity never
   drops. Guests can't compare fingerprints with each other: they rely on
@@ -184,7 +219,8 @@ changing the formats below.
 ### D. What is sent: recipient-bound transcripts `AGTX2`
 
 - The sender seals **one copy per recipient** (N−1 copies, each a few
-  hundred KB at most), trimmed to that recipient's window **[T2]**.
+  hundred KB at most), trimmed to that recipient's `from` when the host
+  chose "Only from now" **[T2]**, otherwise whole.
 - Key: HKDF-SHA256(epoch key, salt `agenda-transcript-chunk-v2`, info
   `lp(sender id) ‖ lp(recipient id)`). AAD and signature add `recipient`
   to the `AGTX1` fields. `open` adds a check after `sender is admitted`:
@@ -248,25 +284,32 @@ changing the formats below.
   (instructions to the reviewing agent, no share links); it can't stop a
   participant ignoring it, and the consent screen says so.
 
-### G. Windows: who gets which part
+### G. Who gets which part [T2]
 
-- Each member sends a signed `window` (purpose `window`: meeting id,
-  participant id, recording start and end, Unix ms) when its recording
-  stops. The host clips it to the member's membership as the host saw it
-  (admission time to leave time), so a member can't claim a longer window
-  to receive more, and publishes it in the roster.
-- A sender seals a recipient's copy once both its own transcript and the
-  recipient's window are known: words whose start lies in the window.
-  Device clocks are trusted to about a second; no margin is added.
-- The host is present from the start by definition; its window is its
-  recording.
+- **Default: the whole meeting.** Catching up a late joiner is a feature:
+  a member admitted after recording started still receives every other
+  member's whole transcript. Everyone's consent (v2 terms) says that
+  people the host admits later may receive the whole meeting, so this is
+  covered by what each sender agreed to.
+- **Host option, per admission: only from now.** The host may set the
+  joiner's `from` to the admission time (the host's clock, Unix ms). The
+  host signs it in the roster, so a joiner can't widen it. A sender trims
+  that recipient's copy to words whose start is at or after `from`;
+  speakers who say nothing in that part are left out. Device clocks are
+  trusted to about a second; no margin is added.
+- **Early leavers** get only what they consented to: someone who stops
+  sharing or is removed (H) gets nothing sealed or relayed after that,
+  whatever their `from`. Copies already delivered stay with them.
+- A member whose recording or transcription failed has nothing to send:
+  it sends a signed `empty` (purpose `empty`: meeting id, participant id),
+  so the others don't wait 24 h for a transcript that will never come.
 
 ### H. Leaving, dropping, removing
 
 - `depart` (new purpose, signed: meeting id, participant id, reason
   `done` | `stopped`) replaces stage 2's `leave` in v2 links.
 - `done`: the member holds every expected transcript (one per other roster
-  member with a window, or that member's `stopped`) and the host has taken
+  member, or that member's `empty` or `stopped`) and the host has taken
   all its outgoing copies. No rotation. The host keeps relaying for the
   rest.
 - `stopped` (Stop sharing, Stop waiting, delete, shred, switch off): the
@@ -276,18 +319,21 @@ changing the formats below.
   resealed transfer as new).
 - A dropped link is not a departure: the member stays on the roster and
   reconnects (I) within 24 h (R1).
-- Host: per-person **Stop waiting for Casey** (a removal; the rest finish)
-  and **End for everyone** (a host `stopped` sent to linked members;
-  others learn on reconnect or at expiry). Guest: one **Stop waiting**
-  (R2), which departs `stopped`, since everything goes through the host.
-- A member whose recording or transcription failed has nothing to send:
-  its app sends a signed `window` with no recording (or `depart stopped`)
-  so the others don't wait 24 h for a transcript that will never come.
+- Host: **Remove Casey**, available at any time from the list of people
+  (during recording, while waiting, or mid-swap) **[T5]**. It is the same
+  as Casey stopping: the host rotates the key, publishes a roster without
+  Casey, drops every spooled copy addressed to Casey, and refuses Casey's
+  `resume` (`removed`). Its confirmation says plainly that transcripts
+  already delivered to Casey can't be recalled. Waiting on a missing
+  member is the same control ("Stop waiting for Casey"). **End for
+  everyone** sends a host `stopped` to linked members; others learn on
+  reconnect or at expiry. Guest: one **Stop waiting** (R2), which departs
+  `stopped`, since everything goes through the host.
 
 ### I. Reconnect per peer
 
 - Pairing record `agenda-shared-pairing-2` (keychain, this device only,
-  24 h, same store and wipe rules): roster (cards, names, windows, version),
+  24 h, same store and wipe rules): roster (cards, names, `from`, version),
   current epoch and key, role, own counters, per-sender `peerFloor` and
   `received`, per-recipient `delivered`. A few KB for six; still no
   transcript.
@@ -325,8 +371,9 @@ changing the formats below.
   it; listener as on iOS.
 - **Join on Mac [T5]:** "Join a meeting…" opens a camera view
   (AVCaptureSession + Vision barcode detection; built-in camera or
-  Continuity Camera). Needs `NSCameraUsageDescription` and the hardened
-  runtime entitlement `com.apple.security.device.camera`. The code is about
+  Continuity Camera), or the Mac opens an AirDropped `.agendainvite`
+  (document type registered by the app). Needs `NSCameraUsageDescription`
+  and the hardened runtime entitlement `com.apple.security.device.camera`. The code is about
   450 characters, too long to type, and a short typed code would need a
   PAKE, which Apple's public crypto doesn't offer (a short code as a TLS PSK
   could be guessed offline from one captured handshake), so typing is not
@@ -377,11 +424,13 @@ changing the formats below.
 | Impersonating a joiner | host compares fingerprint | same; guests rely on the host's approval of others | each member's name, "approved by <host>", D3 marker, fingerprint on tap |
 | Impersonating a regular | none (no memory) | D3: key match, key-change flag | "met before" / "different code" |
 | Photo of the code | one race, host declines | code admits up to `c − 1` while shown; each still approved | count admitted; closing the code spends it |
+| Code AirDropped to the wrong person | n/a | separate single-joiner code; still needs the host's approval | "arrived by AirDrop" on the approval sheet; Remove at any time |
 | Malicious host | reads what it receives | also relays: can withhold or delay, can't forge, alter, misdeliver or hide a member from senders (senders seal only for the roster they see) | per-person swap status, so withholding is visible |
-| Malicious guest | keeps what it got | claims a long window: clipped by the host; replays or redirects chunks: `seq`, recipient binding | — |
-| Late joiner hearing earlier talk | n/a | trimmed to their window **[T2]** | consent screen says what part they get |
+| Malicious guest | keeps what it got | widens its `from`: signed by the host in the roster; replays or redirects chunks: `seq`, recipient binding | — |
+| Late joiner hearing earlier talk | n/a | whole meeting by default (a feature); host may choose "only from now" per admission **[T2]** | every consent screen says later joiners may get the whole meeting; the joiner's says which part they get |
+| Removed person keeps what they got | n/a | can't be recalled; nothing further sealed or relayed to them | said in the Remove confirmation and the docs |
 | People in the room who didn't join | recorded, as with any recording | same | banner on every participating device |
-| Someone stops sharing | other learns at next meeting | host drops their undelivered copies, rotates; others learn on next link | "Casey stopped sharing" |
+| Someone stops sharing or is removed | other learns at next meeting | host drops their undelivered copies, rotates; others learn on next link | "Casey stopped sharing" / "Casey was removed" |
 | Stolen pairing record (≤ 24 h) | reconnect to the one peer | reconnect to the host as that member; also needs that device's identity key to sign `resume` | — |
 | Stolen identity key | impersonate that device later | same, and D3 would show it as "met before" | Forget person; a later "reset my identity" option |
 | More copies exist | 2 | N, plus the host's spool until delivered | consent screen lists who receives |
@@ -408,9 +457,10 @@ swap files.
 |---|---|---|---|
 | 1 | D1 + D2 on iPhone (voice profile required; name by person, tied to meeting) | build 4 | 2 |
 | 2 | Core: `AGJN2`, consent v2 with sensitivity, roster, multi-admit code, epoch on every membership change; unit tests | build 4 (touches core files only) | 1 |
-| 3 | Core: `AGTX2` recipient binding, windows, `depart`, hub relay + spool interface, pairing v2, `resume` v2; three-party loopback tests | 2 | 4 |
+| 3 | Core: `AGTX2` recipient binding, `from` trimming, `empty`, `depart`, removal, hub relay + spool interface, pairing v2, `resume` v2; three-party loopback tests | 2 | 4 |
 | 4 | Core: move the iOS controller's state machine into `SharedMeetingCoordinator` (pure refactor, existing tests pass) | build 4 | 3 |
-| 5 | iPhone: N-person UI (invite more, roster, per-person status, joined/stopped notices, Stop waiting for one / End for everyone), sensitivity picker and consent text; three-simulator test | 3, 4 | 6, 7, 8 |
+| 5 | iPhone: N-person UI (invite more, roster, per-person status, joined/stopped notices, whole-meeting / only-from-now choice, Remove / End for everyone), sensitivity picker and consent text; three-simulator test | 3, 4 | 6, 7, 8 |
+| 5b | AirDrop codes: "Send by AirDrop" on the host, `.agendainvite` opened on iPhone and Mac, "arrived by" on the approval sheet | 5 | 6, 7, 8 |
 | 6 | D3 remembered people: store, markers, forget controls (iPhone first, Mac in 7) | 2 | 5, 7 |
 | 7 | Mac: entitlements and plist (camera, local network), keychain probe, filing endpoint, controller on the coordinator, host / join / consent / banner UI, Labs switch | 3, 4 | 5, 6 |
 | 8 | Sensitivity carried to the Mac and locked on shared copies; live-session `shared` / `sensitivity` | 2 | 5, 7 |
@@ -425,7 +475,7 @@ only). Macs (6–8) can follow a week later without blocking it.
 - Unit (core): roster signature and monotonic version; sensitivity only
   rises; multi-admit code admits each joiner once and at most `c − 1`;
   `wrongRecipient`; relayed chunk unchanged verifies; host can't forge a
-  member (consent self-signature); window clipping; `done` doesn't rotate,
+  member (consent self-signature); `from` trimming and whole-meeting default; removal drops spool and refuses `resume`; `done` doesn't rotate,
   `stopped` does and drops spool copies; resealing after rekey; replay
   across relaunch with three senders; six-party run; format keys pinned.
 - Loopback (macOS `swift test`, through the wiretap): host + two guests;
@@ -440,37 +490,34 @@ only). Macs (6–8) can follow a week later without blocking it.
   (Development-signed) sharing a meeting; Mac as host for two simulators.
 - Real devices: three iPhones in a room (same Wi-Fi, then Wi-Fi off for
   peer-to-peer); one walks out mid-swap and returns; one relaunches; one
-  joins late (check trimming); one stops sharing; sensitive invite reaches
+  joins late (whole meeting by default; "only from now" trims); the host
+  removes one; one stops sharing; sensitive invite reaches
   all three Macs as Sensitive. Then two iPhones and a MacBook (camera
   join), then a Mac host.
 
-### Open questions (for the maintainer)
+### Decisions (maintainer, December 2026)
 
-- **T1. Who lets a new person in?** (a) The host alone; everyone already in
-  sees "Casey joined" and can stop sharing. (b) Everyone already in must
-  approve too. *Recommendation: (a).* (b) means phones in pockets block
-  the meeting; the notice plus Stop sharing keeps everyone's say.
-- **T2. Someone who joins late or stops recording early gets:** (a) only
-  the part of others' transcripts that overlaps their own recording; (b)
-  the whole meeting. *Recommendation: (a)*: they get what they could have
-  heard. Costs a little (per-recipient copies).
-- **T3. If the host's device leaves before the swap finishes:** (a) others
-  wait for it (the host is the meeting point); (b) also let guests finish
-  with each other now (about one or two more PRs). *Recommendation: (a)*
-  for the first version, and host on the device least likely to leave;
-  (b) later if real use needs it. The formats allow it.
-- **T4. Remembering someone who uses a new device** (each phone and Mac has
-  its own identity): (a) remember each device separately; a known name on
-  a new device says "new device or someone else? compare codes"; (b) let
-  each person link their own devices (a signed "same person" note between
-  their own devices, public keys only) so "met before" follows the person.
-  *Recommendation: (a)* now, (b) later.
-- **T5. How a Mac reads the host's code:** (a) its camera (built-in, or an
-  iPhone as its camera), which adds a camera permission to the Mac app;
-  (b) also accept the code sent by AirDrop. *Recommendation: (a)* only.
-- **T6. Accepted as is?** Up to six people (three tested hardest); one code
-  on screen can admit several people, each approved; one device per person
-  takes part (your other device's recording stays in your own copy);
-  if your voice isn't recognised you appear to others as "Speaker N"; a
-  guest can make the meeting stricter (Sensitive) when joining, never less
-  strict; every membership change starts a new key. *Recommendation:* ok.
+- **T1. Who lets a new person in:** the host alone. Everyone already in
+  sees "Casey joined" and can stop sharing.
+- **T2. What a late joiner gets:** catching up is a feature. By default a
+  late joiner receives the whole meeting's transcripts; the host gets a
+  per-admission option to share only the part from when the person joined.
+  Someone who stops sharing early, or is removed, gets nothing further (only
+  what they consented to and had already received).
+- **T3. Host leaves before the swap finishes:** the others wait for the
+  host's device. Finishing without the host is a later stage; the formats
+  allow it.
+- **T4. A known person on a new device:** remember each device separately,
+  with the soft "new device or someone else? compare codes" prompt.
+- **T5. Getting the code to a device:** the camera, and AirDrop as well.
+  The undo path: the host's per-person approval stays, so a mis-sent code
+  only lets someone ask; the host can remove a participant at any time
+  (the key changes, nothing further reaches them, their undelivered copies
+  are dropped); the approval sheet shows how each person arrived. The UI
+  and docs say plainly that transcripts already delivered can't be
+  recalled.
+- **T6. Small defaults:** accepted as listed (up to six people, three tested
+  hardest; one code can admit several, each approved; one device per
+  person; unrecognised voice shows as "Speaker N" and the sender is told;
+  a guest can make the meeting stricter, never less strict; every
+  membership change starts a new key; iPhones first, Macs after).
