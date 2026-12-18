@@ -35,6 +35,7 @@ rather than the App Store.
 
 That's it. From then on, changes go both ways whenever both apps have been
 open and online. The phone keeps a copy, so you can read your board offline.
+Pull down on the board to check for changes right away.
 
 ## "Waiting for your Mac"
 
@@ -48,8 +49,13 @@ one of these is the reason:
 - The Mac and the iPhone are signed in to iCloud with different Apple IDs.
 - Agenda on the Mac is closed, or the Mac is asleep or offline.
 
-A single todo marked "waiting for your Mac" means the change is saved on the
-phone and will show on the Mac the next time Agenda there syncs.
+Pull down on the screen to check again. While you wait, **Try a sample
+board** opens made-up projects to try the app on. They stay on the iPhone and
+are never synced. When your real board arrives, the banner at the top says
+so; tap **Open your board**.
+
+A todo marked "waiting for your Mac" means the change is saved on the phone
+and will show on the Mac the next time Agenda there syncs.
 
 ## Privacy
 
