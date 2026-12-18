@@ -263,6 +263,24 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await main.get_meeting(ids[1]))["overlaps"], [ids[0]])
         self.assertEqual((await main.get_meeting(ids[2]))["overlaps"], [])
 
+    async def test_a_sensitive_shared_meeting_is_marked_sensitive_when_filed(self):
+        shared = _transcript(title="Budget (Blake’s recording)")
+        shared.update(recordedOn="shared", sharedBy="Blake", sharedSensitivity="sensitive")
+        plain = _transcript(title="Standup", started="2026-03-04T18:00:00Z")
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            marked = await main.import_meeting(main.MeetingImport(
+                meeting_id="s-1", source="iphone", revision=1, markdown="# x", transcript=shared,
+            ))
+            other = await main.import_meeting(main.MeetingImport(
+                meeting_id="s-2", source="iphone", revision=1, markdown="# x", transcript=plain,
+            ))
+            await self._drain()
+        rows = dict(self.conn.execute(
+            "SELECT id, sensitive_at FROM meetings WHERE id IN (?, ?)", (marked["meeting_id"], other["meeting_id"])
+        ).fetchall())
+        self.assertIsNotNone(rows[marked["meeting_id"]])
+        self.assertIsNone(rows[other["meeting_id"]])
+
     async def test_trashed_meetings_are_hidden_restorable_and_removed_after_30_days(self):
         with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
             result = await main.import_meeting(main.MeetingImport(
@@ -371,6 +389,25 @@ class MeetingImportEndpointTests(unittest.IsolatedAsyncioTestCase):
             await main.save_meeting_combine("999,1000", main.MeetingCombineResult(
                 stamp="x", combined={}, markdown="",
             ))
+
+    async def test_a_shared_recording_is_named_after_its_person_not_a_device(self):
+        # Shared meetings (D2): another person's transcript arrives through
+        # this user's iPhone, but it isn't one of their devices.
+        own = {**_transcript(title="Weekly sync"), "sessionID": "s-1", "recordedOn": "iphone"}
+        theirs = {**_transcript(title="Weekly sync (Blake\u2019s recording)", started="2026-03-04T15:30:02Z"),
+                  "sessionID": "s-1", "recordedOn": "shared", "sharedBy": "Blake"}
+        unnamed = {**_transcript(title="Weekly sync (shared)", started="2026-03-04T15:30:03Z"),
+                   "sessionID": "s-1", "recordedOn": "shared"}
+        with mock.patch.dict(main._local_ai_availability, {"status": "unavailable"}):
+            for external, transcript in (("p-1", own), ("p-2", theirs), ("p-3", unnamed)):
+                await main.import_meeting(main.MeetingImport(
+                    meeting_id=external, source="iphone", revision=1, markdown="# x", transcript=transcript,
+                ))
+            await self._drain()
+        groups = (await main.pending_meeting_combines())["groups"]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(sorted(r["device"] for r in groups[0]["recordings"]),
+                         ["Blake\u2019s recording", "Shared recording", "iPhone"])
 
     async def test_a_dropped_zoom_folder_stays_out_of_combining(self):
         # An iPhone and a Mac recorded the meeting, and its Zoom folder was

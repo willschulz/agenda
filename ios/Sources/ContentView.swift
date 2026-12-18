@@ -463,6 +463,7 @@ struct AgendaTopBar: View {
             }
             .accessibilityLabel(meetings.link.joinable.isEmpty ? "Meetings" : "Meetings: a recording to join")
             .accessibilityIdentifier("open-meetings")
+            .tutorialAnchor(TutorialAnchorID.meetingsButton)
         case .search:
             Button { collapse(); showSearch() } label: {
                 Image(systemName: "magnifyingglass").agendaRoundButton()

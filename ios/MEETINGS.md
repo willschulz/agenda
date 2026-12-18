@@ -146,13 +146,14 @@ device's owner with the same name are one person.
 
 ## Sharing a meeting with someone else's iPhone (Labs)
 
-With **Settings › Labs › Shared meetings** on, two people can each record
-the same in-person meeting on their own iPhones: one shows a code
-(**Invite someone in the room** while recording), the other scans it
-(**Join someone's meeting…**), both agree, and once both have transcribed,
-the phones swap transcripts (never audio) over the local network,
-encrypted. Each files the other's transcript as another recording of the
-meeting, which their own Mac combines with both people named. See
+With **Settings › Labs › Shared meetings** on, up to six people can each
+record the same in-person meeting on their own iPhones: the host shows a
+code (**Invite people in the room** while recording), the others scan it
+(**Join someone's meeting…**) and agree, and the host lets each in. As each
+phone finishes transcribing, its transcript (never audio) goes to everyone
+over the local network, encrypted, relayed by the host's phone. Each person
+files the others' transcripts as more recordings of the meeting, which
+their own Mac combines with everyone named. See
 `docs/features/shared_meetings.md` and
 `apple/AgendaMeetingCore/SHARED_MEETINGS.md`.
 

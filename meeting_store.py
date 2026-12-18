@@ -945,6 +945,18 @@ def _recording_files(folder: str) -> Optional[dict[str, Any]]:
     return {"meeting_json": str(base / "meeting.json"), "audio": str(audio[0]) if audio else None}
 
 
+def _shared_recording_label(meta: Path) -> Optional[str]:
+    """For a transcript another person shared with this user's iPhone in a
+    shared meeting (recordedOn "shared"): "Blake's recording", named after
+    the person, never after a device type, since what they shared may come
+    from a phone or a Mac. None for the user's own recordings."""
+    data = _loads(meta.read_text(encoding="utf-8"), {})
+    if not isinstance(data, dict) or data.get("recordedOn") != "shared":
+        return None
+    name = " ".join(str(data.get("sharedBy") or "").split())[:40]
+    return f"{name}\u2019s recording" if name else "Shared recording"
+
+
 def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Groups of two or more device recordings of the same meeting (linked
     by session or by overlapping time), each with a key, a stamp that
@@ -991,6 +1003,8 @@ def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             if rows[m]["source"] == "files":
                 recorded_on = _loads(meta.read_text(encoding="utf-8"), {}).get("recordedOn")
                 device = DROP_DEVICES.get(str(recorded_on), device)
+            elif rows[m]["source"] == "iphone":
+                device = _shared_recording_label(meta) or device
             counts[device] += 1
             recordings.append({
                 "meeting_id": m,

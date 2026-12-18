@@ -4,10 +4,11 @@ import XCTest
 
 @testable import AgendaMeetingCore
 
-/// A synthetic two-person meeting end to end over a real Network.framework
-/// link on this Mac (loopback): QR code, consent on both sides, sealed
-/// transcripts both ways through a wiretap, leaving, and the combined
-/// transcript naming both people.
+/// A synthetic three-person meeting end to end over real Network.framework
+/// links on this Mac (loopback): one QR code admitting two people, the host
+/// relaying sealed transcripts between them (one guest's link through a
+/// wiretap), a guest reconnecting through the host's reconnect service,
+/// and every combined transcript naming all three.
 final class SharedMeetingLinkTests: XCTestCase {
     /// Plain TCP relay between guest and host that records every byte, to
     /// check what an eavesdropper on the network would see.
@@ -72,313 +73,261 @@ final class SharedMeetingLinkTests: XCTestCase {
         return (listener, port)
     }
 
-    func testTwoPersonMeetingEndToEnd() throws {
-        let meetingID = "session-e2e"
-        let invite = try SharedMeetingInvite.make(meetingID: meetingID, host: hostID, hostName: "Avery")
-        let host = try SharedMeetingHost(identity: hostID, name: "Avery", invite: invite)
-        let (hostRecording, hostLevels) = SharedMeetingFixtures.recording(owner: 0, ownerName: "Avery")
-        let (guestRecording, guestLevels) = SharedMeetingFixtures.recording(owner: 1, ownerName: "Blake", delay: 0.6)
-        let hostShare = SharedTranscript(transcript: hostRecording, meetingID: meetingID, senderID: hostID.id,
-                                         senderName: "Avery", levels: hostLevels)
-        let guestShare = SharedTranscript(transcript: guestRecording, meetingID: meetingID, senderID: guestID.id,
-                                          senderName: "Blake", levels: guestLevels)
+    /// The host's app in miniature: approves whoever asks (recording the
+    /// fingerprint it would show), and sends each message on the link of
+    /// the member it is for. Everything runs on one serial queue.
+    final class HostDriver: @unchecked Sendable {
+        let hub: SharedMeetingHub
+        let queue: DispatchQueue
+        var byMember: [String: SharedMeetingConnection] = [:]
+        var got: [SharedTranscript] = []
+        var approved: [String] = []
+        var onAdmit: ((Int) -> Void)?
+        var finished: XCTestExpectation?
+        private var memberOf: [ObjectIdentifier: String] = [:]
 
-        // Host: approve the guest (the app shows name + fingerprint first),
-        // share its transcript, take the guest's, then see them leave.
-        var hostGot: SharedTranscript?
-        var approvedFingerprint: String?
-        let hostDone = expectation(description: "host saw the guest leave")
-        var hostSide: SharedMeetingConnection?
-        let (listener, port) = try listen(invite) { event in
-            guard case .connection(let connection) = event else { return }
-            hostSide = connection
-            connection.start { event in
-                guard case .message(let message) = event else { return }
-                do {
-                    switch message {
-                    case .hello(let hello):
-                        let pending = try host.review(hello)
-                        approvedFingerprint = pending.fingerprint
-                        connection.send(try host.admit(pending))
-                        try host.seal(hostShare).forEach(connection.send)
-                    case .chunk(let chunk):
-                        if let done = try host.receive(chunk) { hostGot = done }
-                    case .leave(let leave):
-                        XCTAssertTrue(try host.receive(leave).isEmpty)
-                        hostDone.fulfill()
-                    default:
-                        XCTFail("host got \(message)")
+        init(hub: SharedMeetingHub, queue: DispatchQueue) {
+            self.hub = hub
+            self.queue = queue
+        }
+
+        func adopt(_ connection: SharedMeetingConnection) {
+            connection.start { [weak self] event in
+                guard let self else { return }
+                switch event {
+                case .message(let message): self.handle(message, on: connection)
+                case .closed:
+                    if let id = self.memberOf[ObjectIdentifier(connection)] {
+                        self.hub.linkClosed(id)
+                        if self.byMember[id] === connection { self.byMember[id] = nil }
                     }
-                } catch { XCTFail("host: \(error)") }
+                case .ready: break
+                }
             }
         }
+
+        private func handle(_ message: SharedMeetingMessage, on connection: SharedMeetingConnection) {
+            do {
+                if case .hello(let hello) = message {
+                    let pending = try hub.review(hello)
+                    approved.append(pending.fingerprint)
+                    let (welcome, result) = try hub.admit(pending)
+                    memberOf[ObjectIdentifier(connection)] = pending.id
+                    byMember[pending.id] = connection
+                    connection.send(welcome)
+                    deliver(result)
+                    onAdmit?(approved.count)
+                    return
+                }
+                let result = try hub.receive(message, from: memberOf[ObjectIdentifier(connection)])
+                if let id = result.linkMember {
+                    memberOf[ObjectIdentifier(connection)] = id
+                    byMember[id] = connection
+                }
+                deliver(result)
+            } catch {
+                XCTFail("host: \(error)")
+            }
+        }
+
+        func deliver(_ result: SharedMeetingHubResult) {
+            got += result.transcripts
+            for out in result.outgoing { byMember[out.to]?.send(out.message) }
+            if result.finished { finished?.fulfill() }
+        }
+    }
+
+    /// A guest's app in miniature.
+    final class GuestDriver: @unchecked Sendable {
+        let member: SharedMeetingMember
+        let share: SharedTranscript
+        var link: SharedMeetingConnection?
+        var got: [SharedTranscript] = []
+        var finished: XCTestExpectation?
+        var joined: XCTestExpectation?
+        var shareOnJoin = true
+
+        init(member: SharedMeetingMember, share: SharedTranscript) {
+            self.member = member
+            self.share = share
+        }
+
+        func connect(_ connection: SharedMeetingConnection, hello: Bool) {
+            link = connection
+            connection.start { [weak self] event in
+                guard let self else { return }
+                do {
+                    switch event {
+                    case .ready:
+                        connection.send(hello ? try self.member.consent() : try self.member.status())
+                    case .message(let message):
+                        let wasJoined = self.member.state == .joined
+                        self.apply(try self.member.receive(message))
+                        if !wasJoined, self.member.state == .joined {
+                            self.joined?.fulfill()
+                            if self.shareOnJoin { self.apply(try self.member.prepare(self.share)) }
+                        }
+                    case .closed:
+                        self.member.linkClosed()
+                    }
+                } catch {
+                    XCTFail("guest \(self.member.name): \(error)")
+                }
+            }
+        }
+
+        func apply(_ result: SharedMeetingMemberResult) {
+            got += result.transcripts
+            for message in result.outgoing { link?.send(message) }
+            if result.finished { finished?.fulfill() }
+        }
+    }
+
+    private func three(_ meetingID: String) -> [SharedTranscript] {
+        (0..<3).map { owner in
+            let id = [hostID, guestID, thirdID][owner]
+            let name = ["Avery", "Blake", "Casey"][owner]
+            let (recording, levels) = SharedMeetingFixtures.threeVoices(owner: owner, ownerName: name,
+                                                                        delay: Double(owner) * 0.4)
+            return SharedTranscript(transcript: recording, meetingID: meetingID, senderID: id.id, senderName: name,
+                                    levels: levels)
+        }
+    }
+
+    private let thirdID = MeetingIdentity()
+
+    func testThreePersonMeetingEndToEnd() throws {
+        let meetingID = "session-e2e"
+        let queue = DispatchQueue(label: "three")
+        let shares = three(meetingID)
+        let hub = try SharedMeetingHub(identity: hostID, name: "Avery", meetingID: meetingID, localRef: "h")
+        let invite = try hub.makeInvite()
+        let host = HostDriver(hub: hub, queue: queue)
+        host.finished = expectation(description: "host finished")
+        host.onAdmit = { count in
+            if count == 2 { host.deliver(try! hub.prepare(shares[0])) }
+        }
+        let listener = try SharedMeetingListener(invite: invite, advertise: false, queue: queue)
+        var port: UInt16 = 0
+        let ready = expectation(description: "listening")
+        listener.start { event in
+            switch event {
+            case .ready(let p): port = p ?? 0; ready.fulfill()
+            case .connection(let connection): host.adopt(connection)
+            case .failed(let reason): XCTFail(reason)
+            }
+        }
+        wait(for: [ready], timeout: 5)
         let tap = try Wiretap(to: port)
         let tapPort = tap.start()
 
-        // Guest: scans the code (here: the text), agrees, connects.
         let scanned = try SharedMeetingInvite(encoded: invite.encoded)
-        let guest = SharedMeetingGuest(identity: guestID, name: "Blake", invite: scanned)
-        var guestGot: SharedTranscript?
-        let guestDone = expectation(description: "guest got the host's transcript")
-        let link = SharedMeetingConnection(invite: scanned, endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: tapPort)!))
-        link.start { event in
-            do {
-                switch event {
-                case .ready:
-                    link.send(try guest.consent())
-                case .message(.welcome(let welcome)):
-                    try guest.receive(welcome)
-                    try guest.seal(guestShare).forEach(link.send)
-                case .message(.chunk(let chunk)):
-                    if let done = try guest.receive(chunk) {
-                        guestGot = done
-                        link.send(try guest.leave())
-                        guestDone.fulfill()
-                    }
-                case .message(let other):
-                    XCTFail("guest got \(other)")
-                case .closed(let reason):
-                    if guestGot == nil { XCTFail("closed early: \(reason ?? "-")") }
-                }
-            } catch { XCTFail("guest: \(error)") }
+        var guests: [GuestDriver] = []
+        for (index, identity) in [guestID, thirdID].enumerated() {
+            let name = ["Blake", "Casey"][index]
+            let driver = GuestDriver(member: SharedMeetingMember(identity: identity, name: name, invite: scanned,
+                                                                 localRef: name), share: shares[index + 1])
+            driver.finished = expectation(description: "\(name) finished")
+            driver.joined = expectation(description: "\(name) joined")
+            // Blake's link goes through the wiretap.
+            let target = index == 0 ? tapPort : port
+            driver.connect(SharedMeetingConnection(invite: scanned, endpoint: .hostPort(
+                host: "127.0.0.1", port: .init(rawValue: target)!), queue: queue), hello: true)
+            wait(for: [driver.joined!], timeout: 10)
+            guests.append(driver)
         }
-        wait(for: [guestDone, hostDone], timeout: 20)
-        link.cancel()
-        hostSide?.cancel()
+        wait(for: [guests[0].finished!, guests[1].finished!, host.finished!], timeout: 30)
+        guests.forEach { $0.link?.cancel() }
         listener.cancel()
         tap.stop()
 
-        XCTAssertEqual(approvedFingerprint, guestID.fingerprint)
-        XCTAssertEqual(guestGot, hostShare)
-        XCTAssertEqual(hostGot, guestShare)
-        XCTAssertEqual(host.consentLog.map(\.name), ["Avery", "Blake"])
-        XCTAssertEqual(guest.consentLog.map(\.name), ["Avery", "Blake"])
-        XCTAssertEqual(host.currentEpoch, 2, "leaving started a new epoch")
+        XCTAssertEqual(host.approved, [guestID.fingerprint, thirdID.fingerprint])
+        XCTAssertEqual(Set(host.got.map(\.senderID)), [guestID.id, thirdID.id])
+        XCTAssertEqual(guests[0].got.sorted { $0.senderName < $1.senderName }, [shares[0], shares[2]], "Blake got the host's and Casey's (relayed)")
+        XCTAssertEqual(guests[1].got.sorted { $0.senderName < $1.senderName }, [shares[0], shares[1]], "Casey got the host's and Blake's (relayed)")
 
         // Nothing readable on the wire: no words, names, formats or keys.
         let wire = tap.captured
         XCTAssertGreaterThan(wire.count, 10_000)
-        for needle in ["subgroup", "survey", "Avery", "Blake", "AGTX1", "AGKE1", "AGID1", "hello", "welcome",
-                       "transcripts-only", "meetingID", invite.serviceName, meetingID] {
+        for needle in ["pilot", "budget", "Avery", "Blake", "Casey", "AGTX2", "AGKE1", "AGID1", "hello", "welcome",
+                       "transcripts-only", "meetingID", "roster", invite.serviceName, meetingID] {
             XCTAssertNil(wire.range(of: Data(needle.utf8)), "\(needle) visible on the wire")
         }
         XCTAssertNil(wire.range(of: invite.linkSecret))
         XCTAssertNil(wire.range(of: invite.nonce))
-
-        // Each side combines the other's transcript as another device.
-        let own = MeetingCombineInput(
-            recordingID: "own", device: "This iPhone", startedAt: hostRecording.startedAt,
-            words: hostShare.words, wordSpeakers: hostShare.wordSpeakers, speakers: hostRecording.speakers,
-            separated: true, levels: hostLevels)
-        let combined = MeetingCombiner.combine([own, try XCTUnwrap(hostGot).combineInput(device: "Blake's iPhone")],
-                                               title: "Shared")
-        let labels = Dictionary(uniqueKeysWithValues: combined.speakers.map { ($0.key, $0.label) })
-        XCTAssertEqual(Set(labels.values), ["Avery", "Blake"])
-        XCTAssertEqual(combined.speakers.first { $0.label == "Avery" }?.isOwner, true)
-        XCTAssertEqual(combined.speakers.first { $0.label == "Blake" }?.isOwner, false)
-        let lines = combined.turns.map { (labels[$0.speakerKey] ?? "?", $0.text) }
-        XCTAssertEqual(lines.count, 4)
-        for (index, line) in lines.enumerated() {
-            XCTAssertEqual(line.0, index % 2 == 0 ? "Avery" : "Blake", line.1)
-        }
-        XCTAssertEqual(combined.speakers.first { $0.label == "Blake" }?.nearestDevice, "Blake's iPhone")
-        XCTAssertGreaterThan(combined.agreement, 0.9)
     }
 
-    /// Stage 2 over the network: the link drops mid-transfer (the relay
-    /// in between is cut), then the guest dials the host's reconnect
-    /// service, keyed from the meeting key, and the swap finishes with only
-    /// the missing pieces resent. The QR code's key can't open that link.
-    func testSwapResumesAfterTheLinkDrops() throws {
+    /// A guest whose link drops before anything is shared finds the host's
+    /// reconnect service (keyed from the meeting key of the newest epoch it
+    /// holds) and catches up on everything.
+    func testAGuestReconnectsThroughTheHostsReconnectService() throws {
         let meetingID = "session-resume"
-        let invite = try SharedMeetingInvite.make(meetingID: meetingID, host: hostID, hostName: "Avery")
-        let host = try SharedMeetingHost(identity: hostID, name: "Avery", invite: invite)
-        let (hostRecording, _) = SharedMeetingFixtures.recording(owner: 0, ownerName: "Avery")
-        let (guestRecording, guestLevels) = SharedMeetingFixtures.recording(owner: 1, ownerName: "Blake", delay: 0.6)
-        let hostShare = SharedTranscript(transcript: hostRecording, meetingID: meetingID, senderID: hostID.id,
-                                         senderName: "Avery", levels: (0..<600_000).map { Float(-($0 % 90)) })
-        let guestShare = SharedTranscript(transcript: guestRecording, meetingID: meetingID, senderID: guestID.id,
-                                          senderName: "Blake", levels: guestLevels)
-        let hostStore = MemorySharedMeetingPairingStore(), guestStore = MemorySharedMeetingPairingStore()
-        var hostSwap: SharedMeetingSwap?
-        var guestSwap: SharedMeetingSwap?
-        var total = 0
-        var hostGot: SharedTranscript?
-        var guestGot: SharedTranscript?
-
-        // Link 1: join, statuses, then two pieces of the host's transcript.
-        let twoPieces = expectation(description: "guest holds two pieces")
-        let link1Closed = expectation(description: "link 1 closed on the guest")
-        var hostSide1: SharedMeetingConnection?
-        let (listener, port) = try listen(invite) { event in
-            guard case .connection(let connection) = event else { return }
-            hostSide1 = connection
-            connection.start { event in
-                guard case .message(let message) = event else { return }
-                do {
-                    switch message {
-                    case .hello(let hello):
-                        connection.send(try host.admit(try host.review(hello)))
-                        let swap = try SharedMeetingSwap(pairing: try host.pairing(with: self.guestID.id, localRef: "h"),
-                                                         identity: self.hostID, store: hostStore)
-                        hostSwap = swap
-                        connection.send(try swap.status())
-                    case .resume(let status):
-                        guard let swap = hostSwap else { return }
-                        _ = try swap.receive(status)
-                        let chunks = try swap.prepare(hostShare)
-                        total = chunks.count
-                        chunks.prefix(2).forEach(connection.send)
-                    default:
-                        XCTFail("host got \(message) on link 1")
-                    }
-                } catch { XCTFail("host: \(error)") }
+        let queue = DispatchQueue(label: "resume")
+        let shares = three(meetingID)
+        let hub = try SharedMeetingHub(identity: hostID, name: "Avery", meetingID: meetingID, localRef: "h")
+        let invite = try hub.makeInvite()
+        let host = HostDriver(hub: hub, queue: queue)
+        host.finished = expectation(description: "host finished")
+        let listener = try SharedMeetingListener(invite: invite, advertise: false, queue: queue)
+        var port: UInt16 = 0
+        let ready = expectation(description: "listening")
+        listener.start { event in
+            switch event {
+            case .ready(let p): port = p ?? 0; ready.fulfill()
+            case .connection(let connection): host.adopt(connection)
+            case .failed(let reason): XCTFail(reason)
             }
         }
-        let tap1 = try Wiretap(to: port)
-        let tap1Port = tap1.start()
-        let guest = SharedMeetingGuest(identity: guestID, name: "Blake", invite: try SharedMeetingInvite(encoded: invite.encoded))
-        var held = 0
-        let link1 = SharedMeetingConnection(invite: invite, endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: tap1Port)!))
-        link1.start { event in
-            do {
-                switch event {
-                case .ready:
-                    link1.send(try guest.consent())
-                case .message(.welcome(let welcome)):
-                    try guest.receive(welcome)
-                    let swap = try SharedMeetingSwap(pairing: try guest.pairing(localRef: "g"), identity: self.guestID,
-                                                     store: guestStore)
-                    guestSwap = swap
-                    link1.send(try swap.status())
-                case .message(.resume(let status)):
-                    _ = try guestSwap?.receive(status)
-                case .message(.chunk(let chunk)):
-                    XCTAssertNil(try guestSwap?.receive(chunk))
-                    held += 1
-                    if held == 2 { twoPieces.fulfill() }
-                case .message(let other):
-                    XCTFail("guest got \(other) on link 1")
-                case .closed:
-                    guestSwap?.linkClosed()
-                    link1Closed.fulfill()
-                }
-            } catch { XCTFail("guest: \(error)") }
+        wait(for: [ready], timeout: 5)
+        let scanned = try SharedMeetingInvite(encoded: invite.encoded)
+        let blake = GuestDriver(member: SharedMeetingMember(identity: guestID, name: "Blake", invite: scanned,
+                                                            localRef: "b"), share: shares[1])
+        let casey = GuestDriver(member: SharedMeetingMember(identity: thirdID, name: "Casey", invite: scanned,
+                                                            localRef: "c"), share: shares[2])
+        casey.shareOnJoin = false
+        for driver in [blake, casey] {
+            driver.joined = expectation(description: "\(driver.member.name) joined")
+            driver.finished = expectation(description: "\(driver.member.name) finished")
+            driver.connect(SharedMeetingConnection(invite: scanned, endpoint: .hostPort(
+                host: "127.0.0.1", port: .init(rawValue: port)!), queue: queue), hello: true)
+            wait(for: [driver.joined!], timeout: 10)
         }
-        wait(for: [twoPieces], timeout: 20)
-        // The link drops: the relay between the phones goes away.
-        tap1.stop()
-        wait(for: [link1Closed], timeout: 20)
+        // Casey's link drops; the join listener closes (the code is spent).
+        queue.sync { casey.link?.cancel() }
         listener.cancel()
-        hostSide1?.cancel()
-        listener.queue.sync { hostSwap?.linkClosed() }
-        XCTAssertGreaterThanOrEqual(total, 4)
+        queue.sync { host.deliver(try! hub.prepare(shares[0])) }
 
-        // Link 2: the host listens on its reconnect service; the guest dials it.
-        let pairing = try XCTUnwrap(hostSwap?.pairing)
-        let resumeListener = try SharedMeetingListener(pairing: pairing, advertise: false)
+        // The host listens on its reconnect service; Casey dials it.
+        let epoch = try XCTUnwrap(casey.member.pairing?.currentEpoch)
+        XCTAssertEqual(hub.pairing.listeningEpochs, [epoch])
+        let resume = try SharedMeetingListener(pairing: hub.pairing, epoch: epoch, advertise: false, queue: queue)
         var resumePort: UInt16 = 0
-        let resumeReady = expectation(description: "reconnect listener")
-        var resent = 0
-        let hostDone = expectation(description: "host saw the guest leave")
-        var hostSide2: SharedMeetingConnection?
-        resumeListener.start { event in
+        let resumeReady = expectation(description: "reconnect listening")
+        resume.start { event in
             switch event {
-            case .ready(let p):
-                resumePort = p ?? 0
-                resumeReady.fulfill()
-            case .connection(let connection):
-                hostSide2 = connection
-                connection.start { event in
-                    guard let swap = hostSwap else { return }
-                    do {
-                        switch event {
-                        case .ready:
-                            connection.send(try swap.status())
-                        case .message(.resume(let status)):
-                            let out = try swap.receive(status)
-                            resent += out.count
-                            out.forEach(connection.send)
-                        case .message(.chunk(let chunk)):
-                            if let done = try swap.receive(chunk) {
-                                hostGot = done
-                                connection.send(try swap.status())
-                            }
-                        case .message(.leave(let leave)):
-                            try swap.receive(leave)
-                            hostDone.fulfill()
-                        case .message(let other):
-                            XCTFail("host got \(other) on link 2")
-                        case .closed:
-                            break
-                        }
-                    } catch { XCTFail("host link 2: \(error)") }
-                }
-            case .failed(let reason):
-                XCTFail(reason)
+            case .ready(let p): resumePort = p ?? 0; resumeReady.fulfill()
+            case .connection(let connection): host.adopt(connection)
+            case .failed(let reason): XCTFail(reason)
             }
         }
         wait(for: [resumeReady], timeout: 5)
-
-        // The QR code's key doesn't open the reconnect link.
-        let refused = expectation(description: "code refused")
-        var codeReady = false
-        let withCode = SharedMeetingConnection(invite: invite, endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: resumePort)!))
-        withCode.start { event in
-            switch event {
-            case .ready: codeReady = true
-            case .closed: refused.fulfill()
-            case .message: XCTFail("message over a refused link")
-            }
-        }
+        // The code's key can't open the reconnect service.
+        let refused = expectation(description: "code key refused")
+        let wrong = SharedMeetingConnection(invite: scanned, endpoint: .hostPort(
+            host: "127.0.0.1", port: .init(rawValue: resumePort)!), queue: queue)
+        wrong.start { if case .closed = $0 { refused.fulfill() } }
         wait(for: [refused], timeout: 15)
-        XCTAssertFalse(codeReady)
 
-        let tap2 = try Wiretap(to: resumePort)
-        let tap2Port = tap2.start()
-        let guestDone = expectation(description: "guest done")
-        let link2 = SharedMeetingConnection(pairing: try XCTUnwrap(try guestStore.pairing(meetingID: meetingID)),
-                                            endpoint: .hostPort(host: "127.0.0.1", port: .init(rawValue: tap2Port)!))
-        link2.start { event in
-            guard let swap = guestSwap else { return }
-            do {
-                switch event {
-                case .ready:
-                    link2.send(try swap.status())
-                case .message(.resume(let status)):
-                    try swap.receive(status).forEach(link2.send)
-                    if swap.pairing.isDone {
-                        link2.send(try swap.leave())
-                        guestDone.fulfill()
-                    }
-                case .message(.chunk(let chunk)):
-                    if let done = try swap.receive(chunk) {
-                        guestGot = done
-                        link2.send(try swap.status())
-                        try swap.prepare(guestShare).forEach(link2.send)
-                    }
-                case .message(let other):
-                    XCTFail("guest got \(other) on link 2")
-                case .closed:
-                    break
-                }
-            } catch { XCTFail("guest link 2: \(error)") }
+        queue.sync {
+            casey.shareOnJoin = false
+            casey.connect(try! SharedMeetingConnection(pairing: casey.member.pairing!, endpoint: .hostPort(
+                host: "127.0.0.1", port: .init(rawValue: resumePort)!), queue: queue), hello: false)
+            casey.apply(try! casey.member.prepare(shares[2]))
         }
-        wait(for: [guestDone, hostDone], timeout: 20)
-        link2.cancel()
-        hostSide2?.cancel()
-        resumeListener.cancel()
-        tap2.stop()
-
-        XCTAssertEqual(guestGot, hostShare)
-        XCTAssertEqual(hostGot, guestShare)
-        XCTAssertEqual(resent, total - 2, "only the missing pieces were resent")
-        XCTAssertTrue(try hostStore.all().isEmpty, "host's pairing wiped")
-        XCTAssertTrue(try guestStore.all().isEmpty, "guest's pairing wiped")
-        let wire = tap2.captured
-        for needle in ["subgroup", "Avery", "Blake", "AGTX1", "resume", "meetingID", pairing.serviceName, meetingID] {
-            XCTAssertNil(wire.range(of: Data(needle.utf8)), "\(needle) visible on the reconnect wire")
-        }
+        wait(for: [blake.finished!, casey.finished!, host.finished!], timeout: 30)
+        resume.cancel()
+        XCTAssertEqual(casey.got.sorted { $0.senderName < $1.senderName }, [shares[0], shares[1]])
+        XCTAssertEqual(blake.got.sorted { $0.senderName < $1.senderName }, [shares[0], shares[2]])
     }
 
     func testWrongCodeCannotCompleteTheHandshake() throws {

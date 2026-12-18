@@ -50,6 +50,7 @@ struct MeetingsHomeView: View {
                     )
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 4, trailing: 0))
+                        .tutorialAnchor(TutorialAnchorID.meetingsRecord)
                     if sharedMeetingsLab {
                         Button {
                             joiningShared = true
@@ -61,6 +62,7 @@ struct MeetingsHomeView: View {
                         .foregroundStyle(AgendaPalette.accent)
                         .listRowBackground(Color.clear)
                         .accessibilityIdentifier("join-shared-meeting")
+                        .tutorialAnchor(TutorialAnchorID.meetingsJoin)
                     }
                 }
                 Section {
@@ -133,6 +135,7 @@ struct MeetingsHomeView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Done") { dismiss() }
+                        .tutorialAnchor(TutorialAnchorID.meetingsDone)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -161,15 +164,19 @@ struct MeetingsHomeView: View {
                 MeetingSettingsView()
             }
             .sheet(isPresented: $joiningShared) {
-                SharedMeetingJoinSheet { invite, name in
-                    Task { await start(sharedWith: invite, name: name) }
+                SharedMeetingJoinSheet { invite, name, sensitivity in
+                    Task { await start(sharedWith: invite, name: name, sensitivity: sensitivity) }
                 }
             }
             .onAppear {
                 if draft.projectID == nil { draft.projectID = preselectedProjectID }
                 library.link.watch(true)
+                Tutorial.emit("meetingsOpened")
             }
-            .onDisappear { library.link.watch(false) }
+            .onDisappear {
+                library.link.watch(false)
+                Tutorial.emit("meetingsClosed")
+            }
             .task {
                 #if DEBUG
                 await loadDebugFixtures()
@@ -266,7 +273,8 @@ struct MeetingsHomeView: View {
 
     /// Labs: joining another person's shared meeting starts recording here,
     /// in their session, then connects to their phone.
-    private func start(sharedWith invite: SharedMeetingInvite, name: String) async {
+    private func start(sharedWith invite: SharedMeetingInvite, name: String,
+                       sensitivity: SharedMeetingSensitivity? = nil) async {
         guard await MeetingRecorder.requestPermission() else {
             problem = "Agenda needs microphone access. Turn it on in Settings > Agenda > Microphone."
             return
@@ -286,7 +294,7 @@ struct MeetingsHomeView: View {
             live: true,
             joiningSession: invite.meetingID
         )
-        library.shared.join(invite, localMeetingID: meeting.id, name: name)
+        library.shared.join(invite, localMeetingID: meeting.id, name: name, sensitivity: sensitivity)
         recording = RecordingSession(id: meeting.id, url: url, draft: draft)
         draft = MeetingDraft(projectID: preselectedProjectID)
     }
@@ -313,7 +321,14 @@ struct MeetingsHomeView: View {
 }
 
 #if DEBUG
+@MainActor private var meetingsResetThisLaunch = false
+
 extension MeetingsHomeView {
+    static var didResetMeetings: Bool {
+        get { meetingsResetThisLaunch }
+        set { meetingsResetThisLaunch = newValue }
+    }
+
     /// Simulator self-tests: `-AgendaMeetingFixture /path/to/audio`
     /// imports a recording once (as a one-on-one with "Alex", or as Just
     /// me with `-AgendaMeetingFixtureSpeakers 1`);
@@ -346,7 +361,10 @@ extension MeetingsHomeView {
             let days = defaults.integer(forKey: "AgendaMeetingShredDays")
             library.heardShredSetting(.init(enabled: true, daysAfterReview: days), now: .distantPast)
         }
-        if defaults.bool(forKey: "AgendaResetMeetings") {
+        // Once per launch: this runs each time Meetings appears, and coming
+        // back from a meeting mustn't wipe it.
+        if defaults.bool(forKey: "AgendaResetMeetings"), !Self.didResetMeetings {
+            Self.didResetMeetings = true
             for meeting in library.meetings { library.delete(meeting.id) }
         }
         if defaults.bool(forKey: "AgendaMeetingSamples"), library.meetings.isEmpty {
@@ -377,7 +395,8 @@ extension MeetingsHomeView {
             }
             if let code = try? String(contentsOfFile: file, encoding: .utf8),
                let invite = try? SharedMeetingController.read(code: code) {
-                await start(sharedWith: invite, name: defaults.string(forKey: "AgendaSharedJoinName") ?? "Guest")
+                await start(sharedWith: invite, name: defaults.string(forKey: "AgendaSharedJoinName") ?? "Guest",
+                            sensitivity: defaults.bool(forKey: "AgendaSharedJoinSensitive") ? .sensitive : nil)
             }
         }
         if defaults.bool(forKey: "AgendaOpenFirstMeeting"), let first = library.meetings.first {

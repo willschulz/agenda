@@ -14,23 +14,26 @@ import Network
 /// Frames: a 4-byte big-endian length, then one message as JSON.
 @available(macOS 14.0, iOS 17.0, *)
 public enum SharedMeetingLink {
-    public static let pskIdentity = "agenda-meet-1"
+    public static let pskIdentity = "agenda-meet-2"
     public static let maxFrame = 1 << 20
 
     public static func parameters(for invite: SharedMeetingInvite) -> NWParameters {
         parameters(psk: invite.linkKey, identity: pskIdentity)
     }
 
-    /// A reconnect: the same TLS settings, keyed from the meeting key both
-    /// phones already hold, so the QR code (which others may have seen)
-    /// plays no part. The PSK identity, sent in the clear, is the same as a
-    /// join's, so the network can't tell a reconnect from a first join.
-    public static func parameters(for pairing: SharedMeetingPairing) -> NWParameters {
-        parameters(psk: pairing.resumeKey, identity: pskIdentity)
+    /// A reconnect: the same TLS settings, keyed from the meeting key of
+    /// `epoch`, which only members hold, so the QR code (which others may
+    /// have seen) plays no part. The PSK identity, sent in the clear, is
+    /// the same as a join's, so the network can't tell a reconnect from a
+    /// first join.
+    public static func parameters(for pairing: SharedMeetingPairing, epoch: UInt32) throws -> NWParameters {
+        guard let key = pairing.resumeKey(epoch: epoch) else { throw MeetingTrustError.staleEpoch(current: pairing.currentEpoch, offered: epoch) }
+        return parameters(psk: key, identity: pskIdentity)
     }
 
-    public static func endpoint(for pairing: SharedMeetingPairing) -> NWEndpoint {
-        .service(name: pairing.serviceName, type: SharedMeetingInvite.serviceType, domain: "local.", interface: nil)
+    public static func endpoint(for pairing: SharedMeetingPairing, epoch: UInt32) throws -> NWEndpoint {
+        guard let name = pairing.serviceName(epoch: epoch) else { throw MeetingTrustError.staleEpoch(current: pairing.currentEpoch, offered: epoch) }
+        return .service(name: name, type: SharedMeetingInvite.serviceType, domain: "local.", interface: nil)
     }
 
     static func parameters(psk: SymmetricKey, identity pskName: String) -> NWParameters {
@@ -83,12 +86,13 @@ public final class SharedMeetingConnection: @unchecked Sendable {
                                using: SharedMeetingLink.parameters(for: invite)), queue: queue)
     }
 
-    /// Reconnect side (the guest): connects to the host's reconnect
-    /// service for `pairing` (or `endpoint`).
+    /// Reconnect side (a guest): connects to the host's reconnect service
+    /// for the newest epoch it holds (or to `endpoint`).
     public convenience init(pairing: SharedMeetingPairing, endpoint: NWEndpoint? = nil,
-                            queue: DispatchQueue = DispatchQueue(label: "agenda.shared-meeting.link")) {
-        self.init(NWConnection(to: endpoint ?? SharedMeetingLink.endpoint(for: pairing),
-                               using: SharedMeetingLink.parameters(for: pairing)), queue: queue)
+                            queue: DispatchQueue = DispatchQueue(label: "agenda.shared-meeting.link")) throws {
+        let epoch = pairing.currentEpoch
+        self.init(NWConnection(to: try endpoint ?? SharedMeetingLink.endpoint(for: pairing, epoch: epoch),
+                               using: try SharedMeetingLink.parameters(for: pairing, epoch: epoch)), queue: queue)
     }
 
     /// Starts the connection; `handler` runs on `queue`.
@@ -129,16 +133,19 @@ public final class SharedMeetingConnection: @unchecked Sendable {
         connection.cancel()
     }
 
-    /// Sends one last message (a leave), then closes the link once it has
-    /// gone out. Cancelling straight after `send` can drop the message.
-    public func sendThenClose(_ message: SharedMeetingMessage) {
+    /// Sends one last message (a depart, say), then ends the stream, so the
+    /// other side reads the message and then sees the link close. Cancelling
+    /// as soon as the frame is handed to the network stack can drop it
+    /// (seen with three phones: a guest's final `done` never arrived), so
+    /// the cancel here is only a fallback, a few seconds later.
+    public func sendThenClose(_ message: SharedMeetingMessage, grace: TimeInterval = 5) {
         guard let body = try? SharedMeetingChannelCoding.encoder.encode(message), body.count <= SharedMeetingLink.maxFrame
         else { return cancel() }
         var frame = MeetingTrust.uint32(UInt32(body.count))
         frame.append(body)
-        // Holds the link until the message is out, then closes it.
-        connection.send(content: frame, completion: .contentProcessed { _ in
-            self.connection.cancel()
+        connection.send(content: frame, contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { [connection, queue] _ in
+            queue.asyncAfter(deadline: .now() + grace) { connection.cancel() }
         })
     }
 
@@ -192,14 +199,16 @@ public final class SharedMeetingListener: @unchecked Sendable {
         }
     }
 
-    /// The host's reconnect listener for `pairing`: its own Bonjour name
-    /// and key, both derived from the meeting key.
-    public init(pairing: SharedMeetingPairing, advertise: Bool = true,
+    /// The host's reconnect listener for `pairing` at `epoch`: its own
+    /// Bonjour name and key, both derived from that epoch's meeting key.
+    /// The host runs one per epoch some member may still be on
+    /// (`SharedMeetingPairing.listeningEpochs`).
+    public init(pairing: SharedMeetingPairing, epoch: UInt32, advertise: Bool = true,
                 queue: DispatchQueue = DispatchQueue(label: "agenda.shared-meeting.listener")) throws {
         self.queue = queue
-        listener = try NWListener(using: SharedMeetingLink.parameters(for: pairing))
-        if advertise {
-            listener.service = NWListener.Service(name: pairing.serviceName, type: SharedMeetingInvite.serviceType)
+        listener = try NWListener(using: try SharedMeetingLink.parameters(for: pairing, epoch: epoch))
+        if advertise, let name = pairing.serviceName(epoch: epoch) {
+            listener.service = NWListener.Service(name: name, type: SharedMeetingInvite.serviceType)
         }
     }
 

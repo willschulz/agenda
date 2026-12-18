@@ -91,9 +91,15 @@ public enum MeetingTrust {
         case transcriptChunk = "transcript-chunk"
         /// A participant leaves a shared meeting.
         case leave
-        /// A participant's swap status when two phones reconnect (what of
-        /// the other's transcript it already holds).
+        /// A participant's swap status when phones reconnect (what of the
+        /// others' transcripts it already holds).
         case resume
+        /// The host's signed list of who is in a shared meeting (stage 3).
+        case roster
+        /// Someone's part in a shared meeting ends (stage 3).
+        case depart
+        /// A member has no transcript to send (stage 3).
+        case empty
     }
 
     /// `context`, the purpose and each field, every one prefixed with its

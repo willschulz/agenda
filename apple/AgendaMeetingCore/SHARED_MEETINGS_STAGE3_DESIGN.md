@@ -1,9 +1,10 @@
 # Shared meetings stage 3: three or more people, and Macs (design)
 
-Status: **design, not built.** Agenda todo 2765 (more than two people) and
-Agenda todo 2763 (Mac recordings in shared meetings). Nothing here is in
-the app yet. What is built is described in `SHARED_MEETINGS.md` (stages 0
-to 2) and `docs/features/shared_meetings.md`.
+Status: **steps 1 to 5 built (iPhones, up to six people); steps 5b to 10
+are design.** Agenda todo 2765 (more than two people) and Agenda todo 2763
+(Mac recordings in shared meetings). What is built is described in
+`SHARED_MEETINGS.md` (stages 0 to 3) and `docs/features/shared_meetings.md`;
+"As built" below lists where it differs from this design.
 
 Why a separate file: `SHARED_MEETINGS.md` describes formats that ship and
 that agents must not break. Mixing a proposal into it would make it hard to
@@ -15,6 +16,36 @@ The maintainer's answers to questions T1 to T6 (December 2026) are
 folded in below and listed under "Decisions" at the end. Two differ from
 the first draft: a late joiner gets the whole meeting by default **[T2]**,
 and the invitation code may also travel by AirDrop **[T5]**.
+
+## As built: steps 1 to 5 (Agenda todo 2765)
+
+Steps 1–5 of the plan (section N) are built: D1 and D2 on the iPhone, the
+stage 3 core, and the N-person iPhone UI with its Learn Agenda chapter.
+The formats as built are in `SHARED_MEETINGS.md` ("Stage 3"). Where the
+build differs from this design:
+
+- **Step 4 (coordinator refactor) replaced.** Instead of moving the
+  two-person controller into a `SharedMeetingCoordinator`, the protocol is
+  two platform-neutral state machines in core, `SharedMeetingHub` and
+  `SharedMeetingMember`, which the Mac can drive as it is (step 7). The
+  iPhone controller keeps only links, files and screen state.
+- **Step 5b (AirDrop codes) not built.** The invite carries the arrival
+  (`a`) and the roster records it, so 5b adds only the share sheet, the
+  file type and "joined by AirDrop" on the approval.
+- **Invite field `a`, not `h`,** for how a code is delivered: `h` was
+  already the host card.
+- **No reseal on rekey.** Members accept chunks under any epoch they hold
+  a key for, from anyone on the current roster.
+- **Stage 2 records are dropped, not finished,** at the update (section M
+  said "finish under the stage 2 code or expire"): stage 2 code is gone,
+  and a pairing-1 record fails to decode and is deleted. Both people are
+  on Labs builds, so a swap still waiting at the update is lost; their own
+  recordings stay.
+- **Sensitivity to the Mac (step 8), the minimal part built:** copies and
+  the own recording carry `sharedSensitivity`, and filing marks the Mac
+  meeting sensitive. Locking the mark and the live-session record are
+  still step 8.
+- **D3 (step 6) not built,** as planned.
 
 ## In plain words
 
