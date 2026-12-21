@@ -947,7 +947,7 @@
           "id": "list",
           "anchor": "#planner .planner-list",
           "title": "Planned for the day",
-          "body": "The todo now shows under its day, and its card shows the day too. Tick it off here or on its card and the circle fills. The <b>×</b> takes it off the day.",
+          "body": "The todo now shows under its day, and its card shows the day too. Tick it off here or on its card and the circle fills. Hover it for the <b>×</b> that takes it off the day.",
           "padding": 6
         }
       ]

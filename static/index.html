@@ -9763,8 +9763,21 @@ function openDayMenu(anchor, todoId) {
   }
   menu.replaceChildren(...children);
   menu.classList.remove('hidden');
+  _dayMenuAnchor = anchor;
+  placeDayMenu();
+  menu.querySelector('button')?.focus({ preventScroll: true });
+}
 
-  const r = anchor.getBoundingClientRect();
+// The menu follows its calendar button when the page scrolls (the tutorial
+// scrolls its target into view, and so does a trackpad's momentum), and
+// closes once the button is gone or off screen.
+let _dayMenuAnchor = null;
+
+function placeDayMenu() {
+  const menu = document.getElementById('day-menu');
+  if (!menu || menu.classList.contains('hidden') || !_dayMenuAnchor) return;
+  const r = _dayMenuAnchor.getBoundingClientRect();
+  if (!_dayMenuAnchor.isConnected || r.bottom < 0 || r.top > window.innerHeight) { closeDayMenu(); return; }
   const mw = menu.offsetWidth;
   const mh = menu.offsetHeight;
   const left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8));
@@ -9772,7 +9785,6 @@ function openDayMenu(anchor, todoId) {
   if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
-  menu.querySelector('button')?.focus();
 }
 
 document.addEventListener('click', event => {
@@ -9784,7 +9796,7 @@ document.addEventListener('click', event => {
 document.addEventListener('keydown', event => { if (event.key === 'Escape') closeDayMenu(); });
 window.addEventListener('resize', closeDayMenu);
 window.addEventListener('scroll', event => {
-  if (!document.getElementById('day-menu')?.contains(event.target)) closeDayMenu();
+  if (!document.getElementById('day-menu')?.contains(event.target)) placeDayMenu();
 }, true);
 
 // Dragging a todo by its circle onto a day (initSortable calls these).
