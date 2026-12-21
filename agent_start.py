@@ -30,6 +30,9 @@ MODES = ("plan", "go")
 MAX_INSTRUCTIONS = 3000
 """Keeps the whole prompt inside the 5,000 characters a claude-cli:// link allows."""
 MAX_TITLE = 300
+MAX_FOLDER = 800
+"""The folder is part of the prompt too: with the longest instructions and
+title, a folder this long still leaves the prompt under 5,000 characters."""
 
 
 @dataclass(frozen=True)
@@ -129,7 +132,7 @@ def folder_choices(todo: dict[str, Any], project: dict[str, Any]) -> list[str]:
     found: list[str] = []
     for raw in [*(todo.get("paths") or []), project.get("git_repo"), *(project.get("paths") or [])]:
         folder = resolve_folder(raw)
-        if folder and str(folder) not in found:
+        if folder and len(str(folder)) <= MAX_FOLDER and str(folder) not in found:
             found.append(str(folder))
     return found
 

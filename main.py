@@ -986,6 +986,44 @@ async def _board_version_header(request: Request, call_next):
     return response
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _host_name(netloc: str) -> str:
+    """The host part of a Host header or an origin's netloc, lower-cased."""
+    netloc = netloc.strip().lower()
+    if netloc.startswith("["):
+        return netloc[: netloc.find("]") + 1] if "]" in netloc else netloc
+    return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
+
+
+def request_refusal(method: str, host: Optional[str], origin: Optional[str]) -> Optional[str]:
+    """Why a request must be refused because it may come from another website,
+    or None. Agenda listens only on this Mac, so a browser request is ours only
+    when it names this Mac (a page on another site that points its own domain
+    at 127.0.0.1, "DNS rebinding", names that domain) and, for a change, when
+    it comes from Agenda's own page. Requests without these headers come from
+    programs on this Mac (the app, the MCP server, scripts) and are allowed."""
+    if host is not None and _host_name(host) not in LOCAL_HOSTS:
+        return "Agenda answers only requests addressed to this Mac (127.0.0.1 or localhost)."
+    if method.upper() not in SAFE_METHODS and origin is not None:
+        own = {f"http://{host.strip().lower()}"} if host else set()
+        if origin.strip().lower() not in own:
+            return "Agenda accepts changes only from its own page."
+    return None
+
+
+@app.middleware("http")
+async def _refuse_other_sites(request: Request, call_next):
+    """Refuse requests another website makes through the visitor's browser
+    (see request_refusal). Added last, so it runs before every other check."""
+    reason = request_refusal(request.method, request.headers.get("host"), request.headers.get("origin"))
+    if reason:
+        return JSONResponse(status_code=403, content={"detail": reason})
+    return await call_next(request)
+
+
 # ---------------------------------------------------------------------------
 # Static / PWA routes
 # ---------------------------------------------------------------------------
@@ -4284,6 +4322,9 @@ def _agent_start_prompt(todo_id: int, payload: AgentStart) -> tuple[str, Optiona
         found = agent_start.resolve_folder(payload.folder)
         if found is None:
             raise HTTPException(400, "That folder doesn't exist on this Mac. Use a full path, such as ~/Projects/example.")
+        if len(str(found)) > agent_start.MAX_FOLDER:
+            raise HTTPException(400, f"That folder's path is longer than {agent_start.MAX_FOLDER} characters. "
+                                     "Choose a folder with a shorter path.")
         folder = str(found)
     prompt = agent_start.build_prompt(
         todo, project, folder=folder, mode=payload.mode, instructions=payload.instructions,

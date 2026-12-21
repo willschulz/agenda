@@ -2,6 +2,10 @@
 
 Agenda serves its API at `http://127.0.0.1:8552` while the app is running.
 Use an eight-second timeout for reads so a closed app fails quickly.
+Address it as `127.0.0.1` or `localhost`: requests naming any other host are
+refused (403), and so are changes sent with an `Origin` header other than
+Agenda's own page, so other websites can't use the API through a browser.
+Scripts and agents send no `Origin` header and are unaffected.
 
 | Method | Path | Purpose |
 |---|---|---|

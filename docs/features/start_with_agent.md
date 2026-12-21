@@ -64,7 +64,9 @@ as it was. Folders and notes you saved stay.
   shows a plain terminal symbol, and so does the single button shown when no
   agent is installed, where the form only offers **Copy prompt**.
 - **Invariants:** the server writes the message and the link, accepts only
-  agents in `AGENTS` and folders that exist, and runs macOS `open` with an
+  agents in `AGENTS` and folders that exist (with paths up to
+  `MAX_FOLDER` characters, so the longest prompt fits a `claude-cli://`
+  link), and runs macOS `open` with an
   argument list, never a shell. Agenda never sends the message and never
   marks the todo running: the agent does that when it begins.
 - **Off test:** `test_start_with_agent_off_unchanged` in

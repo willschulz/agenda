@@ -187,16 +187,14 @@ class AgentStartTests(unittest.TestCase):
             self.refused(404, lambda: run(main.agent_start_icon("codex")))  # not installed
             self.refused(404, lambda: run(main.agent_start_icon("../x")))
 
-    def test_other_websites_cannot_start_an_agent(self):
-        """A page elsewhere can only send a form or plain text without the
-        browser asking first, and Agenda must not read those as a request."""
-        async def post(content_type):
+    def post_raw(self, headers, body=b'{"agent": "codex"}'):
+        """A request as a browser sends it, through every middleware."""
+        async def post():
             sent = []
-            body = b'{"agent": "codex"}'
             scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
                      "path": f"/api/todos/{self.todo['id']}/agent-start", "raw_path": b"", "query_string": b"",
-                     "root_path": "", "scheme": "http", "server": ("127.0.0.1", 80), "client": ("127.0.0.1", 1),
-                     "headers": [(b"origin", b"https://example.com")] + ([(b"content-type", content_type)] if content_type else [])}
+                     "root_path": "", "scheme": "http", "server": ("127.0.0.1", 8552), "client": ("127.0.0.1", 1),
+                     "headers": [(k.encode(), v.encode()) for k, v in headers.items()]}
 
             async def receive():
                 return {"type": "http.request", "body": body, "more_body": False}
@@ -205,13 +203,48 @@ class AgentStartTests(unittest.TestCase):
                 sent.append(message)
             await main.app(scope, receive, send)
             return sent[0]["status"], dict(sent[0]["headers"])
-        for content_type in (b"text/plain", b"application/x-www-form-urlencoded", None):
-            status, headers = run(post(content_type))
-            self.assertEqual(status, 422, content_type)
-            self.assertNotIn(b"access-control-allow-origin", headers)
-        self.opened.assert_not_called()
-        self.assertEqual(run(post(b"application/json"))[0], 200)  # the request itself is otherwise valid
+        return run(post())
 
+    def test_other_websites_cannot_start_an_agent(self):
+        """A page elsewhere is refused whatever it sends, before FastAPI reads
+        the body, so this doesn't depend on FastAPI's own content-type rules."""
+        own = {"host": "127.0.0.1:8552"}
+        for headers in ({**own, "origin": "https://example.com", "content-type": "text/plain"},
+                        {**own, "origin": "https://example.com", "content-type": "application/x-www-form-urlencoded"},
+                        {**own, "origin": "https://example.com", "content-type": "application/json"},
+                        {**own, "origin": "http://127.0.0.1:3000", "content-type": "application/json"},
+                        {**own, "origin": "null", "content-type": "application/json"},
+                        {"host": "rebound.example:8552", "origin": "http://rebound.example:8552",
+                         "content-type": "application/json"}):
+            status, response = self.post_raw(headers)
+            self.assertEqual(status, 403, headers)
+            self.assertNotIn(b"access-control-allow-origin", response)
+        self.opened.assert_not_called()
+        # Agenda's own page, and programs on this Mac (no Origin), still work.
+        self.assertEqual(self.post_raw({**own, "origin": "http://127.0.0.1:8552",
+                                        "content-type": "application/json"})[0], 200)
+        self.assertEqual(self.post_raw({**own, "content-type": "application/json"})[0], 200)
+
+    def test_long_folders_keep_the_link_short(self):
+        deep = self.dir
+        while len(str(deep)) <= agent_start.MAX_FOLDER:
+            deep = deep / ("d" * 100)
+        deep.mkdir(parents=True)
+        self.refused(400, lambda: self.prompt(folder=str(deep)))
+        self.refused(400, lambda: self.start(agent="claude_terminal", folder=str(deep)))
+        self.opened.assert_not_called()
+        self.assertNotIn(str(deep), agent_start.folder_choices({"paths": [str(deep)]}, {}))
+        longest_ok = self.dir
+        while len(str(longest_ok)) < agent_start.MAX_FOLDER:
+            room = agent_start.MAX_FOLDER - len(str(longest_ok)) - 1
+            longest_ok = longest_ok / ("f" * min(100, room)) if room > 0 else longest_ok
+            if room <= 0:
+                break
+        longest_ok.mkdir(parents=True)
+        self.assertEqual(len(str(longest_ok)), agent_start.MAX_FOLDER)
+        todo = self.add("word " * 400)
+        text = self.prompt(todo, folder=str(longest_ok), mode="go", instructions="x" * agent_start.MAX_INSTRUCTIONS)
+        self.assertLessEqual(len(text), 5000)
 
 if __name__ == "__main__":
     unittest.main()
