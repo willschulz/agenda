@@ -21,6 +21,7 @@ import re
 import shlex
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -245,8 +246,12 @@ def _project_to_dict(row) -> dict[str, Any]:
     return d
 
 
-def _todo_to_dict(row) -> dict[str, Any]:
+def _todo_to_dict(row, calendar: Optional[bool] = None) -> dict[str, Any]:
     d = dict(row)
+    # scheduled_date belongs to the Labs calendar switch: while it's off the
+    # key is absent, as before the feature (the stored day is kept).
+    if not (_calendar_on() if calendar is None else calendar):
+        d.pop("scheduled_date", None)
     d["is_blocker"] = bool(d["is_blocker"])
     d["for_later"] = bool(d["for_later"])
     # One-release compatibility mirror for older app clients.
@@ -711,6 +716,31 @@ def _clean_brief(v):
     return v
 
 
+def _clean_scheduled_date(v):
+    """A real calendar day as "YYYY-MM-DD", or None."""
+    if v is None:
+        return None
+    v = str(v).strip()
+    try:
+        if len(v) != 10 or datetime.strptime(v, "%Y-%m-%d").strftime("%Y-%m-%d") != v:
+            raise ValueError
+    except ValueError:
+        raise ValueError("scheduled_date must be a date like 2026-12-31") from None
+    return v
+
+
+def _calendar_on(conn=None) -> bool:
+    """The Labs calendar switch (features.py, docs/features/calendar.md).
+    Off for a database without switches yet (feature_flags missing)."""
+    try:
+        return features.effective_value(conn or db.get_conn(), "calendar") is True
+    except sqlite3.OperationalError:
+        return False
+
+
+CALENDAR_OFF_DETAIL = "Turn on Calendar in Settings (under Labs) to plan todos for a day."
+
+
 class TodoCreate(BaseModel):
     project_id: int
     text: str = Field(..., min_length=1)
@@ -734,7 +764,14 @@ class TodoCreate(BaseModel):
     paths: list[str] = Field(default_factory=list)
     effort: Optional[int] = None
     deadline: Optional[str] = None  # ISO date "YYYY-MM-DD"
+    # The day the todo is planned for, "YYYY-MM-DD" (Labs: calendar switch).
+    scheduled_date: Optional[str] = None
     raw_input: Optional[str] = None  # if provided and long, triggers LLM title generation
+
+    @field_validator("scheduled_date")
+    @classmethod
+    def _check_scheduled_date(cls, v):
+        return _clean_scheduled_date(v)
 
     @field_validator("effort")
     @classmethod
@@ -782,6 +819,9 @@ class TodoUpdate(BaseModel):
     effort_set: bool = False   # True means write effort (including null to clear)
     deadline: Optional[str] = None  # ISO date "YYYY-MM-DD"
     deadline_set: bool = False      # True means write deadline (including null to clear)
+    # The day the todo is planned for (Labs: calendar switch).
+    scheduled_date: Optional[str] = None
+    scheduled_date_set: bool = False  # True means write scheduled_date (including null to clear)
     title_status: Optional[str] = None       # internal: ''|'pending'|'generated'|'failed'
     suggestions_json: Optional[str] = None   # JSON-encoded list[str]; pass '[]' to clear
     suggestions_status: Optional[str] = None  # internal: ''|'pending'|'generated'|'failed'
@@ -792,6 +832,11 @@ class TodoUpdate(BaseModel):
         if v is not None and v not in (1, 2, 3, 5, 8, 13):
             raise ValueError("effort must be one of 1, 2, 3, 5, 8, 13")
         return v
+
+    @field_validator("scheduled_date")
+    @classmethod
+    def _check_scheduled_date(cls, v):
+        return _clean_scheduled_date(v)
 
     @field_validator("owner")
     @classmethod
@@ -1098,8 +1143,9 @@ async def list_projects(
     ).fetchall()
 
     todos_by_project: dict[int, list[dict]] = {}
+    calendar = _calendar_on(conn)
     for r in todo_rows:
-        todo = _todo_to_dict(r)
+        todo = _todo_to_dict(r, calendar)
         if todo_notes == "summary":
             _summarize_todo_notes(todo)
         todos_by_project.setdefault(r["project_id"], []).append(todo)
@@ -1647,7 +1693,8 @@ def _project_with_todos(project_id: int) -> dict[str, Any]:
         "ORDER BY for_later, (parent_id IS NOT NULL), display_order, id",
         (project_id,),
     ).fetchall()
-    proj["todos"] = [_todo_to_dict(t) for t in todos]
+    calendar = _calendar_on(conn)
+    proj["todos"] = [_todo_to_dict(t, calendar) for t in todos]
     todos_by_project = {project_id: proj["todos"]}
     proj["deadline"] = _compute_project_deadlines(todos_by_project).get(project_id)
     return proj
@@ -1663,6 +1710,8 @@ async def create_todo(payload: TodoCreate):
     proj = conn.execute("SELECT id FROM projects WHERE id = ?", (payload.project_id,)).fetchone()
     if proj is None:
         raise HTTPException(status_code=404, detail="project not found")
+    if payload.scheduled_date is not None and not _calendar_on(conn):
+        raise HTTPException(status_code=409, detail=CALENDAR_OFF_DETAIL)
     # Children inherit Later placement from their root ancestor.
     effective_for_later = payload.for_later
     if payload.parent_id is not None:
@@ -1706,8 +1755,9 @@ async def create_todo(payload: TodoCreate):
             "INSERT INTO todos "
             "(project_id, parent_id, text, is_blocker, for_later, in_progress, flagged, running, awaiting_review, display_order, "
             " completed, completed_at, notes, paths_json, title_status, suggestions_json, "
-            " suggestions_status, deadline, created_at, updated_at, stable_uuid, owner, brief) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?)",
+            " suggestions_status, deadline, created_at, updated_at, stable_uuid, owner, brief, "
+            " scheduled_date) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 payload.project_id,
                 payload.parent_id,
@@ -1729,6 +1779,7 @@ async def create_todo(payload: TodoCreate):
                 str(uuid.uuid4()),
                 payload.owner or "",
                 payload.brief or "",
+                payload.scheduled_date,
             ),
         )
         tid = cur.lastrowid
@@ -1752,6 +1803,9 @@ async def update_todo(todo_id: int, payload: TodoUpdate):
     row = conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="todo not found")
+    # Planning a day needs the calendar switch on; clearing one always works.
+    if payload.scheduled_date_set and payload.scheduled_date is not None and not _calendar_on(conn):
+        raise HTTPException(status_code=409, detail=CALENDAR_OFF_DETAIL)
     # Moving a todo into or out of Later changes the card's layout, so it
     # counts as structural: a phone reorder planned before the move then
     # conflicts instead of writing back the todo's old Later state.
@@ -1852,6 +1906,9 @@ async def update_todo(todo_id: int, payload: TodoUpdate):
     if payload.deadline_set:
         fields.append("deadline = ?")
         values.append(payload.deadline)
+    if payload.scheduled_date_set:
+        fields.append("scheduled_date = ?")
+        values.append(payload.scheduled_date)
     if payload.title_status is not None:
         fields.append("title_status = ?")
         values.append(payload.title_status)
@@ -2329,8 +2386,9 @@ async def search_todos(
     ).fetchall()
     todos_by_id: dict[int, dict] = {}
     todos_by_project: dict[int, list[dict]] = {}
+    calendar = _calendar_on(conn)
     for r in all_rows:
-        t = _todo_to_dict(r)
+        t = _todo_to_dict(r, calendar)
         todos_by_id[t["id"]] = t
         todos_by_project.setdefault(t["project_id"], []).append(t)
 

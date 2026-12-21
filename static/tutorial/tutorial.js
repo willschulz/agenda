@@ -425,7 +425,7 @@
   // step asks you to pick next.
   const OPEN_UI = ['#status-picker.visible', '.effort-picker', '#pulse-popover:not(.hidden)',
     '#activity-popover:not(.hidden)', '#accomplishment-popover:not(.hidden)',
-    '#settings-pane:not(.hidden)', '#search-pane:not(.hidden)'];
+    '#settings-pane:not(.hidden)', '#search-pane:not(.hidden)', '#day-menu:not(.hidden)'];
   function openUiRects() {
     const out = [];
     for (const sel of OPEN_UI) {

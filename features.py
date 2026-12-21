@@ -105,6 +105,19 @@ FEATURES: tuple[Feature, ...] = (
         contributors=("willschulz", "pjesscarter"),
         tutorial="web:custom-style",
     ),
+    Feature(
+        key="calendar",
+        label="Calendar",
+        summary="A month calendar above the board, with a big circle for each day's points. "
+                "Plan todos for a day with a calendar button, or drag them onto a day.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="calendar.md",
+        contributors=("danny-daneri",),
+        tutorial="web:calendar",
+    ),
 )
 
 

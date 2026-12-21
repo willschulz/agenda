@@ -3198,6 +3198,234 @@
   .rows-btn.small { padding: 4px 10px; font-size: 12px; }
 
   /* The miniature board */
+  /* ---- Calendar (Labs switch "calendar", docs/features/calendar.md) ----
+     A month calendar, the selected day's points ring and the todos planned
+     for that day, above the board. Hidden, with the header dots back, when off. */
+  #planner {
+    display: grid;
+    grid-template-columns: minmax(250px, 300px) 210px minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+    margin: 0 28px 30px;
+    padding: 20px 24px 22px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-card);
+  }
+  #planner[hidden] { display: none; }
+  @media (max-width: 960px) {
+    #planner { grid-template-columns: minmax(250px, 300px) minmax(0, 1fr); gap: 24px 28px; }
+    #planner .planner-list { grid-column: 1 / -1; }
+  }
+  @media (max-width: 640px) {
+    #planner { grid-template-columns: minmax(0, 1fr); margin: 0 16px 24px; padding: 16px; gap: 22px; }
+  }
+  .cal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .cal-title { font-family: var(--serif); font-size: 17px; font-weight: 600; letter-spacing: -0.005em; }
+  .cal-nav-group { display: flex; align-items: center; gap: 2px; }
+  .cal-nav, .cal-today-btn {
+    height: 26px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; color: var(--text-muted);
+    border: 1px solid transparent; border-radius: 6px;
+    font: inherit; font-size: 12px; cursor: pointer;
+    transition: background .15s, color .15s;
+  }
+  .cal-nav { width: 26px; }
+  .cal-today-btn { padding: 0 9px; border-color: var(--border); margin: 0 2px; }
+  .cal-nav:hover, .cal-today-btn:hover { background: var(--bg-hover); color: var(--text); }
+  .cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
+  .cal-weekdays div {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .06em;
+    color: var(--text-faint); text-align: center; padding-bottom: 4px;
+  }
+  .cal-day {
+    position: relative;
+    height: 36px;
+    border: none;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    cursor: pointer;
+    /* Green tint: what was finished that day, saturating at the daily goal. */
+    background: color-mix(in srgb, var(--green) calc(var(--day-intensity, 0) * 32%), transparent);
+    transition: background .15s, box-shadow .15s;
+  }
+  .cal-day:hover { background: color-mix(in srgb, var(--green) calc(var(--day-intensity, 0) * 32%), var(--bg-hover)); }
+  .cal-day:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+  .cal-day.cal-outside .cal-num,
+  .cal-day.cal-offday .cal-num { color: var(--text-faint); }
+  .cal-day.cal-goal-met .cal-num { font-weight: 700; }
+  .cal-day.cal-today .cal-num { color: var(--accent); font-weight: 700; }
+  .cal-day.cal-selected { box-shadow: inset 0 0 0 2px var(--text); }
+  .cal-marker {
+    position: absolute; left: 50%; bottom: 5px; transform: translateX(-50%);
+    width: 14px; height: 3px; border-radius: 2px; background: var(--accent);
+  }
+  .cal-marker.overdue  { background: var(--blocker-bar); }
+  .cal-marker.all-done { background: var(--green); }
+  .cal-day.drop-hover,
+  .planner-list.drop-hover {
+    box-shadow: inset 0 0 0 2px var(--accent);
+    background: var(--accent-soft);
+  }
+  #planner.drag-armed .cal-grid { outline: 1px dashed var(--border); outline-offset: 3px; border-radius: 8px; }
+  .planner-ring { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 2px; }
+  .ring-day {
+    font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
+    color: var(--text-faint);
+  }
+  .ring-wrap { position: relative; width: 184px; height: 184px; }
+  .ring-wrap svg { width: 100%; height: 100%; transform: rotate(-90deg); display: block; }
+  .ring-track   { stroke: var(--border-soft); }
+  .ring-planned { stroke: color-mix(in srgb, var(--green) 32%, var(--border-soft)); }
+  .ring-done    { stroke: var(--green); }
+  .ring-center {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .ring-num {
+    font-family: var(--serif); font-size: 46px; font-weight: 600; line-height: 1;
+    letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+  }
+  .ring-goal { font-size: 13px; color: var(--text-muted); margin-top: 5px; }
+  .ring-met {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase;
+    color: var(--green); margin-top: 4px;
+  }
+  .ring-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; font-size: 12px; color: var(--text-muted); }
+  .ring-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .ring-legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .ring-legend .lg-done i    { background: var(--green); }
+  .ring-legend .lg-planned i { background: color-mix(in srgb, var(--green) 32%, var(--border-soft)); }
+  .planner-list {
+    min-width: 0;
+    border-radius: 10px;
+    padding: 4px 8px 6px;
+    margin: -4px -8px -6px;
+    transition: background .15s, box-shadow .15s;
+  }
+  .pl-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+  .pl-title { font-family: var(--serif); font-size: 17px; font-weight: 600; letter-spacing: -0.005em; }
+  .pl-rel { font-size: 12px; color: var(--text-faint); }
+  .pl-dayoff {
+    margin-left: auto; padding: 0;
+    background: none; border: none;
+    font: inherit; font-size: 12px; color: var(--text-faint); cursor: pointer;
+  }
+  .pl-dayoff:hover { color: var(--text); text-decoration: underline; text-decoration-style: dotted; }
+  .pl-section {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase;
+    color: var(--text-faint); margin: 14px 0 2px;
+  }
+  .pl-tasks { list-style: none; margin: 0; padding: 0; }
+  .planner-task {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto 20px;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .planner-task:last-child { border-bottom: none; }
+  .planner-task-main { min-width: 0; }
+  .planner-task-text {
+    display: block; max-width: 100%;
+    padding: 0; background: none; border: none;
+    font: inherit; font-size: 14px; color: var(--text); text-align: left;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  }
+  .planner-task-text:hover { text-decoration: underline; text-decoration-color: var(--text-faint); }
+  .planner-task-project {
+    font-size: 12px; color: var(--text-faint);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .planner-task-project .pt-flag-ip      { color: var(--inprogress-color); }
+  .planner-task-project .pt-flag-overdue { color: var(--blocker-bar); }
+  .planner-task.done .planner-task-text { color: var(--text-faint); text-decoration: line-through; }
+  .planner-task-pts {
+    font-size: 11px; font-weight: 600; color: var(--text-faint);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .planner-task-remove {
+    width: 20px; height: 20px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: none; border: none; border-radius: 4px;
+    color: var(--text-faint); font-size: 15px; line-height: 1; cursor: pointer;
+    opacity: 0; transition: opacity .15s;
+  }
+  .planner-task:hover .planner-task-remove,
+  .planner-task:focus-within .planner-task-remove { opacity: 1; }
+  .planner-task-remove:hover { background: var(--bg-hover); color: var(--text); }
+  .planner-check {
+    appearance: none; -webkit-appearance: none;
+    width: 16px; height: 16px; margin: 0;
+    border: 1.5px solid var(--text-faint); border-radius: 50%;
+    background: transparent; cursor: pointer; position: relative;
+    transition: background .15s, border-color .15s;
+  }
+  .planner-check:hover { border-color: var(--green); background: color-mix(in srgb, var(--green) 15%, transparent); }
+  .planner-check:checked { background: var(--green); border-color: var(--green); }
+  .planner-check:checked::after {
+    content: ''; position: absolute; left: 4.2px; top: 1.2px;
+    width: 4px; height: 8px;
+    border: solid var(--bg-elevated); border-width: 0 1.8px 1.8px 0;
+    transform: rotate(45deg);
+  }
+  .planner-task.also .planner-task-text { cursor: default; color: var(--text-muted); }
+  .planner-task.also .planner-task-text:hover { text-decoration: none; }
+  .pl-also-check { color: var(--green); display: inline-flex; }
+  .pl-empty { font-size: 13px; color: var(--text-muted); padding: 10px 0 4px; line-height: 1.5; }
+  /* The day button on each todo: hover-only until a day is set. */
+  .todo-day-btn {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 2px 3px;
+    background: transparent; border: none; border-radius: 4px;
+    color: var(--text-faint);
+    font: inherit; font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity .15s, color .15s;
+  }
+  .todo-day-btn svg { width: 13px; height: 13px; flex-shrink: 0; }
+  .todo-day-btn:hover { color: var(--text); background: var(--bg-hover); }
+  .todo:hover .todo-day-btn,
+  .todo:focus-within .todo-day-btn,
+  .todo.tut-reveal .todo-day-btn,
+  .todo-day-btn.is-set { opacity: 1; }
+  .todo-day-btn.is-set { color: var(--accent); }
+  .todo-day-btn.is-set.overdue { color: var(--blocker-bar); }
+  .todo.completed .todo-day-btn.is-set { color: var(--text-faint); }
+  .day-menu {
+    position: fixed; z-index: 95;
+    min-width: 200px; padding: 5px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: var(--shadow-card);
+  }
+  .day-menu.hidden { display: none; }
+  .day-menu button {
+    display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 6px 9px;
+    background: none; border: none; border-radius: 6px;
+    font: inherit; font-size: 13px; color: var(--text); text-align: left; cursor: pointer;
+  }
+  .day-menu button:hover, .day-menu button:focus-visible { background: var(--bg-hover); outline: none; }
+  .day-menu .dm-hint { font-size: 11.5px; color: var(--text-faint); }
+  .day-menu .dm-current .dm-hint { color: var(--green); font-weight: 600; }
+  .day-menu .dm-remove { color: var(--blocker-bar); }
+  .day-menu hr { border: none; border-top: 1px solid var(--border-soft); margin: 4px 2px; }
+  .day-menu label { display: block; font-size: 11.5px; color: var(--text-faint); padding: 4px 9px 2px; }
+  .day-menu input[type=date] {
+    width: calc(100% - 12px); margin: 2px 6px 4px;
+    font: inherit; font-size: 12px; padding: 4px 6px;
+    border: 1px solid var(--border); border-radius: 6px;
+    background: var(--bg-elevated); color: var(--text);
+  }
+  #project-modal .calendar-only[hidden] { display: none; }
 </style>
 <link rel="stylesheet" href="/static/alternate.css">
 <!-- Custom style (Labs): adds the board's own CSS only while its switch is on. -->
@@ -3513,8 +3741,11 @@
 <button id="zoom-indicator" class="hidden" type="button"
         title="Board zoom. Click (or ⌘0) to reset to 100%."></button>
 <main id="app">
+  <!-- Calendar (Labs): shown only while its switch is on. -->
+  <section id="planner" aria-label="Calendar" hidden></section>
   <div id="rows"></div>
 </main>
+<div id="day-menu" class="day-menu hidden" role="menu" aria-label="Plan for a day"></div>
 
 <dialog id="completed-history-modal">
   <div class="cv-modal-header">
@@ -3588,6 +3819,11 @@
         <label for="f-todo-deadline">Deadline</label>
         <input id="f-todo-deadline" name="deadline" type="date" />
         <div class="help">Optional. Assigns a hard deadline to this task. The project deadline badge shows the soonest open task deadline.</div>
+      </div>
+      <div class="todo-only calendar-only" hidden>
+        <label for="f-todo-day">Day</label>
+        <input id="f-todo-day" name="scheduled_date" type="date" />
+        <div class="help">Optional. The day you plan to work on this task. It shows under that day in the calendar.</div>
       </div>
       <div class="todo-only">
         <label for="f-todo-owner">Who's responsible</label>
@@ -3693,6 +3929,12 @@ const CATEGORY_LABELS = {
 };
 const CATEGORY_ORDER = ['top_of_mind', 'near_publication', 'in_development', 'early_stage', 'side_project', 'future_ideas'];
 const EFFORT_VALUES = [1, 2, 3, 5, 8, 13];
+
+// Calendar (Labs): which month is on screen and which day is selected.
+const planner = {
+  selected: localISODate(new Date()),
+  month: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(),
+};
 
 // Server-synced settings cache. Populated by reload(); used by loadSettings().
 // theme is deliberately excluded — it stays localStorage-only (device-specific).
@@ -4941,7 +5183,9 @@ function localISODate(date) {
 function statsQueryString() {
   const d = new Date();
   d.setDate(d.getDate() - 70);
-  const since = localISODate(d);
+  // Calendar (Labs): reach back far enough for the month on screen.
+  const gridStart = agendaFeature('calendar') ? plannerGridStart(planner.month) : d;
+  const since = localISODate(gridStart < d ? gridStart : d);
   const tz = new Date().getTimezoneOffset();
   return `since=${since}&tz_offset_minutes=${tz}`;
 }
@@ -5023,6 +5267,7 @@ const ICONS = {
   retry:   'M1 4v6h6M23 20v-6h-6M20.49 9A9 9 0 0 0 5.64 5.64L1 10M23 14l-4.64 4.36A9 9 0 0 1 3.51 15',
   sparkle: 'M12 3l1.5 5.5 5.5 1.5-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5zM19 3l.75 2.25L22 6l-2.25.75L19 9l-.75-2.25L16 6l2.25-.75zM5 17l.75 2.25L8 20l-2.25.75L5 23l-.75-2.25L2 20l2.25-.75z',
   clock:   'M12 2a10 10 0 1 0 0 20A10 10 0 0 0 12 2zM12 6v6l4 2',
+  calendar: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18',
   refresh: 'M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15',
   search:  'M11 11m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0;M16.65 16.65l4.35 4.35',
 };
@@ -5244,6 +5489,7 @@ async function loadPulse(mode = state.insights.mode, refresh = false) {
 }
 
 function render() {
+  renderPlanner();
   if (state.completedView) {
     renderCompletedView();
     return;
@@ -6373,6 +6619,8 @@ function initSortable(container, group, card) {
     fallbackOnBody: true,
     onStart(evt) {
       document.querySelectorAll('.card').forEach(c => c.classList.add('drag-active'));
+      const toDay = agendaFeature('calendar') && !!evt.item.dataset.todoId;
+      if (toDay) document.getElementById('planner')?.classList.add('drag-armed');
 
       _dragTarget = null;
       _dragPointerHandler = (e) => {
@@ -6382,6 +6630,16 @@ function initSortable(container, group, card) {
         // Find which card the cursor is over (may differ from source card
         // when dragging cross-card).
         const stack = document.elementsFromPoint(x, y);
+        // Calendar (Labs): over a day, or the selected day's list, a drop plans the todo for it.
+        if (toDay) {
+          const dayTarget = stack.find(node => node.dataset && node.dataset.dropDate) || null;
+          setPlannerDropTarget(dayTarget);
+          if (dayTarget) {
+            document.querySelectorAll('.card').forEach(c => clearDropIndicators(c));
+            _dragTarget = null;
+            return;
+          }
+        }
         const activeCard = stack.find(el => el.classList && el.classList.contains('card'));
         if (!activeCard) {
           document.querySelectorAll('.card').forEach(c => clearDropIndicators(c));
@@ -6430,6 +6688,22 @@ function initSortable(container, group, card) {
         c.classList.remove('drag-active');
         clearDropIndicators(c);
       });
+
+      // Calendar (Labs): check the day under the release point, since the
+      // last mousemove can lag behind it.
+      if (agendaFeature('calendar') && evt.item.dataset.todoId) {
+        const up = evt.originalEvent;
+        const pt = up && ((up.changedTouches && up.changedTouches[0]) || up);
+        if (pt && pt.clientX != null) {
+          setPlannerDropTarget(document.elementsFromPoint(pt.clientX, pt.clientY)
+            .find(node => node.dataset && node.dataset.dropDate) || null);
+        }
+        const dropDate = takePlannerDropDate();
+        if (dropDate) {
+          assignTodoToDay(Number(evt.item.dataset.todoId), dropDate);
+          return;
+        }
+      }
 
       // Moving a todo to another project is rare on purpose and easy to do
       // by accident, so it asks first. Declining leaves the todo where it was.
@@ -7155,6 +7429,21 @@ function renderTodoNode(node, group, card) {
     'aria-label': hasCtx ? 'Edit todo context' : 'Add todo context',
     onclick: () => openTodoContextModal(t),
   });
+  // Calendar (Labs): the day this todo is planned for ("Today", "Thu",
+  // "Oct 21"), or a hover-only calendar icon to pick one.
+  if (agendaFeature('calendar')) {
+    const sd = t.scheduled_date || null;
+    const overdue = sd && !t.completed && sd < localISODate(new Date());
+    right.appendChild(el('button', {
+      type: 'button',
+      class: 'todo-day-btn' + (sd ? ' is-set' : '') + (overdue ? ' overdue' : ''),
+      title: sd ? `Planned for ${longDayLabel(sd)} — click to change` : 'Plan for a day',
+      'aria-label': sd ? `Planned for ${longDayLabel(sd)}` : 'Plan for a day',
+      'aria-haspopup': 'menu',
+      onclick: (e) => { e.stopPropagation(); openDayMenu(e.currentTarget, t.id); },
+    }, [svgIcon(ICONS.calendar, { size: 13 }), sd ? el('span', {}, [shortDayLabel(sd)]) : null]));
+  }
+
   // Deadline clock icon — hidden until hover; urgency-colored when a deadline is set.
   // Positioned left of the context button so it sits immediately right of the effort/ring badge.
   {
@@ -7841,6 +8130,7 @@ const modalForm = document.getElementById('project-form');
 const fName = document.getElementById('f-name');
 const fCategory = document.getElementById('f-category');
 const fTodoDeadline = document.getElementById('f-todo-deadline');
+const fTodoDay = document.getElementById('f-todo-day');
 const fTodoOwner = document.getElementById('f-todo-owner');
 const fTodoOwnerNames = document.getElementById('f-todo-owner-names');
 const fPaths = document.getElementById('f-paths');
@@ -8242,6 +8532,8 @@ async function openTodoContextModal(todo) {
   fTodoText.textContent = todo.text || '';
   fPaths.value = (todo.paths || []).join('\n');
   fTodoDeadline.value = todo.deadline || '';
+  fTodoDay.value = todo.scheduled_date || '';
+  fTodoDay.closest('.calendar-only').hidden = !agendaFeature('calendar');
   fTodoOwner.value = todo.owner || '';
   loadBrief(todo.brief || '');
   {
@@ -8297,6 +8589,10 @@ modalForm.addEventListener('submit', async (e) => {
         deadline_set: true,
         owner: fTodoOwner.value.trim().replace(/\s+/g, ' '),
       };
+      if (agendaFeature('calendar')) {
+        payload.scheduled_date = fTodoDay.value || null;
+        payload.scheduled_date_set = true;
+      }
       const brief = fBriefInput.value.trim();
       if (brief !== _briefOriginal.trim()) payload.brief = brief;
       await api('PATCH', `/api/todos/${state.modalTodoId}`, payload);
@@ -8392,9 +8688,14 @@ function _patchVelocityBadges() {
   }
 }
 
+let _statsRequestSeq = 0;
+
 async function refreshHeatmap() {
+  const seq = ++_statsRequestSeq;
   try {
-    state.stats = await api('GET', `/api/stats?${statsQueryString()}`);
+    const stats = await api('GET', `/api/stats?${statsQueryString()}`);
+    if (seq !== _statsRequestSeq) return;  // a newer request is on its way
+    state.stats = stats;
     renderHeatmap();
     _patchVelocityBadges();  // targeted badge update — no full render()/flash
   } catch {}
@@ -8570,7 +8871,8 @@ function openProactiveRecap(attempt) {
     .reverse()[0];
   if (!recapDate || lastShown.recap_date === recapDate) return;
   const items = accomplishmentsByDay[recapDate] || [];
-  const dot = document.querySelector(`.heatmap-dot[data-date="${recapDate}"]`);
+  const dot = document.querySelector(agendaFeature('calendar')
+    ? `.cal-day[data-date="${recapDate}"]` : `.heatmap-dot[data-date="${recapDate}"]`);
   if (!dot || !items.length) return;
   const dayData = state.stats?.by_day?.[recapDate] || {};
   const totalEffort = Object.values(dayData).reduce((sum, value) => sum + value, 0);
@@ -8586,6 +8888,13 @@ function openProactiveRecap(attempt) {
 function renderHeatmap() {
   const container = document.getElementById('heatmap');
   if (!container) return;
+  // Calendar (Labs): the calendar replaces the dots while it's on.
+  if (agendaFeature('calendar')) {
+    hideAccomplishmentPopover();
+    container.replaceChildren();
+    renderPlanner();
+    return;
+  }
   const byDay = (state.stats && state.stats.by_day) || {};
   const accomplishmentsByDay = (state.stats && state.stats.accomplishments_by_day) || {};
   hideAccomplishmentPopover();
@@ -8655,6 +8964,468 @@ function renderHeatmap() {
   }
 
   container.replaceChildren(...dots);
+}
+
+// ---------------------------------------------------------------------------
+// Calendar (Labs switch "calendar", docs/features/calendar.md): a month
+// calendar, a big ring for the selected day's points, and the todos planned
+// for that day. A todo's day is todos.scheduled_date.
+// ---------------------------------------------------------------------------
+
+const UNPOINTED_EFFORT = 0.25;  // DEFAULT_UNPOINTED_EFFORT in main.py
+
+function parseISODate(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function addDaysISO(iso, n) {
+  const d = parseISODate(iso);
+  d.setDate(d.getDate() + n);
+  return localISODate(d);
+}
+
+/** The Sunday on or before the 1st of `month`: the first cell of the 6-week grid. */
+function plannerGridStart(month) {
+  const start = new Date(month.getFullYear(), month.getMonth(), 1);
+  start.setDate(1 - start.getDay());
+  return start;
+}
+
+function isEffectiveDayOff(iso) {
+  const dow = parseISODate(iso).getDay();
+  return (dow === 0 || dow === 6) !== state.dayOverrides.has(iso);
+}
+
+/** What was finished on a day, in the board's unit (points, or tasks with points off). */
+function dayDonePoints(iso) {
+  const dayData = state.stats?.by_day?.[iso];
+  return dayData ? Object.values(dayData).reduce((s, v) => s + v, 0) : 0;
+}
+
+function todoPoints(t) {
+  if (!pointsOn()) return 1;
+  return t.effort != null ? t.effort : UNPOINTED_EFFORT;
+}
+
+/** "Today" / "Tmrw" / "Thu" (this week) / "Oct 21": short enough for a todo row. */
+function shortDayLabel(iso) {
+  const today = localISODate(new Date());
+  if (iso === today) return 'Today';
+  if (iso === addDaysISO(today, 1)) return 'Tmrw';
+  if (iso === addDaysISO(today, -1)) return 'Yest.';
+  const d = parseISODate(iso);
+  if (iso > today && iso <= addDaysISO(today, 6)) {
+    return d.toLocaleDateString('en-US', { weekday: 'short' });
+  }
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/** "Today" / "Tomorrow" / "Yesterday" / "Thu, Oct 16". */
+function longDayLabel(iso) {
+  const today = localISODate(new Date());
+  if (iso === today) return 'Today';
+  if (iso === addDaysISO(today, 1)) return 'Tomorrow';
+  if (iso === addDaysISO(today, -1)) return 'Yesterday';
+  return parseISODate(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+function relativeDayText(iso) {
+  const today = localISODate(new Date());
+  const days = Math.round((parseISODate(iso) - parseISODate(today)) / 86400000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Tomorrow';
+  if (days === -1) return 'Yesterday';
+  return days > 0 ? `In ${days} days` : `${-days} days ago`;
+}
+
+/** The todo and its project from state (render trees hold copies). */
+function findTodoEntry(todoId) {
+  for (const projects of Object.values(state.projects)) {
+    for (const project of projects) {
+      const todo = (project.todos || []).find(t => t.id === todoId);
+      if (todo) return { todo, project };
+    }
+  }
+  return null;
+}
+
+/** { "YYYY-MM-DD": [{ todo, project }] } for every todo planned for a day. */
+function todosByScheduledDay() {
+  const byDay = {};
+  for (const projects of Object.values(state.projects)) {
+    for (const project of projects) {
+      for (const todo of (project.todos || [])) {
+        if (!todo.scheduled_date) continue;
+        (byDay[todo.scheduled_date] ||= []).push({ todo, project });
+      }
+    }
+  }
+  return byDay;
+}
+
+function renderPlanner() {
+  const root = document.getElementById('planner');
+  if (!root) return;
+  const on = !!agendaFeature('calendar');
+  root.hidden = !on;
+  if (!on) {
+    if (root.firstChild) root.replaceChildren();
+    closeDayMenu();
+    return;
+  }
+  const todayIso = localISODate(new Date());
+  const goal = getDailyGoal();
+  const planned = todosByScheduledDay();
+  const entries = planned[planner.selected] || [];
+  root.replaceChildren(
+    renderPlannerCalendar(planned, todayIso, goal),
+    renderPlannerRing(entries, goal),
+    renderPlannerDayList(entries, todayIso),
+  );
+}
+
+function renderPlannerCalendar(planned, todayIso, goal) {
+  const month = planner.month;
+  const navBtn = (delta, label, path) => el('button', {
+    type: 'button', class: 'cal-nav', title: label, 'aria-label': label,
+    onclick: () => shiftPlannerMonth(delta),
+  }, [svgIcon(path, { size: 14 })]);
+
+  const header = el('div', { class: 'cal-header' }, [
+    el('div', { class: 'cal-title' }, [month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })]),
+    el('div', { class: 'cal-nav-group' }, [
+      navBtn(-1, 'Previous month', 'M15 6l-6 6 6 6'),
+      el('button', { type: 'button', class: 'cal-today-btn', onclick: () => selectPlannerDay(todayIso) }, ['Today']),
+      navBtn(1, 'Next month', ICONS.chevron),
+    ]),
+  ]);
+
+  const weekdays = el('div', { class: 'cal-weekdays', 'aria-hidden': 'true' },
+    ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(d => el('div', {}, [d])));
+
+  const unit = pointUnit();
+  const grid = el('div', { class: 'cal-grid' });
+  const cursor = plannerGridStart(month);
+  for (let i = 0; i < 42; i++) {
+    const iso = localISODate(cursor);
+    const dayEntries = planned[iso] || [];
+    const openCount = dayEntries.filter(e => !e.todo.completed).length;
+    const done = dayDonePoints(iso);
+
+    const cls = ['cal-day'];
+    if (cursor.getMonth() !== month.getMonth()) cls.push('cal-outside');
+    if (isEffectiveDayOff(iso)) cls.push('cal-offday');
+    if (done >= goal) cls.push('cal-goal-met');
+    if (iso === todayIso) cls.push('cal-today');
+    if (iso === planner.selected) cls.push('cal-selected');
+
+    let marker = null;
+    if (dayEntries.length) {
+      const markerCls = openCount === 0 ? 'all-done' : (iso < todayIso ? 'overdue' : '');
+      marker = el('span', { class: `cal-marker ${markerCls}`.trim() });
+    }
+
+    const tip = [longDayLabel(iso)];
+    if (done > 0) tip.push(`${formatAccomplishmentEffort(done)} ${unit} done`);
+    if (openCount) tip.push(`${openCount} todo${openCount === 1 ? '' : 's'} planned`);
+    else if (dayEntries.length) tip.push('everything planned is done');
+
+    const cell = el('button', {
+      type: 'button',
+      class: cls.join(' '),
+      dataset: { date: iso, dropDate: iso },
+      title: tip.join(' · '),
+      'aria-label': tip.join(', '),
+      'aria-pressed': iso === planner.selected ? 'true' : 'false',
+      onclick: () => selectPlannerDay(iso),
+    }, [el('span', { class: 'cal-num' }, [String(cursor.getDate())]), marker]);
+    cell.style.setProperty('--day-intensity', Math.min(1, done / goal).toFixed(3));
+    grid.appendChild(cell);
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  return el('div', { class: 'planner-cal' }, [header, weekdays, grid]);
+}
+
+function svgEl(tag, attrs) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  return node;
+}
+
+function renderPlannerRing(entries, goal) {
+  const iso = planner.selected;
+  const unit = pointUnit();
+  const done = dayDonePoints(iso);
+  const planned = entries
+    .filter(e => !e.todo.completed)
+    .reduce((s, e) => s + todoPoints(e.todo), 0);
+
+  const R = 78;
+  const C = 2 * Math.PI * R;
+  const doneFrac = Math.min(1, done / goal);
+  const planFrac = Math.min(1 - doneFrac, planned / goal);
+
+  const svg = svgEl('svg', { viewBox: '0 0 184 184', 'aria-hidden': 'true' });
+  const arc = (cls, frac, offsetFrac, cap) => svgEl('circle', {
+    class: cls, cx: 92, cy: 92, r: R, fill: 'none', 'stroke-width': 14,
+    'stroke-linecap': cap,
+    'stroke-dasharray': `${(frac * C).toFixed(2)} ${C.toFixed(2)}`,
+    'stroke-dashoffset': (-offsetFrac * C).toFixed(2),
+  });
+  svg.appendChild(svgEl('circle', { class: 'ring-track', cx: 92, cy: 92, r: R, fill: 'none', 'stroke-width': 14 }));
+  if (planFrac > 0) svg.appendChild(arc('ring-planned', planFrac, doneFrac, 'butt'));
+  if (doneFrac > 0) svg.appendChild(arc('ring-done', doneFrac, 0, doneFrac >= 1 ? 'butt' : 'round'));
+
+  const center = el('div', { class: 'ring-center' }, [
+    el('div', { class: 'ring-num' }, [formatAccomplishmentEffort(done)]),
+    el('div', { class: 'ring-goal' }, [`of ${goal} ${unit}`]),
+    done >= goal ? el('div', { class: 'ring-met' }, ['Goal met']) : null,
+  ]);
+
+  const legend = el('div', { class: 'ring-legend' }, [
+    el('span', { class: 'lg-done' }, [el('i'), `${formatAccomplishmentEffort(done)} done`]),
+    planned > 0 ? el('span', { class: 'lg-planned' }, [el('i'), `${formatAccomplishmentEffort(planned)} planned`]) : null,
+  ]);
+
+  return el('div', {
+    class: 'planner-ring',
+    role: 'img',
+    'aria-label': `${longDayLabel(iso)}: ${formatAccomplishmentEffort(done)} of ${goal} ${unit} done, `
+      + `${formatAccomplishmentEffort(planned)} more planned`,
+  }, [
+    el('div', { class: 'ring-day' }, [longDayLabel(iso)]),
+    el('div', { class: 'ring-wrap' }, [svg, center]),
+    legend,
+  ]);
+}
+
+function renderPlannerDayList(entries, todayIso) {
+  const iso = planner.selected;
+  const dayOff = isEffectiveDayOff(iso);
+
+  const head = el('div', { class: 'pl-head' }, [
+    el('div', { class: 'pl-title' }, [
+      parseISODate(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }),
+    ]),
+    el('div', { class: 'pl-rel' }, [relativeDayText(iso) + (dayOff ? ' · day off' : '')]),
+    el('button', {
+      type: 'button', class: 'pl-dayoff',
+      title: 'Days off are skipped when Agenda works out velocity',
+      onclick: () => togglePlannerDayOff(iso),
+    }, [dayOff ? 'Mark as workday' : 'Mark as day off']),
+  ]);
+
+  // Open todos first (in progress on top), then finished ones.
+  const rank = t => (t.completed ? 2 : t.in_progress ? 0 : 1);
+  const sorted = [...entries].sort((a, b) => rank(a.todo) - rank(b.todo));
+  const children = [head, el('div', { class: 'pl-section' }, ['Planned for this day'])];
+  if (sorted.length) {
+    children.push(el('ul', { class: 'pl-tasks' },
+      sorted.map(entry => renderPlannerTask(entry, iso, todayIso))));
+  } else {
+    children.push(el('div', { class: 'pl-empty' }, [
+      'Nothing planned yet. Drag a todo by its circle onto this list or any day, '
+      + 'or click the calendar icon on a todo.',
+    ]));
+  }
+
+  // Finished that day but not planned for it: they count toward the ring too.
+  const plannedIds = new Set(entries.map(e => e.todo.id));
+  const also = (state.stats?.accomplishments_by_day?.[iso] || [])
+    .filter(item => !plannedIds.has(item.todo_id));
+  if (also.length) {
+    children.push(el('div', { class: 'pl-section' }, ['Also finished this day']));
+    children.push(el('ul', { class: 'pl-tasks' }, also.map(item => el('li', { class: 'planner-task also' }, [
+      el('span', { class: 'pl-also-check', 'aria-hidden': 'true' }, [svgIcon('M5 12.5l4.5 4.5L19 7.5', { size: 14 })]),
+      el('div', { class: 'planner-task-main' }, [
+        el('div', { class: 'planner-task-text' }, [item.text]),
+        el('div', { class: 'planner-task-project' }, [item.project_name || '']),
+      ]),
+      el('span', { class: 'planner-task-pts' }, pointsOn() ? [`${formatAccomplishmentEffort(item.effort)} pts`] : []),
+      el('span'),
+    ]))));
+  }
+
+  return el('div', { class: 'planner-list', dataset: { dropDate: iso } }, children);
+}
+
+function renderPlannerTask({ todo, project }, iso, todayIso) {
+  const overdue = !todo.completed && iso < todayIso;
+  const check = el('input', {
+    type: 'checkbox',
+    class: 'planner-check',
+    title: todo.completed ? 'Mark not done' : 'Mark done',
+    'aria-label': todo.completed ? 'Mark not done' : 'Mark done',
+  });
+  check.checked = !!todo.completed;
+  check.addEventListener('change', () => togglePlannerTaskDone(todo.id, check.checked));
+
+  const flags = [];
+  if (todo.in_progress && !todo.completed) flags.push(el('span', { class: 'pt-flag-ip' }, [' · in progress']));
+  if (overdue) flags.push(el('span', { class: 'pt-flag-overdue' }, [' · not done']));
+
+  return el('li', {
+    class: ['planner-task', todo.completed ? 'done' : '', overdue ? 'overdue' : ''].filter(Boolean).join(' '),
+    dataset: { todoId: String(todo.id) },
+  }, [
+    check,
+    el('div', { class: 'planner-task-main' }, [
+      el('button', {
+        type: 'button', class: 'planner-task-text', title: 'Show this todo on its card',
+        onclick: () => scrollToTodo(todo, project),
+      }, [todo.text]),
+      el('div', { class: 'planner-task-project' }, [project.name, ...flags]),
+    ]),
+    el('span', { class: 'planner-task-pts', title: todo.effort != null ? 'Effort points' : 'No effort points set' },
+      pointsOn() ? [todo.effort != null ? `${todo.effort} pts` : '—'] : []),
+    el('button', {
+      type: 'button', class: 'planner-task-remove',
+      title: 'Take off this day', 'aria-label': 'Take off this day',
+      onclick: () => assignTodoToDay(todo.id, null),
+    }, ['×']),
+  ]);
+}
+
+function selectPlannerDay(iso) {
+  planner.selected = iso;
+  const d = parseISODate(iso);
+  planner.month = new Date(d.getFullYear(), d.getMonth(), 1);
+  renderPlanner();
+  ensurePlannerStats();
+}
+
+function shiftPlannerMonth(delta) {
+  planner.month = new Date(planner.month.getFullYear(), planner.month.getMonth() + delta, 1);
+  renderPlanner();
+  ensurePlannerStats();
+}
+
+/** Stats start at a date; fetch further back when an earlier month is shown. */
+function ensurePlannerStats() {
+  const since = state.stats?.since;
+  if (since && localISODate(plannerGridStart(planner.month)) < since) refreshHeatmap();
+}
+
+async function togglePlannerDayOff(iso) {
+  try {
+    const result = await api('POST', '/api/day-overrides/toggle', { date: iso });
+    state.dayOverrides = new Set(result.dates);
+    renderPlanner();
+  } catch (err) { toast(err.message); }
+}
+
+async function assignTodoToDay(todoId, iso) {
+  const entry = findTodoEntry(todoId);
+  if (!entry) return;
+  const prev = entry.todo.scheduled_date || null;
+  if (prev === iso) return;
+  entry.todo.scheduled_date = iso;
+  render();
+  try {
+    await api('PATCH', `/api/todos/${todoId}`, { scheduled_date: iso, scheduled_date_set: true });
+    toast(iso ? `Planned for ${longDayLabel(iso)}` : 'Taken off its day');
+  } catch (err) {
+    toast(err.message);
+    await reload();
+  }
+}
+
+async function togglePlannerTaskDone(todoId, completed) {
+  const entry = findTodoEntry(todoId);
+  if (!entry) return;
+  try {
+    await api('POST', `/api/todos/${todoId}/${completed ? 'complete' : 'uncomplete'}`);
+  } catch (err) {
+    toast(err.message);
+  }
+  await reload();
+}
+
+// The menu the calendar button on a todo opens.
+
+function closeDayMenu() {
+  document.getElementById('day-menu')?.classList.add('hidden');
+}
+
+function openDayMenu(anchor, todoId) {
+  const menu = document.getElementById('day-menu');
+  const entry = findTodoEntry(todoId);
+  if (!menu || !entry) return;
+  const current = entry.todo.scheduled_date || null;
+  const todayIso = localISODate(new Date());
+  const choices = [
+    ['Today', todayIso],
+    ['Tomorrow', addDaysISO(todayIso, 1)],
+  ];
+  if (!choices.some(([, iso]) => iso === planner.selected)) {
+    choices.push([`${longDayLabel(planner.selected)} (selected)`, planner.selected]);
+  }
+
+  const pick = iso => { closeDayMenu(); assignTodoToDay(todoId, iso); };
+  const items = choices.map(([label, iso]) => el('button', {
+    type: 'button', role: 'menuitem',
+    class: iso === current ? 'dm-current' : '',
+    dataset: { day: iso },
+    onclick: () => pick(iso),
+  }, [el('span', {}, [label]), el('span', { class: 'dm-hint' }, [
+    iso === current ? '✓' : parseISODate(iso).toLocaleDateString('en-US', { weekday: 'short' }),
+  ])]));
+
+  const dateInput = el('input', { type: 'date', 'aria-label': 'Pick a date' });
+  dateInput.value = current || '';
+  dateInput.addEventListener('change', () => { if (dateInput.value) pick(dateInput.value); });
+
+  const children = [...items, el('hr'), el('label', {}, ['Another day']), dateInput];
+  if (current) {
+    children.push(el('hr'), el('button', {
+      type: 'button', role: 'menuitem', class: 'dm-remove', onclick: () => pick(null),
+    }, [el('span', {}, ['Take off this day']), el('span', { class: 'dm-hint' }, [shortDayLabel(current)])]));
+  }
+  menu.replaceChildren(...children);
+  menu.classList.remove('hidden');
+
+  const r = anchor.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8));
+  let top = r.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  menu.querySelector('button')?.focus();
+}
+
+document.addEventListener('click', event => {
+  const menu = document.getElementById('day-menu');
+  if (!menu || menu.classList.contains('hidden')) return;
+  if (menu.contains(event.target) || event.target.closest?.('.todo-day-btn')) return;
+  closeDayMenu();
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeDayMenu(); });
+window.addEventListener('resize', closeDayMenu);
+window.addEventListener('scroll', event => {
+  if (!document.getElementById('day-menu')?.contains(event.target)) closeDayMenu();
+}, true);
+
+// Dragging a todo by its circle onto a day (initSortable calls these).
+
+let _plannerDropEl = null;
+
+function setPlannerDropTarget(node) {
+  if (_plannerDropEl === node) return;
+  _plannerDropEl?.classList.remove('drop-hover');
+  _plannerDropEl = node;
+  _plannerDropEl?.classList.add('drop-hover');
+}
+
+/** Clears the hover state and returns the day that was under the pointer, if any. */
+function takePlannerDropDate() {
+  const iso = _plannerDropEl?.dataset.dropDate || null;
+  setPlannerDropTarget(null);
+  document.getElementById('planner')?.classList.remove('drag-armed');
+  return iso;
 }
 
 // ---------------------------------------------------------------------------

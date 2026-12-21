@@ -134,7 +134,7 @@
           "keepClear": ".card",
           "placement": "right",
           "title": "Finish it",
-          "body": "When it's done, click the circle again. Keep an eye on the row of dots at the top while you do.",
+          "body": "When it's done, click the circle again. Keep an eye on the top of the board while you do.",
           "doThis": "Click the circle next to <b>{text:todo1}</b> again",
           "completeOn": "js:I({made:todo1}).completed",
           "show": { "do": "click" },
@@ -142,10 +142,20 @@
         },
         {
           "id": "dot",
+          "when": "!agendaFeature('calendar')",
           "keepVisible": ".card:has(.todo[data-todo-id=\"{made:todo1}\"])",
           "anchor": "#heatmap .hm-today",
           "title": "Today's dot grew",
           "body": "Each dot is a day: the more you finish, the bigger and brighter it gets. Hover one to see what got done. Finished todos stay on their card until tomorrow, then move to your history.",
+          "padding": 8
+        },
+        {
+          "id": "ring",
+          "when": "agendaFeature('calendar')",
+          "keepVisible": ".card:has(.todo[data-todo-id=\"{made:todo1}\"])",
+          "anchor": "#planner .planner-ring",
+          "title": "Today's circle grew",
+          "body": "With <b>Calendar</b> on, this circle shows what you finished today against your daily goal, and today's square on the calendar turns greener. Finished todos stay on their card until tomorrow, then move to your history.",
           "padding": 8
         },
         {
@@ -788,6 +798,56 @@
           "title": "If a style goes wrong",
           "body": "If a style ever hides Settings, press <kbd>Esc</kbd> three times quickly. The style pauses until it changes, so you can fix or undo it.",
           "padding": 4
+        }
+      ]
+    },
+    {
+      "id": "calendar",
+      "feature": "calendar",
+      "title": "Calendar",
+      "summary": "Plan todos for a day and watch that day's circle fill.",
+      "wrapUp": "Click any day on the calendar to see what's planned and what got done. A todo's context window has a <b>Day</b> field too.",
+      "steps": [
+        {
+          "id": "month",
+          "onStart": [
+            "close",
+            "top"
+          ],
+          "anchor": "#planner .planner-cal",
+          "title": "Your month",
+          "body": "While <b>Calendar</b> is on, this takes the place of the dots at the top. A day turns greener as you finish things, and a short bar marks days with todos planned. Click a day to see it.",
+          "padding": 6
+        },
+        {
+          "id": "ring",
+          "anchor": "#planner .planner-ring",
+          "title": "The day's circle",
+          "body": "The big circle shows what you finished on the selected day against your daily goal. The paler arc is what's still planned for that day.",
+          "padding": 6
+        },
+        {
+          "id": "plan",
+          "reveal": true,
+          "anchor": "#rows .todo:not(.completed) .todo-day-btn:not(.is-set)",
+          "keepClear": ".card",
+          "missingHint": "Every open todo already has a day. Add a todo to a card, then come back with <b>Show me</b> in Settings.",
+          "title": "Plan a todo for a day",
+          "body": "Hover a todo to reveal its calendar icon, click it and pick a day. You can also drag a todo by its circle onto any day on the calendar.",
+          "doThis": "Click the calendar icon on a todo, then <b>Today</b>",
+          "completeOn": "api:PATCH /api/todos/* {\"scheduled_date\":\"*\"}",
+          "show": {
+            "do": "click"
+          },
+          "allowOutside": true,
+          "padding": 2
+        },
+        {
+          "id": "list",
+          "anchor": "#planner .planner-list",
+          "title": "Planned for the day",
+          "body": "The todo now shows under its day, and its card shows the day too. Tick it off here or on its card and the circle fills. The <b>×</b> takes it off the day.",
+          "padding": 6
         }
       ]
     }

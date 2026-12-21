@@ -822,6 +822,21 @@ def _migrate_add_todo_deadline(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE todos ADD COLUMN deadline TEXT")
 
 
+def _migrate_add_todo_scheduled_date(conn: sqlite3.Connection) -> None:
+    """Idempotent: add todos.scheduled_date, the day ("YYYY-MM-DD") a todo is
+    planned for, used by the Labs calendar switch (docs/features/calendar.md).
+
+    Added only if missing, so a board that already has the column keeps its
+    values. A new nullable column changes no data, so like the touched
+    columns it needs no SCHEMA_VERSION bump. It isn't a sync field (not in
+    SYNC_TRACKED_TODO_FIELDS), so it stays on this Mac and never bumps
+    sync_revision.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
+    if "scheduled_date" not in cols:
+        conn.execute("ALTER TABLE todos ADD COLUMN scheduled_date TEXT")
+
+
 def _migrate_project_deadlines_to_todos(conn: sqlite3.Connection) -> None:
     """Idempotent: for each project with a non-null deadline, create a placeholder
     todo carrying that date, then clear the project-level deadline.
@@ -1087,6 +1102,7 @@ def init_schema() -> None:
     _migrate_add_todo_process_statuses(conn)
     _migrate_add_message_feedback(conn)
     _migrate_add_todo_deadline(conn)
+    _migrate_add_todo_scheduled_date(conn)
     _migrate_project_deadlines_to_todos(conn)
     _migrate_add_sync_identity(conn)
     _migrate_add_sync_tombstones(conn)
