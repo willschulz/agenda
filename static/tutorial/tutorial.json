@@ -802,6 +802,107 @@
       ]
     },
     {
+      "id": "start-with-agent",
+      "feature": "start_with_agent",
+      "title": "Start with Claude or Codex",
+      "summary": "Open a todo in an agent, with the first message written.",
+      "wrapUp": "Every open todo has these buttons. You always see the message before it's sent.",
+      "steps": [
+        {
+          "id": "open",
+          "reveal": true,
+          "onStart": [
+            "close",
+            "top"
+          ],
+          "anchor": ".todo .todo-agents",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Hand it to an agent",
+          "body": "Hover a todo for a button per agent on this Mac. It opens a short form, filled in from the todo and its project. Nothing starts yet.",
+          "doThis": "Hover a todo and click an agent",
+          "missingHint": "Add a todo to any project first, then come back with <b>Show me</b> in Settings.",
+          "completeOn": "appear:#agent-start-modal[open]",
+          "show": {
+            "do": "click"
+          },
+          "allowOutside": true,
+          "padding": 2
+        },
+        {
+          "id": "panel",
+          "anchor": "#agent-start-instructions",
+          "title": "Say what you want",
+          "body": "Check the folder and whether it plans first. If the todo is short, add what done looks like. <b>Show prompt</b> has the exact message.",
+          "padding": 4
+        },
+        {
+          "id": "send",
+          "anchor": "#agent-start-cancel",
+          "also": [
+            "#agent-start-go"
+          ],
+          "title": "You press send",
+          "body": "<b>Start</b> opens the agent's own app with the message written but not sent: you check it and send it there. No need to now, so Cancel is fine.",
+          "doThis": "Click <b>Cancel</b>",
+          "completeOn": "gone:#agent-start-modal[open]",
+          "show": {
+            "do": "click"
+          },
+          "padding": 3
+        }
+      ]
+    },
+    {
+      "id": "suggest-instructions",
+      "feature": "suggest_instructions",
+      "title": "Suggest instructions",
+      "summary": "Let a model on this Mac draft what to tell the agent.",
+      "wrapUp": "Grey text is only an offer. Nothing is sent unless you accept it and press send.",
+      "steps": [
+        {
+          "id": "open",
+          "reveal": true,
+          "onStart": [
+            "close",
+            "top"
+          ],
+          "anchor": ".todo .todo-agents",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Open the form",
+          "body": "Suggestions appear in the form each agent button opens. Nothing starts yet.",
+          "doThis": "Hover a todo and click an agent",
+          "missingHint": "This needs a todo, and <b>Start with Claude or Codex</b> switched on in Settings. Then come back with <b>Show me</b>.",
+          "completeOn": "appear:#agent-start-modal[open]",
+          "show": {
+            "do": "click"
+          },
+          "allowOutside": true,
+          "padding": 2
+        },
+        {
+          "id": "box",
+          "anchor": "#agent-start-instructions",
+          "title": "Tab accepts",
+          "body": "Grey text here is a suggestion: <kbd>Tab</kbd> accepts it, typing replaces it. Pause mid-sentence and it offers an ending. It's a guess, so read it first. Empty? Open Ollama, or the model had nothing to add.",
+          "padding": 4
+        },
+        {
+          "id": "send",
+          "anchor": "#agent-start-cancel",
+          "title": "That's all",
+          "body": "Choose which model writes suggestions in Settings, under this switch.",
+          "doThis": "Click <b>Cancel</b>",
+          "completeOn": "gone:#agent-start-modal[open]",
+          "show": {
+            "do": "click"
+          },
+          "padding": 3
+        }
+      ]
+    },
+    {
       "id": "calendar",
       "feature": "calendar",
       "title": "Calendar",

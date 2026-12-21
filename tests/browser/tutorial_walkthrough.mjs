@@ -471,6 +471,18 @@ const ACT = {
   },
   'custom-style.undo': () => click('#custom-style-undo'),
   'custom-style.rescue': () => tut('next'),
+  'start-with-agent.open': async () => {
+    await hover('.todo');
+    await click('.todo .todo-agent-btn');
+  },
+  'start-with-agent.panel': () => tut('next'),
+  'start-with-agent.send': () => click('#agent-start-cancel'),
+  'suggest-instructions.open': async () => {
+    await hover('.todo');
+    await click('.todo .todo-agent-btn');
+  },
+  'suggest-instructions.box': () => tut('next'),
+  'suggest-instructions.send': () => click('#agent-start-cancel'),
   'calendar.month': () => tut('next'),
   'calendar.ring': () => tut('next'),
   'calendar.plan': async () => {
@@ -484,6 +496,7 @@ const ACT = {
 // What a feature's chapter needs on a fresh board before it can run, by
 // switch key. A feature chapter with nothing to set up needs no entry.
 const FEATURE_SETUP = {
+  suggest_instructions: () => evaluate(`setAgendaFeature('start_with_agent', true).then(() => true)`),
   sensitive_meetings: () => evaluate(`fetch('/api/meetings/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ meeting_id: 'tutorial-walkthrough-1', revision: 1, source: 'mac', markdown: '# Hiring panel debrief',
       transcript: { title: 'Hiring panel debrief', startedAt: '2026-03-04T15:30:00Z', durationSeconds: 1200,

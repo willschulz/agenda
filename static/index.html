@@ -2099,7 +2099,9 @@
   /* Center modal: UA uses inset:0 + margin:auto, but the global `* { margin:0 }` leaves
      margin at 0 so the box stays at the origin. Explicit placement works across engines. */
   dialog#project-modal[open],
-  dialog#project-modal:modal {
+  dialog#project-modal:modal,
+  dialog#agent-start-modal[open],
+  dialog#agent-start-modal:modal {
     position: fixed;
     inset: auto;
     top: 50%;
@@ -2221,6 +2223,74 @@
     background: var(--bg-hover);
     color: var(--text);
   }
+
+  /* Start with agent (Labs switch start_with_agent) */
+  .todo-agents { margin-left: 6px; gap: 2px; }
+  .todo-agents img, #agent-start-title img { display: block; width: 16px; height: 16px; }
+  #agent-start-title { display: flex; align-items: center; gap: 8px; }
+  #agent-start-title img { width: 22px; height: 22px; }
+  #agent-start-todo { font-size: 14px; color: var(--text-muted); overflow-wrap: anywhere; }
+  .modal-body .agent-start-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0 0;
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text);
+  }
+  .modal-body .agent-start-check input { width: auto; }
+  .modal-body .agent-start-check[hidden], #agent-start-folder-other[hidden] { display: none; }
+  #agent-start-folder-other { margin-top: 8px; }
+  #agent-start-warning, #agent-start-message { font-size: 13px; color: var(--text); }
+  #agent-start-warning[hidden], #agent-start-message[hidden] { display: none; }
+  #agent-start-message.error { color: var(--blocker-bar); }
+  #agent-start-preview summary { cursor: pointer; font-size: 13px; color: var(--text-muted); }
+  /* Suggested instructions (Labs switch suggest_instructions): the grey text
+     lies over the box and must wrap exactly as the box does. */
+  .agent-start-box { position: relative; }
+  .agent-start-box textarea { display: block; }
+  #agent-start-ghost {
+    position: absolute;
+    inset: 0;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    overflow: hidden;
+    pointer-events: none;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  #agent-start-ghost[hidden], #agent-start-suggested[hidden] { display: none; }
+  #agent-start-ghost-typed { visibility: hidden; }
+  .feature-suggest-model { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; }
+  .feature-suggest-model select {
+    min-width: 0;
+    padding: 4px 6px;
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+
+  #agent-start-prompt {
+    margin-top: 8px;
+    padding: 10px;
+    max-height: 220px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .modal-footer .btn:disabled { opacity: .5; cursor: default; }
 
   .modal-id-badge {
     font-family: ui-monospace, "SF Mono", "Menlo", monospace;
@@ -3879,6 +3949,50 @@
   </form>
 </dialog>
 
+<dialog id="agent-start-modal" aria-labelledby="agent-start-title">
+  <form class="modal-form" id="agent-start-form" method="dialog">
+    <div class="modal-header"><h2 id="agent-start-title"></h2></div>
+    <div class="modal-body">
+      <p id="agent-start-todo"></p>
+      <p id="agent-start-warning" hidden></p>
+      <div>
+        <label for="agent-start-folder">Folder</label>
+        <select id="agent-start-folder"></select>
+        <input id="agent-start-folder-other" type="text" autocomplete="off" spellcheck="false" aria-label="Folder path" placeholder="~/Projects/community-garden" hidden />
+        <label class="agent-start-check" id="agent-start-folder-save-row" hidden><input type="checkbox" id="agent-start-folder-save" checked /> Save to this project</label>
+      </div>
+      <div>
+        <label for="agent-start-mode">How to start</label>
+        <select id="agent-start-mode">
+          <option value="plan">Plan first, and wait for my go-ahead</option>
+          <option value="go">Start right away</option>
+        </select>
+      </div>
+      <div>
+        <label for="agent-start-instructions">Instructions (optional)</label>
+        <div class="agent-start-box">
+          <textarea id="agent-start-instructions" maxlength="3000" rows="3"></textarea>
+          <div id="agent-start-ghost" aria-hidden="true" hidden><span id="agent-start-ghost-typed"></span><span id="agent-start-ghost-text"></span></div>
+        </div>
+        <p class="help" id="agent-start-suggested" role="status" hidden>Press <kbd>Tab</kbd> to use the suggestion, or keep typing.</p>
+        <label class="agent-start-check"><input type="checkbox" id="agent-start-save-note" /> Save instructions as a note</label>
+      </div>
+      <details id="agent-start-preview">
+        <summary>Show prompt</summary>
+        <pre id="agent-start-prompt"></pre>
+      </details>
+      <p id="agent-start-message" role="status" hidden></p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn" id="agent-start-copy">Copy prompt</button>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" class="btn" id="agent-start-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="agent-start-go">Start</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="meetings-modal" aria-labelledby="meetings-title">
   <div class="cv-modal-header">
     <h2 id="meetings-title">Meetings</h2>
@@ -4105,8 +4219,23 @@ function renderFeatureRow(f) {
   return el('div', { class: 'feature-row', 'data-feature': f.key }, [
     control,
     el('p', { class: 'settings-hint' }, [f.summary]),
+    ...(f.key === 'suggest_instructions' && value === true ? [suggestModelPicker()] : []),
     el('p', { class: 'settings-hint feature-meta' }, meta),
   ]);
+}
+
+const SUGGEST_MODEL = 'agenda.suggestModel';
+function suggestModelPicker() {
+  const row = el('label', { class: 'feature-suggest-model' }, ['Suggestions from']);
+  api('GET', '/api/suggest/models').then(({ models, default: usual }) => {
+    if (!models.length) { row.textContent = 'No local models found. Open Ollama, or install a model in it.'; return; }
+    const pick = el('select', { id: 'suggest-model' }, models.map(m => el('option', { value: m }, [m])));
+    const saved = localStorage.getItem(SUGGEST_MODEL);
+    pick.value = models.includes(saved) ? saved : usual;
+    pick.addEventListener('change', () => localStorage.setItem(SUGGEST_MODEL, pick.value));
+    row.append(pick);
+  }).catch(err => { row.textContent = err.message; });
+  return row;
 }
 
 /** A switch with its own Learn Agenda chapter (features.py `tutorial`), once
@@ -5263,6 +5392,7 @@ const ICONS = {
   chevron: 'M9 6l6 6-6 6',
   note:    'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5zM14 3v5h5M9 13h6M9 17h6',
   play:    'M6 4l12 8-12 8V4z',
+  terminal: 'M4 5h16v14H4zM8 9l3 3-3 3M13 15h3',
   grip:    'M9 6m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0;M9 12m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0;M9 18m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0;M15 6m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0;M15 12m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0;M15 18m-1.5 0a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0',
   retry:   'M1 4v6h6M23 20v-6h-6M20.49 9A9 9 0 0 0 5.64 5.64L1 10M23 14l-4.64 4.36A9 9 0 0 1 3.51 15',
   sparkle: 'M12 3l1.5 5.5 5.5 1.5-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5zM19 3l.75 2.25L22 6l-2.25.75L19 9l-.75-2.25L16 6l2.25-.75zM5 17l.75 2.25L8 20l-2.25.75L5 23l-.75-2.25L2 20l2.25-.75z',
@@ -7592,6 +7722,7 @@ function renderTodoNode(node, group, card) {
   }
 
   right.appendChild(actions);
+  if (agendaFeature('start_with_agent') && !t.completed) right.appendChild(agentStart.buttons(t));
   row.appendChild(right);
   const todoInsight = inlineInsightFor('todo', t.id);
   if (todoInsight) row.appendChild(renderNativeInsight(todoInsight));
@@ -8626,6 +8757,253 @@ modalForm.addEventListener('submit', async (e) => {
 });
 
 fCancel.addEventListener('click', () => modal.close());
+
+// ---------------------------------------------------------------------------
+// Start with agent (Labs switch start_with_agent): a button on each todo for
+// every installed agent, and the panel it opens. The server writes the prompt
+// and opens the app (agent_start.py); the user sends it there.
+// ---------------------------------------------------------------------------
+const agentStart = (() => {
+  const $id = id => document.getElementById('agent-start-' + id);
+  const panel = $id('modal'), fFolder = $id('folder'), fOther = $id('folder-other');
+  const fFolderSave = $id('folder-save'), fMode = $id('mode'), fText = $id('instructions'), fNote = $id('save-note');
+  const go = $id('go'), message = $id('message');
+  const OTHER = 'other:', STORE = 'agenda.agentStart';
+  const NONE = { key: '', label: 'an agent', two_steps: false };  // only Copy prompt
+  let agents = null, agent = NONE;
+  let todoId = null, info = null, openedFolder = null, busy = false;
+  let prompt = '', promptRun = 0, promptTimer = null;
+
+  // Which apps are installed, asked once per page.
+  async function load() {
+    if (!agents) agents = await api('GET', '/api/agent-start/agents').then(r => r.agents, () => null);
+  }
+  function icon(a) {
+    const plain = () => svgIcon(ICONS.terminal, { size: 14 });
+    if (!a.key) return plain();
+    const img = el('img', { src: `/api/agent-start/icons/${a.key}`, alt: '', draggable: 'false' });
+    img.addEventListener('error', () => img.replaceWith(plain()));
+    return img;
+  }
+  function buttons(todo) {
+    return el('div', { class: 'todo-actions todo-agents' }, (agents?.length ? agents : [NONE]).map(a => el('button', {
+      class: 'todo-action-btn todo-agent-btn', type: 'button',
+      title: `Start with ${a.label}`, 'aria-label': `Start with ${a.label}`,
+      dataset: { agent: a.key },
+      onclick: (e) => { e.stopPropagation(); open(todo, a).catch(err => toast(err.message)); },
+    }, [icon(a)])));
+  }
+
+  function remembered() {
+    try { return JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { return {}; }
+  }
+  function remember() {
+    const all = remembered();
+    const folders = { ...all.folders, [info.project_id]: folder() };
+    try { localStorage.setItem(STORE, JSON.stringify({ saveNote: fNote.checked, folders })); } catch {}
+  }
+  // A path's end tells folders apart, so shorten it from the front.
+  function folderOption(path) {
+    const short = path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~');
+    return el('option', { value: path, title: path }, [short.length > 46 ? '…' + short.slice(-45) : short]);
+  }
+  const folder = () => fFolder.value === OTHER ? fOther.value.trim() : fFolder.value;
+  const details = () => ({ folder: folder() || null, mode: fMode.value, instructions: fText.value });
+  // This agent's link can't name a folder, so its window has to be opened first.
+  const folderStep = () => agent.two_steps && !!folder() && openedFolder !== folder();
+
+  function say(text, isError = false) {
+    message.textContent = text || '';
+    message.hidden = !text;
+    message.classList.toggle('error', isError);
+  }
+  const problem = err => say(err.message.replace(/^[A-Z]+ \S+ -> \d+: /, ''), true);
+
+  function refresh() {
+    const other = fFolder.value === OTHER;
+    fOther.hidden = !other;
+    $id('folder-save-row').hidden = !other;
+    go.textContent = folderStep() ? 'Open the folder' : agent.two_steps && folder() ? 'Open the chat' : 'Start';
+    go.disabled = busy || !agent.key || (other && !folder());
+  }
+
+  async function writePrompt() {
+    clearTimeout(promptTimer);
+    const run = ++promptRun;
+    try {
+      const r = await api('POST', `/api/todos/${todoId}/agent-start/prompt`, details());
+      if (run !== promptRun) return;
+      prompt = r.prompt;
+      if (message.classList.contains('error')) say('');
+    } catch (err) {
+      if (run !== promptRun) return;
+      prompt = '';
+      problem(err);
+    }
+    $id('prompt').textContent = prompt;
+    $id('copy').disabled = !prompt;
+  }
+  function changed() {
+    refresh();
+    clearTimeout(promptTimer);
+    promptTimer = setTimeout(writePrompt, 250);
+  }
+
+  async function open(todo, chosen) {
+    info = await api('GET', `/api/todos/${todo.id}/agent-start`);
+    todoId = todo.id;
+    agent = chosen;
+    openedFolder = null;
+    busy = false;
+    const last = remembered();
+    const lastFolder = last.folders?.[info.project_id];
+    const folders = [...info.folders];
+    if (lastFolder && !folders.includes(lastFolder)) folders.push(lastFolder);
+    $id('title').replaceChildren(icon(agent), `Start with ${agent.label}`);
+    $id('todo').textContent = todo.text;
+    fFolder.replaceChildren(
+      ...folders.map(folderOption),
+      el('option', { value: OTHER }, ['Another folder…']),
+      el('option', { value: '' }, ['No folder']));
+    fFolder.value = info.todo_folder ?? lastFolder ?? folders[0] ?? OTHER;
+    fOther.value = '';
+    fFolderSave.checked = true;
+    fMode.value = 'plan';
+    fText.value = '';
+    hintText = info.has_details ? 'Anything the todo doesn’t say'
+      : 'This todo has no notes. Say what done looks like.';
+    showGhost('');
+    fNote.checked = last.saveNote === true;
+    const warnings = [];
+    if (info.running) warnings.push('An agent is already working on this todo.');
+    if (info.owner) warnings.push(`${info.owner} is responsible for this todo.`);
+    $id('warning').textContent = warnings.join(' ');
+    $id('warning').hidden = !warnings.length;
+    say(agent.key ? '' : 'No Claude or Codex app was found on this Mac. You can still copy the prompt.');
+    $id('preview').open = false;
+    refresh();
+    panel.showModal();
+    fText.focus();
+    askSoon(0);
+    await writePrompt();
+  }
+
+  async function start() {
+    if (busy || go.disabled) return;
+    const step = folderStep() ? 'folder' : 'chat', instructions = fText.value.trim();
+    busy = true;
+    refresh();
+    try {
+      await api('POST', `/api/todos/${todoId}/agent-start`, { ...details(), agent: agent.key, step });
+      if (fFolder.value === OTHER && fFolderSave.checked) await saveFolder();
+      remember();
+      if (step === 'folder') {
+        openedFolder = folder();
+        say(`When ${agent.label.replace(/^.* in /, '')} shows the folder, come back and press Open the chat.`);
+        return;
+      }
+      if (instructions && fNote.checked) {
+        await api('POST', `/api/todos/${todoId}/notes`, { text: instructions, author: 'human' });
+      }
+      panel.close();
+      toast('Opened. If it asks about the folder, answer that first. Then check the message and send it.');
+      await reload();
+    } catch (err) {
+      problem(err);
+    } finally {
+      busy = false;
+      refresh();
+    }
+  }
+
+  async function saveFolder() {
+    const path = folder(), project = findProject(info.project_id);
+    if (project && !(project.paths || []).includes(path)) {
+      await api('PATCH', `/api/projects/${project.id}`, { paths: [...(project.paths || []), path] });
+      project.paths = [...(project.paths || []), path];
+    }
+    fFolder.prepend(folderOption(path));
+    fFolder.value = path;
+  }
+
+  // Suggested instructions (Labs switch suggest_instructions). `ghost` is grey
+  // text only: it reaches fText, and so the prompt, when Tab accepts it.
+  const ghostBox = $id('ghost'), ghostHint = $id('suggested');
+  let ghost = '', ghostAfter = '', asking = false, askAgain = false, askTimer = null, hintText = '';
+
+  function showGhost(text) {
+    const caretAtEnd = fText.selectionStart === fText.value.length;
+    ghost = panel.open && caretAtEnd ? text : '';
+    ghostAfter = fText.value;
+    ghostBox.hidden = ghostHint.hidden = !ghost;
+    fText.placeholder = ghost ? '' : hintText;
+    if (ghost) fText.setAttribute('aria-description', 'Suggestion: ' + ghost.trim());
+    else fText.removeAttribute('aria-description');
+    $id('ghost-typed').textContent = fText.value;
+    $id('ghost-text').textContent = ghost;
+    fText.style.minHeight = '';
+    if (ghost && ghostBox.scrollHeight > ghostBox.clientHeight) fText.style.minHeight = ghostBox.scrollHeight + 2 + 'px';
+    ghostBox.scrollTop = fText.scrollTop;
+  }
+
+  function askSoon(wait) {
+    clearTimeout(askTimer);
+    if (agendaFeature('suggest_instructions') === true) askTimer = setTimeout(ask, wait);
+  }
+  async function ask() {
+    const typed = fText.value, id = todoId, from = folder();
+    const finished = typed.trim() && (typed.trim().length < 3 || /[.!?]\s*$/.test(typed));
+    if (!panel.open || ghost || finished || typed.length > 1000) return;
+    if (asking) { askAgain = true; return; }
+    asking = true;
+    let text = '';
+    try {
+      const model = localStorage.getItem(SUGGEST_MODEL) || '';
+      text = (await api('POST', `/api/todos/${id}/agent-start/suggest`, { model, folder: from || null, typed })).text;
+    } catch {}  // no suggestion is never worth an error
+    asking = false;
+    if (panel.open && todoId === id && fText.value === typed && folder() === from) showGhost(text);
+    else if (askAgain) askSoon(0);
+    askAgain = false;
+  }
+
+  fText.addEventListener('input', () => {
+    const added = fText.value.startsWith(ghostAfter) ? fText.value.slice(ghostAfter.length) : null;
+    const left = ghost && added && ghost.startsWith(added) ? ghost.slice(added.length) : '';
+    showGhost(left);
+    if (!left) askSoon(fText.value ? 700 : 300);
+  });
+  fText.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !ghost) return;
+    e.preventDefault();
+    const text = ghost;
+    if (!document.execCommand('insertText', false, text)) {   // keeps Undo working
+      fText.value += text;
+      fText.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    clearTimeout(askTimer);
+  });
+  fText.addEventListener('scroll', () => { ghostBox.scrollTop = fText.scrollTop; });
+  document.addEventListener('selectionchange', () => {
+    if (ghost && document.activeElement === fText && fText.selectionStart !== fText.value.length) showGhost('');
+  });
+  const askForFolder = () => { if (!fText.value) { showGhost(''); askSoon(300); } };
+  fFolder.addEventListener('change', askForFolder);
+  fOther.addEventListener('change', askForFolder);
+  panel.addEventListener('close', () => { clearTimeout(askTimer); showGhost(''); });
+
+  for (const field of [fFolder, fMode]) field.addEventListener('change', changed);
+  for (const field of [fOther, fText]) field.addEventListener('input', changed);
+  fFolder.addEventListener('change', () => { if (fFolder.value === OTHER) fOther.focus(); });
+  fText.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); }
+  });
+  $id('form').addEventListener('submit', e => { e.preventDefault(); start(); });
+  $id('cancel').addEventListener('click', () => panel.close());
+  $id('copy').addEventListener('click', () =>
+    navigator.clipboard.writeText(prompt).then(() => say('Prompt copied.'), problem));
+  return { load, buttons };
+})();
 modal.addEventListener('close', () => {
   modal.classList.remove('is-edit-project');
   _setNotesEdit(null); _setNsEdit(null);
@@ -9585,6 +9963,7 @@ async function _reloadOnce() {
       _features = featuresData.features;
       renderFeatureSettings();
     }
+    if (agendaFeature('start_with_agent')) await agentStart.load();
     setStatus('');
     render();
     renderPulsePanel();

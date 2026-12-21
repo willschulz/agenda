@@ -37,6 +37,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
+import agent_start
 import board_order
 import claude_statusline_setup
 import custom_style
@@ -48,6 +49,7 @@ import meeting_crypto_trial
 import meeting_drop
 import meeting_shred
 import meeting_store
+import suggest
 import sync_recovery
 import sync_tombstones
 import todo_structure
@@ -4300,6 +4302,159 @@ async def reveal_meeting(meeting_id: int):
     if sys.platform != "darwin":
         raise HTTPException(status_code=501, detail="only on macOS")
     await asyncio.to_thread(subprocess.run, ["open", str(folder)], check=False)
+
+
+# ---------------------------------------------------------------------------
+# Start with agent (Labs switch start_with_agent; agent_start.py)
+# ---------------------------------------------------------------------------
+
+class AgentStart(BaseModel):
+    mode: str = Field("plan", pattern="^(plan|go)$")
+    folder: Optional[str] = Field(None, max_length=4096)
+    instructions: str = Field("", max_length=agent_start.MAX_INSTRUCTIONS)
+
+
+class AgentStartOpen(AgentStart):
+    agent: str = Field(..., max_length=40)
+    step: str = Field("chat", pattern="^(folder|chat)$")
+
+
+def _agent_start_conn():
+    conn = db.get_conn()
+    if features.effective_value(conn, "start_with_agent") is not True:
+        raise HTTPException(404, "Start with Claude or Codex is off. Turn it on in Settings, under Labs.")
+    return conn
+
+
+def _agent_start_context(todo_id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    conn = _agent_start_conn()
+    todo = conn.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
+    if todo is None:
+        raise HTTPException(404, "todo not found")
+    project = conn.execute("SELECT * FROM projects WHERE id = ?", (todo["project_id"],)).fetchone()
+    return _todo_to_dict(todo), _project_to_dict(project)
+
+
+def _agent_start_prompt(todo_id: int, payload: AgentStart) -> tuple[str, Optional[str]]:
+    todo, project = _agent_start_context(todo_id)
+    folder = None
+    if (payload.folder or "").strip():
+        found = agent_start.resolve_folder(payload.folder)
+        if found is None:
+            raise HTTPException(400, "That folder doesn't exist on this Mac. Use a full path, such as ~/Projects/example.")
+        folder = str(found)
+    prompt = agent_start.build_prompt(
+        todo, project, folder=folder, mode=payload.mode, instructions=payload.instructions,
+        api=f"http://127.0.0.1:{os.environ.get('AGENDA_PORT', '8552')}")
+    return prompt, folder
+
+
+@app.get("/api/agent-start/agents")
+async def agent_start_agents():
+    """The agents installed on this Mac: one button each on every todo."""
+    _agent_start_conn()
+    agents = await asyncio.to_thread(agent_start.installed_agents)
+    return {"agents": [{"key": a.key, "label": a.label, "two_steps": a.two_steps} for a in agents]}
+
+
+@app.get("/api/agent-start/icons/{key}")
+async def agent_start_icon(key: str):
+    _agent_start_conn()
+    agent = agent_start.get_agent(key)
+    png = await asyncio.to_thread(agent_start.icon, agent) if agent else None
+    if png is None:
+        raise HTTPException(404, "no icon")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/todos/{todo_id}/agent-start")
+async def agent_start_choices(todo_id: int):
+    """What the Start with agent panel offers: the todo's folders and warnings."""
+    todo, project = _agent_start_context(todo_id)
+    folders = await asyncio.to_thread(agent_start.folder_choices, todo, project)
+    own = await asyncio.to_thread(agent_start.folder_choices, todo, {})
+    return {
+        "folders": folders,
+        "todo_folder": own[0] if own else None,
+        "project_id": project["id"],
+        "running": todo["running"],
+        "owner": todo["owner"],
+        "has_details": bool(todo["notes"] or todo["brief"]),
+    }
+
+
+@app.post("/api/todos/{todo_id}/agent-start/prompt")
+async def agent_start_prompt(todo_id: int, payload: AgentStart):
+    """The exact prompt Start would fill in. Opens nothing."""
+    prompt, folder = _agent_start_prompt(todo_id, payload)
+    return {"prompt": prompt, "folder": folder}
+
+
+@app.post("/api/todos/{todo_id}/agent-start")
+async def start_agent(todo_id: int, payload: AgentStartOpen):
+    """Open the agent's app with the folder and prompt filled in. The user sends it."""
+    prompt, folder = _agent_start_prompt(todo_id, payload)
+    agent = agent_start.get_agent(payload.agent)
+    if agent is None:
+        raise HTTPException(400, "unknown agent")
+    if sys.platform != "darwin":
+        raise HTTPException(501, "only on macOS")
+    command = agent_start.open_commands(agent, prompt, folder).get(payload.step)
+    if command is None:
+        raise HTTPException(400, "this agent has no separate folder step")
+    done = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise HTTPException(502, f"macOS couldn't open {agent.label}. Copy the prompt instead.")
+    return {"opened": payload.step, "agent": agent.key}
+
+
+# Suggested instructions (Labs switch suggest_instructions; suggest.py)
+
+class AgentStartSuggest(BaseModel):
+    model: str = Field("", max_length=200)
+    folder: Optional[str] = Field(None, max_length=4096)
+    typed: str = Field("", max_length=suggest.MAX_TYPED)
+
+
+def _require_suggestions() -> None:
+    if features.effective_value(db.get_conn(), "suggest_instructions") is not True:
+        raise HTTPException(404, "Suggest instructions is off. Turn it on in Settings, under Labs.")
+
+
+@app.get("/api/suggest/models")
+async def suggest_models():
+    """Models installed in Ollama that run on this Mac, and the one used by default."""
+    _require_suggestions()
+    installed = await asyncio.to_thread(suggest.models)
+    return {"models": installed, "default": suggest.default_model(installed)}
+
+
+@app.post("/api/todos/{todo_id}/agent-start/suggest")
+async def agent_start_suggest(todo_id: int, payload: AgentStartSuggest):
+    """One draft instruction from a local model. Empty when there's none to offer."""
+    _require_suggestions()
+    todo, project = _agent_start_context(todo_id)
+    installed = await asyncio.to_thread(suggest.models)
+    model = payload.model if payload.model in installed else suggest.default_model(installed)
+    if model is None:
+        return {"text": ""}
+    def titles(where: str, *values: Any) -> list[str]:
+        return [row["text"] for row in db.get_conn().execute(
+            f"SELECT text FROM todos WHERE project_id = ? AND {where} LIMIT 8", (project["id"], *values))]
+    parent = todo["parent_id"] or 0
+    around = {
+        "parent": titles("id = ?", parent),
+        "steps": titles("parent_id = ? AND completed = 0 ORDER BY display_order, id", todo_id),
+        "nearby": titles("id NOT IN (?, ?) AND COALESCE(parent_id, 0) != ? AND completed = 0 "
+                         "ORDER BY display_order, id", todo_id, parent, todo_id),
+        "done": titles("completed = 1 ORDER BY completed_at DESC"),
+    }
+    try:
+        text = await asyncio.to_thread(
+            suggest.suggest, model, todo, project, around, agent_start.resolve_folder(payload.folder), payload.typed)
+    except suggest.Unavailable:
+        text = ""
+    return {"text": text}
 
 
 # ---------------------------------------------------------------------------

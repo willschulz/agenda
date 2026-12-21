@@ -106,6 +106,32 @@ FEATURES: tuple[Feature, ...] = (
         tutorial="web:custom-style",
     ),
     Feature(
+        key="start_with_agent",
+        label="Start with Claude or Codex",
+        summary="Adds buttons to each todo that open Claude or Codex in the right "
+                "folder, with the first message written for you to check and send.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="start_with_agent.md",
+        contributors=("pjesscarter",),
+        tutorial="web:start-with-agent",
+    ),
+    Feature(
+        key="suggest_instructions",
+        label="Suggest instructions",
+        summary="Drafts your instructions when you start an agent on a todo, in grey, for you to "
+                "accept or ignore. Needs Start with Claude or Codex, and the free Ollama app on this Mac.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="suggest_instructions.md",
+        contributors=("pjesscarter",),
+        tutorial="web:suggest-instructions",
+    ),
+    Feature(
         key="calendar",
         label="Calendar",
         summary="A month calendar above the board, with a big circle for each day's points. "
