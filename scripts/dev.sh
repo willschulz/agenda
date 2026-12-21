@@ -99,7 +99,9 @@ fi
 URL="http://127.0.0.1:$PORT/"
 echo "==> Agenda dev server: $URL  (data: ${DB#$ROOT/}; Ctrl-C to stop)"
 if [[ "$open_browser" == 1 ]]; then
-    ( sleep 2; open "$URL" ) &
+    # ?tutorial=none: a half-finished chapter this browser kept for the
+    # address (from an earlier dev board) shouldn't take over this one.
+    ( sleep 2; open "${URL}?tutorial=none" ) &
 fi
 # exec: this script's PID is uvicorn's reload supervisor, so `kill <pid>` stops
 # the whole server. main.py ends open board streams on shutdown; the graceful

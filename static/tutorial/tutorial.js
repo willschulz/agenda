@@ -1294,6 +1294,13 @@
       history.replaceState(null, '', location.pathname + (q ? '?' + q : '') + location.hash);
     }
     if (want === 'map') return openMap();
+    // ?tutorial=none: don't resume a chapter this browser left unfinished (a
+    // dev board on a reused address, say). A brand-new board still gets its
+    // first-run offer below.
+    if (want === 'none') {
+      T.progress.current = null; T.made = { todo: [], project: [] };
+      saveProgress();
+    }
     if (want && T.content.chapters.some(c => c.id === want)) return runChapter(want, 0);
 
     // A reload in the middle of a chapter picks up at the same step.

@@ -462,6 +462,16 @@
     background: none; border: none; padding: 0; font: inherit; font-size: 11px;
     color: var(--accent); cursor: pointer; text-decoration: underline;
   }
+  #labs-modal {
+    border: none; border-radius: var(--radius); box-shadow: 0 8px 40px rgba(0,0,0,0.18);
+    padding: 0; width: 560px; max-width: calc(100vw - 32px); max-height: 80vh; margin: auto;
+    background: var(--bg-elevated); color: var(--text); overflow: hidden;
+  }
+  #labs-modal[open] { display: flex; flex-direction: column; }
+  #labs-modal::backdrop { background: rgba(0,0,0,0.35); }
+  .labs-body { overflow-y: auto; flex: 1 1 auto; min-height: 0; padding: 4px 20px 20px; }
+  .labs-body > .settings-hint { margin: 0 0 14px; }
+  .labs-body .feature-list { gap: 18px; }
   #feature-doc-modal {
     border: none;
     border-radius: var(--radius);
@@ -3704,12 +3714,6 @@
       puts things back as they were and keeps anything it saved.</p>
     <div class="feature-list" id="setting-features-list"></div>
   </div>
-  <div class="settings-group" style="margin-top:20px" id="setting-labs" hidden>
-    <label>Labs</label>
-    <p class="settings-hint">Experiments, still being tried out. They may change or go away.
-      Turning one off puts things back as they were and keeps anything it saved.</p>
-    <div class="feature-list" id="setting-labs-list"></div>
-  </div>
   <div class="settings-group" style="margin-top:20px">
     <label>Order projects in each row</label>
     <div class="theme-control" id="setting-board-sort">
@@ -3748,6 +3752,13 @@
       <p class="settings-hint" id="custom-style-status" role="status"></p>
       <p class="settings-hint" id="custom-style-rescue">For the whole board on this Mac, light and dark. If a style ever hides Settings, press <kbd>Esc</kbd> three times quickly: it’s paused until the style changes.</p>
     </div>
+  </div>
+  <!-- Labs: one line here; the experiments themselves are in #labs-modal,
+       so Settings stays the same length however many there are. -->
+  <div class="settings-group" style="margin-top:20px" id="setting-labs" hidden>
+    <label>Labs</label>
+    <p class="settings-hint" id="setting-labs-summary"></p>
+    <div><button id="setting-open-labs" class="rows-btn small" type="button">Open Labs…</button></div>
   </div>
   <!-- The Mac app's own settings: shown only inside the Mac app (the
        agendaSettings bridge); filled by refreshThisMac(). -->
@@ -3826,6 +3837,17 @@
   <div class="cv-modal-body" id="cv-modal-body"></div>
 </dialog>
 
+<dialog id="labs-modal" aria-labelledby="labs-title">
+  <div class="cv-modal-header">
+    <h2 id="labs-title">Labs</h2>
+    <button id="labs-close" class="btn-icon" type="button" aria-label="Close">&#x2715;</button>
+  </div>
+  <div class="labs-body">
+    <p class="settings-hint">Experiments, still being tried out. They may change or go away.
+      Turning one off puts things back as they were and keeps anything it saved.</p>
+    <div class="feature-list" id="setting-labs-list"></div>
+  </div>
+</dialog>
 <dialog id="feature-doc-modal" aria-labelledby="feature-doc-title">
   <div class="cv-modal-header">
     <h2 id="feature-doc-title">About this feature</h2>
@@ -4113,6 +4135,12 @@ function renderFeatureSettings() {
     const items = _features.filter(f => f.stage === stage);
     group.hidden = items.length === 0;
     list.replaceChildren(...items.map(renderFeatureRow));
+    if (stage === 'labs') {
+      const on = items.filter(f => { const v = agendaFeature(f.key); return v !== f.default && v !== false && v != null; });
+      document.getElementById('setting-labs-summary').textContent =
+        `Experiments, still being tried out: ${items.length} to try` +
+        (on.length ? `, ${on.length} on (${on.map(f => f.label).join(', ')}).` : ', none on.');
+    }
   }
   if (typeof _renderCustomStyle === 'function') _renderCustomStyle();
 }
@@ -4244,6 +4272,17 @@ function featureCanShowMe(f) {
   return !!(f.tutorial && window.Tutorial && window.Tutorial.startChapter)
     && (f.kind !== 'bool' || agendaFeature(f.key) === true);
 }
+
+function openLabs() {
+  renderFeatureSettings();
+  const modal = document.getElementById('labs-modal');
+  if (!modal.open) modal.showModal();
+}
+document.getElementById('setting-open-labs')?.addEventListener('click', openLabs);
+document.getElementById('labs-close')?.addEventListener('click', () => document.getElementById('labs-modal').close());
+document.getElementById('labs-modal')?.addEventListener('click', event => {
+  if (event.target === event.currentTarget) event.currentTarget.close();  // a click on the backdrop
+});
 
 function startFeatureTutorial(f) {
   // The chapter closes Settings and any dialog itself before it starts.

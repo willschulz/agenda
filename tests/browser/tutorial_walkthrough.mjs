@@ -641,10 +641,18 @@ async function replayFromMap() {
 async function playFeatureChapters() {
   const chapters = (await evaluate('window.__tutorial.chapters()')).filter(c => c.feature);
   for (const c of chapters) {
-    const row = `#settings-pane [data-feature="${c.feature}"]`;
     await evaluate(`location.reload()`);
     await waitFor(async () => { const s = await snap().catch(() => null); return s && s.phase === 'idle'; }, 20000, 'the board after reload');
     await click('#settings-btn');
+    // Labs switches live in their own dialog, opened from Settings.
+    const inLabs = await evaluate(`!!document.querySelector('#labs-modal [data-feature="${c.feature}"]')`);
+    if (inLabs) {
+      await evaluate(`document.getElementById('setting-open-labs').scrollIntoView({ block: 'center' })`);
+      await sleep(200);
+      await click('#setting-open-labs');
+      await waitFor(() => evaluate(`document.getElementById('labs-modal').open`), 5000, 'Labs to open');
+    }
+    const row = `${inLabs ? '#labs-modal' : '#settings-pane'} [data-feature="${c.feature}"]`;
     await evaluate(`document.querySelector('${row}').scrollIntoView({ block: 'center' })`);
     await sleep(200);
     if (await rectOf(`${row} .feature-showme`)) fail(`${c.feature}: Show me is offered while the switch is off`);
