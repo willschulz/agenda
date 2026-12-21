@@ -46,6 +46,12 @@ struct ContentView: View {
                 }
             }
         }
+        .overlay(alignment: .bottomTrailing) {
+            OwnCodeBadge(state: serverController.supervisor.ownCode) {
+                Task { await serverController.useBuiltInCode() }
+            }
+            .padding(10)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .agendaOpenMeetingRecorder)) { _ in
             // The recorder opens under the board's mic button.
             NSApp.activate(ignoringOtherApps: true)
@@ -147,5 +153,63 @@ struct OfflineFallbackView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
+    }
+}
+
+/// A small marker while the board runs from the user's own copy of
+/// Agenda's code, or when a copy is set but couldn't be used. Hidden when
+/// the app runs its built-in code, as it does for nearly everyone.
+struct OwnCodeBadge: View {
+    let state: OwnCodeState
+    let useBuiltIn: () -> Void
+    @State private var showingDetail = false
+
+    var body: some View {
+        switch state {
+        case .off:
+            EmptyView()
+        case .running(let path):
+            badge(
+                symbol: "hammer.fill",
+                title: "Your own code",
+                detail: "Agenda is running the code in \(path). Sync and your iPhone work as usual.",
+                tint: .accentColor
+            )
+        case .notUsed(let reason):
+            badge(
+                symbol: "exclamationmark.triangle.fill",
+                title: "Built-in code",
+                detail: reason,
+                tint: .orange
+            )
+        }
+    }
+
+    private func badge(symbol: String, title: String, detail: String, tint: Color) -> some View {
+        Button {
+            showingDetail.toggle()
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.regularMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("own-code-badge")
+        .help(detail)
+        .popover(isPresented: $showingDetail, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(detail)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Use built-in code") {
+                    showingDetail = false
+                    useBuiltIn()
+                }
+            }
+            .padding(14)
+            .frame(width: 300)
+        }
     }
 }

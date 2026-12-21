@@ -44,7 +44,7 @@ final class LocalServerController: ObservableObject {
     func start() async {
         activeURL = nil
         await supervisor.start()
-        if await supervisor.waitUntilReady() {
+        if await readyOrFallBack() {
             activeURL = supervisor.localURL
             serverStarted = true
             startCloudKitIfAvailable()
@@ -76,7 +76,7 @@ final class LocalServerController: ObservableObject {
         if supervisor.status != .ready {
             await supervisor.restart()
         }
-        if await supervisor.waitUntilReady() {
+        if await readyOrFallBack() {
             activeURL = supervisor.localURL
         }
     }
@@ -84,9 +84,36 @@ final class LocalServerController: ObservableObject {
     func restart() async {
         activeURL = nil
         await supervisor.restart()
-        if await supervisor.waitUntilReady() {
+        if await readyOrFallBack() {
             activeURL = supervisor.localURL
         }
+    }
+
+    /// Waits for the server. If it was running the user's own code and that
+    /// didn't come up, starts the built-in code instead, so a broken copy
+    /// never leaves the user without their board.
+    private func readyOrFallBack() async -> Bool {
+        if await supervisor.waitUntilReady() { return true }
+        guard case .running = supervisor.ownCode else { return false }
+        let detail: String
+        if case .error(let message) = supervisor.status {
+            detail = message.hasSuffix(".") ? String(message.dropLast()) : message
+        } else {
+            detail = "it didn't become ready"
+        }
+        supervisor.stopUsingOwnCode(
+            reason: "Your own code didn't start (\(detail)), so Agenda is using its built-in code. Ask your agent to check it.",
+            forget: false
+        )
+        await supervisor.restart()
+        return await supervisor.waitUntilReady()
+    }
+
+    /// "Use built-in code": forget the user's own copy and restart on the
+    /// app's own code.
+    func useBuiltInCode() async {
+        supervisor.stopUsingOwnCode(reason: nil, forget: true)
+        await restart()
     }
 
     func navigationFailed() {

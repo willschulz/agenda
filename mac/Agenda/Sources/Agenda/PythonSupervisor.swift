@@ -17,12 +17,31 @@ enum PythonStatus: Equatable {
     }
 }
 
+/// Whether the server runs from the user's own copy of Agenda's code
+/// ("run my own code", CONTRIBUTING.md) instead of the app's built-in code.
+enum OwnCodeState: Equatable {
+    /// Built-in code (no own copy set).
+    case off
+    /// Running the copy at this path.
+    case running(String)
+    /// An own copy is set but isn't in use, for this reason; built-in code runs.
+    case notUsed(String)
+}
+
 /// Owns the bundled Python/uvicorn child process. No host Python or shell PATH
 /// is used: every executable and source path comes from the app bundle.
 @MainActor
 final class PythonSupervisor: ObservableObject {
     @Published private(set) var status: PythonStatus = .stopped
     @Published private(set) var logLines: [String] = []
+    @Published private(set) var ownCode: OwnCodeState = .off
+
+    /// The user default holding the path of the user's own copy of Agenda's
+    /// code. `scripts/use-my-code.sh` sets and clears it.
+    static let ownCodeDefaultsKey = "AgendaOwnCodePath"
+    /// Set when the own copy failed to start this launch, so a restart
+    /// doesn't try it again until the user (or their agent) does.
+    private var skipOwnCode = false
 
     let port = AgendaRuntime.port
     var localURL: URL { URL(string: "http://127.0.0.1:\(port)/")! }
@@ -41,7 +60,7 @@ final class PythonSupervisor: ObservableObject {
 
         await terminateRecordedStaleProcess()
 
-        guard let paths = bundledPaths() else {
+        guard let paths = serverPaths() else {
             status = .error("Embedded Python or Agenda server is missing from this app bundle.")
             return
         }
@@ -87,7 +106,11 @@ final class PythonSupervisor: ObservableObject {
             process = child
             try child.run()
             writePIDFile(child.processIdentifier)
-            appendLog("Started bundled Python (writable)")
+            if case .running(let path) = ownCode {
+                appendLog("Started bundled Python with your own code from \(path)")
+            } else {
+                appendLog("Started bundled Python (writable)")
+            }
             startHealthTimer()
         } catch {
             process = nil
@@ -172,6 +195,74 @@ final class PythonSupervisor: ObservableObject {
             .compactMap { Int32($0) } ?? []
         for pid in pids { Darwin.kill(pid, SIGTERM) }
         appendLog("Stopped \(pids.count) stale process(es) on port \(port).")
+    }
+
+    /// Stop using the own copy: after it failed to start (`reason` says why)
+    /// or because the user chose built-in code (`forget` also clears the
+    /// setting). The caller restarts the server.
+    func stopUsingOwnCode(reason: String?, forget: Bool) {
+        if forget {
+            UserDefaults.standard.removeObject(forKey: Self.ownCodeDefaultsKey)
+            skipOwnCode = false
+            ownCode = .off
+        } else {
+            skipOwnCode = true
+            ownCode = .notUsed(reason ?? "Your own code didn't start.")
+        }
+        if let reason { appendLog(reason) }
+    }
+
+    /// The bundled Python plus either the bundled server or the user's own
+    /// copy, if one is set and passes `own_code_check.py`.
+    private func serverPaths() -> (python: URL, server: URL)? {
+        guard let bundled = bundledPaths() else { return nil }
+        // A developer's environment override (scripts, tests) wins.
+        if ProcessInfo.processInfo.environment["AGENDA_EMBEDDED_SERVER"] != nil {
+            ownCode = .off
+            return bundled
+        }
+        guard
+            let raw = UserDefaults.standard.string(forKey: Self.ownCodeDefaultsKey),
+            !raw.isEmpty
+        else {
+            ownCode = .off
+            return bundled
+        }
+        if skipOwnCode { return bundled }
+        let copy = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
+        if let reason = ownCodeProblem(python: bundled.python, server: bundled.server, copy: copy) {
+            ownCode = .notUsed(reason)
+            appendLog("Not using your own code: \(reason)")
+            return bundled
+        }
+        ownCode = .running(copy.path)
+        return (bundled.python, copy)
+    }
+
+    /// Runs the bundled `own_code_check.py`; nil means the copy may run.
+    private func ownCodeProblem(python: URL, server: URL, copy: URL) -> String? {
+        let checker = server.appendingPathComponent("own_code_check.py")
+        guard FileManager.default.fileExists(atPath: checker.path) else {
+            return "This version of Agenda can't check your own code."
+        }
+        let check = Process()
+        let output = Pipe()
+        check.executableURL = python
+        check.arguments = ["-I", checker.path, server.path, copy.path]
+        check.currentDirectoryURL = server
+        check.standardOutput = output
+        check.standardError = output
+        check.environment = ["PYTHONDONTWRITEBYTECODE": "1", "PATH": "/usr/bin:/bin"]
+        do {
+            try check.run()
+        } catch {
+            return "Couldn't check your own code: \(error.localizedDescription)"
+        }
+        check.waitUntilExit()
+        let text = String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if check.terminationStatus == 0 { return nil }
+        return text.isEmpty ? "Your own code didn't pass the check." : text
     }
 
     private func bundledPaths() -> (python: URL, server: URL)? {

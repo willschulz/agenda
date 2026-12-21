@@ -111,7 +111,7 @@ cp "$REPO_DIR/main.py" "$REPO_DIR/db.py" "$REPO_DIR/seed.py" \
    "$REPO_DIR/todo_structure.py" "$REPO_DIR/meetings.py" "$REPO_DIR/meeting_drop.py" "$REPO_DIR/meeting_store.py" "$REPO_DIR/meeting_shred.py" "$REPO_DIR/meeting_crypto_trial.py" \
    "$REPO_DIR/usage_collect.py" "$REPO_DIR/usage_ledger.py" \
    "$REPO_DIR/usage_quota.py" "$REPO_DIR/usage_statusline.py" "$REPO_DIR/features.py" \
-   "$REPO_DIR/custom_style.py" \
+   "$REPO_DIR/custom_style.py" "$REPO_DIR/own_code_check.py" \
    "$REPO_DIR/pricing.json" \
    "$DEST/Contents/Resources/server/"
 cp -R "$REPO_DIR/static" "$DEST/Contents/Resources/server/static"
