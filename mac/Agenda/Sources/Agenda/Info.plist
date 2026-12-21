@@ -26,7 +26,7 @@
          CFBundleVersion is the build number and must increase monotonically
          for Sparkle to recognize an update. -->
     <key>CFBundleVersion</key>
-    <string>21</string>
+    <string>25</string>
     <key>CFBundleShortVersionString</key>
     <string>0.11.0</string>
 
