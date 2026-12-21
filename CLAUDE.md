@@ -16,9 +16,71 @@ working with the project's maintainer and their own workspace has rules for
 Agenda (for example, about merging PRs or deploying to their installed app),
 follow those rules where they differ from this file.
 
+## When the user asks you to change their Agenda
+
+Most people sending you here aren't developers. They've told you something
+like "follow AGENTS.md when I ask for changes to Agenda" and then asked for
+a feature. Do the whole job below without asking them to learn any of it:
+they should see their change appear in their everyday Agenda, and hear from
+you in plain words what you did. Ask them only for decisions (what the
+feature should do, whether it looks right) and for the one-time GitHub
+sign-in.
+
+1. **Set up once.** Check the installed app:
+   `scripts/use-my-code.sh status` (from a checkout) tells you whether their
+   Agenda can run their own code; if it says it's too old, ask them to
+   choose **Agenda → Check for Updates…**. Work in a fork kept in one
+   stable folder (for example `~/agenda`):
+   `gh repo fork willschulz/agenda --clone` (the user may need to run
+   `gh auth login` once; let them do the sign-in themselves). The fork's
+   `upstream` remote is this repository.
+2. **Plan the switch** (see "Every feature is a switch") and tell the user
+   in a sentence what you'll build and how it's turned on.
+3. **Build it on its own branch from upstream:**
+   `git fetch upstream && git switch -c <short-name> upstream/main`. Write
+   tests, run `scripts/check.sh`, and look at it yourself in
+   `scripts/dev.sh` (port 8551, a throwaway board) until it works. Don't
+   make the user test half-finished work.
+4. **Put it in their Agenda:** run `scripts/use-my-code.sh on` from the
+   folder whose code should run. It backs up their board, restarts Agenda on
+   that code and reports what's running. Agenda keeps its signature, so
+   iCloud sync, the iPhone app and meetings keep working. Restarting stops
+   a meeting recording on this Mac, so ask first if they might be in one.
+   Then tell them it's in their Agenda, and that the **Your own code** label
+   in the board's bottom-right corner shows it. After further edits:
+   `scripts/use-my-code.sh reload`.
+5. **More than one unmerged feature?** Keep a local branch `my-agenda` that
+   merges `upstream/main` and each of their feature branches, and run their
+   Agenda from that (`git switch my-agenda && git merge <branch>`, then
+   `reload`). Never put `my-agenda` in a PR.
+6. **Send it back.** Open one PR per feature (see "Sharing the change").
+   Tell the user it's waiting for review, and that when it's accepted it
+   reaches everyone, them included, in a normal update.
+7. **After their Agenda updates,** run `scripts/use-my-code.sh status`. If
+   everything they're running is in the release, `scripts/use-my-code.sh off`
+   returns them to the built-in code. Otherwise rebuild `my-agenda` on the
+   new `upstream/main` and `reload`.
+
+If `use-my-code.sh` refuses because the copy's **sync code** differs from
+the installed app's, the two are on different versions. If their copy is
+older, update it from `upstream/main`. If `upstream/main` is newer than
+their app on sync, base the copy on their installed version instead
+(`git fetch upstream --tags`, then the `v<version>` tag that matches
+**Agenda → About**), or wait for the update. Never edit sync code to get
+past the check. If their copy fails to start, `status` prints its error;
+Agenda itself falls back to its built-in code (an orange **Built-in code**
+label), so their board is never out of reach.
+
+Changes to the native Mac app (`mac/Agenda/Sources/`: windows, menus,
+Settings panes, sync) can't run this way. Build and try those in the
+Agenda Sandbox (below), send the PR, and tell the user it arrives with an
+update.
+
 ## The one rule that protects the user's data
 
-There are two Agendas on this Mac, and you only ever test against the second.
+There are two Agendas on this Mac. You test only against the second; the
+first runs their code only through `scripts/use-my-code.sh`, once a change
+works.
 
 | | Installed Agenda | Your development copy |
 |---|---|---|
@@ -31,15 +93,11 @@ There are two Agendas on this Mac, and you only ever test against the second.
   own data, use `scripts/dev.sh --my-board`: it copies Agenda's newest
   backup (never the live database) into `data/my-board.db`, leaves meetings
   out, and switches off usage tracking in the copy.
-- **Never** run `mac/Agenda/install.sh` or `scripts/install-my-build.sh`
-  unless the user explicitly asks for it after you've explained the cost.
-  Either one replaces their installed app with a build of their own that
-  uses their real board, has no iCloud sync, and doesn't update itself.
-  When they want their unreleased features day to day, use
-  `scripts/install-my-build.sh` (see "Your own build, every day" in
-  CONTRIBUTING.md): it backs up first and builds upstream `main` plus their
-  branches. Show them `--dry-run` first. Don't pass `--replace-signed` to
-  `install.sh` on your own.
+- **Never** run `mac/Agenda/install.sh` or `scripts/install-my-build.sh`.
+  Either one replaces their signed app with an unsigned build that has no
+  iCloud sync (so no iPhone and no meetings from the phone) and doesn't
+  update itself. `scripts/use-my-code.sh` is how their changes reach their
+  everyday Agenda. Those two scripts are for the maintainer.
 - If the user's agent setup includes Agenda's pickup/closeout workflow or
   its MCP server (tools such as `start_work` and `close_out`), using them to
   track *this* work on their board is fine. That's using Agenda, not testing
@@ -159,7 +217,8 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
 
 ## Before you say it's done
 
-1. Show the user the change running in `scripts/dev.sh` (or the sandbox app).
+1. Check the change yourself in `scripts/dev.sh` (or the sandbox app), then
+   show it to the user in their own Agenda (`scripts/use-my-code.sh on`).
 2. Add or update a test where practical: Python in `tests/test_*.py`
    (`unittest`), Swift in `mac/Agenda/Tests/` or `apple/AgendaSyncCore/Tests/`.
 3. **Teach it in Learn Agenda, or say why not.** Every change someone can

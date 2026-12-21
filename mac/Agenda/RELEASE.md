@@ -213,6 +213,15 @@ gh release view "v$(/usr/libexec/PlistBuddy \
   --repo willschulz/agenda-releases
 ```
 
+Then tag the source commit the release was built from, so contributors can
+base their own code on exactly what users run (`scripts/use-my-code.sh`
+refuses a copy whose sync code differs from the installed app's):
+
+```bash
+git tag v<version> <commit the DMG was built from>
+git push origin v<version>
+```
+
 The first Sparkle-bearing release requires one final manual install for users
 of 0.2.0. Later releases appear through **Agenda → Check for Updates…**.
 

@@ -9,7 +9,7 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
   install, account, or server needed.
 - **Your data stays on your Mac**: one SQLite database, with optional private
   iCloud sync to the companion iOS app on signed builds (turn on Settings →
-  This Mac → Sync with iPhone and iPad).
+  This Mac → Sync with iPhone and iPad; setup in [docs/IPHONE.md](docs/IPHONE.md)).
 - **Agent-ready**: a local HTTP API plus a portable pickup/closeout workflow
   for Claude Code and Cursor.
 - **On-device intelligence only**: optional Apple Foundation Models titles and
@@ -19,6 +19,9 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
 > [agenda-releases](https://github.com/willschulz/agenda-releases/releases).
 > Installed copies update themselves through Sparkle. This repository is the
 > source code.
+>
+> **New here?** [Start here](docs/START.md): install, put it on your iPhone,
+> and change Agenda by asking your own AI agent.
 
 ## Contents
 

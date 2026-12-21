@@ -6,37 +6,28 @@ and the few rules that keep the project healthy.
 ## New to this? Building a feature with an AI agent
 
 You don't need to know Python, Swift, or git to contribute. An AI coding
-agent can do the typing, and this repository tells it how to work here
-safely. A first feature usually looks like this:
+agent does the work, and this repository tells it how. If you haven't set
+Agenda up yet, start with [docs/START.md](docs/START.md).
 
-1. **Keep using the release app** for your real work. Your experiments
-   never touch it or its data.
-2. **Get the code:** `gh repo clone willschulz/agenda` (or `git clone`), then
-   `cd agenda`. You need the [GitHub CLI](https://cli.github.com) signed in
-   (`gh auth login`) to open pull requests.
-3. **Start your agent in that folder** (for example, run `claude`) and
-   describe the feature the way you'd describe it to a colleague: what you
-   want to see, and why.
-4. **Look at it.** The agent runs a private copy of Agenda at
-   `http://127.0.0.1:8551` with its own starter board. Click around, and keep
-   asking for changes until it's right. To try it on your own projects and
-   deadlines instead, ask for `scripts/dev.sh --my-board`, which uses a copy
-   of your board made from Agenda's latest backup.
-5. **Optional: connect your agent to your own board.** Agenda's
-   [MCP server](agent-integration/docs/MCP.md) lets the agent track the work
-   on your real board (the practice copy stays separate). In Agenda, open
-   **Settings → Agent tools (MCP)** and copy the Claude Code command (or the
-   JSON for other clients). If your Agenda doesn't have that section yet,
-   it arrives with the next update; until then, from this folder:
-   `claude mcp add --scope user agenda -- python3 "$PWD/agent-integration/mcp/agenda_mcp.py"`.
-6. **Ask the agent to open a pull request.** It runs the checks and writes up
-   the change. The maintainer reviews it, and once it's merged, it arrives
-   in everyone's Agenda, yours included, through the next automatic update.
+1. **Install the official Agenda** from the
+   [download page](https://willschulz.github.io/agenda-releases/) and use it
+   as usual.
+2. **Tell your agent once:** "When I ask you to change Agenda, follow
+   https://github.com/willschulz/agenda/blob/main/AGENTS.md". (Claude Code,
+   Codex, Cursor and others all read that file.)
+3. **Ask for what you want,** the way you'd describe it to a colleague:
+   what you want to see, and why.
+4. **Look at it in your own Agenda.** When the change works, your agent
+   switches your everyday Agenda to run it, with iCloud sync and the iPhone
+   app still working. The **Your own code** label in the bottom-right
+   corner shows it. Keep asking for changes until it's right.
+5. **It comes back to everyone.** Your agent sends the change to the
+   project as a pull request (you'll need a free GitHub account, and to sign
+   in once when it asks). Once the maintainer accepts it, it arrives in
+   everyone's Agenda, yours included, through the next automatic update.
 
-Want your feature in your everyday Agenda before it's merged and released?
-See [Your own build, every day](#your-own-build-every-day). Sending the
-change back as a PR is still how it reaches everyone, and how you end up
-back on the official release with your feature in it.
+If something looks wrong, click the label and choose **Use built-in code**,
+or ask your agent to switch back.
 
 Small, single-purpose pull requests are easiest to review and ship fastest.
 If you have an idea but don't want to build it, open a
@@ -242,41 +233,57 @@ migration or anything destructive against real data, back up first with
 **Settings → Reveal Backups in Finder**. Agenda also keeps automatic
 snapshots.
 
-## Your own build, every day
+## Your change in your everyday Agenda
 
 Vibe-coding needs a fast loop, and a feature waiting for review shouldn't
-keep you from using it. Once it works in `scripts/dev.sh`, you can run it as
-your everyday Agenda with `scripts/install-my-build.sh` (needs Xcode or the
-Command Line Tools):
+keep you from using it. `scripts/use-my-code.sh` runs your installed,
+official Agenda on your own copy of its code:
 
 ```bash
-scripts/install-my-build.sh --dry-run          # show what would be built
-scripts/install-my-build.sh my-calendar        # main + that branch
-scripts/install-my-build.sh calendar tweaks    # main + several branches
+scripts/use-my-code.sh on       # run this checkout's code (backs up your board first)
+scripts/use-my-code.sh reload   # restart Agenda after more edits
+scripts/use-my-code.sh status   # which code is running, and why
+scripts/use-my-code.sh off      # back to the app's built-in code
 ```
 
-It builds current upstream `main` plus the branches you name, in its own
-worktree (`data/my-build`), so your checkout is left alone. It backs up your
-board, then installs the result over `~/Applications/Agenda.app`. List your
-usual branches in `.my-build-branches` (one per line, gitignored) and run it
-with no arguments. Rerun it whenever `main` moves or you change a branch: it
-starts from `main` every time, so a branch that has been merged adds nothing.
+Only the Python server and the board (`main.py`, `db.py`, `static/`, ...)
+come from your copy. The app itself stays the signed release, so iCloud sync,
+the iPhone app, meetings from the phone and automatic updates all keep
+working. A small label in the board's bottom-right corner shows **Your own
+code** while it runs.
 
-The trade-off: your own build has no iCloud sync and doesn't update itself
-(rerunning the script is how it updates). Once all your branches are
-merged and released, install the official release DMG again to get sync and
-automatic updates back. Database migrations only ever add, so the release
-still opens your board.
+Two safety checks protect your board and your sync:
+
+- **Sync code must match.** Before using a copy, Agenda checks that its sync
+  code (`sync_*.py` and the `/api/sync` routes in `main.py`) is exactly the
+  installed app's (`own_code_check.py`). If not, it keeps its built-in code
+  and `status` says why. Bring your copy to the same version as your app
+  (update from `main`, or base it on the `v<version>` tag of your installed
+  release), or update the app.
+- **A broken copy falls back.** If your copy doesn't start, Agenda runs its
+  built-in code instead and shows an orange **Built-in code** label;
+  `status` prints your copy's error.
+
+Changes to the native Mac app (`mac/Agenda/Sources/`) can't run this way; try
+them in the Agenda Sandbox and they arrive with a release. To try the whole
+flow without touching your real Agenda, build the Sandbox
+(`mac/Agenda/scripts/try-first-run.sh`) and run
+`AGENDA_SANDBOX=1 scripts/use-my-code.sh on`.
+
+Once everything you run is merged and released, `scripts/use-my-code.sh off`.
+Database migrations only ever add, so the release still opens your board.
+
+`scripts/install-my-build.sh` and `mac/Agenda/install.sh` replace the signed
+app with your own build instead. Those builds have no iCloud sync and don't
+update themselves, so they're for the maintainer, not for everyday use.
 
 ## Signing, releases, and iCloud sync
 
-Contributors build ad-hoc signed copies with `install.sh` (or
-`scripts/install-my-build.sh`). Those builds run
-fully but skip iCloud sync, which needs CloudKit entitlements tied to the
-official Apple Developer team. Signed releases, notarization, and the
-Sparkle update feed are handled by the maintainer
-([`mac/Agenda/RELEASE.md`](mac/Agenda/RELEASE.md)). A merged change ships in
-the next release.
+iCloud sync needs CloudKit entitlements tied to the official Apple Developer
+team, so only the signed release syncs. Your changes still run inside it
+(above). Signed releases, notarization, and the Sparkle update feed are
+handled by the maintainer ([`mac/Agenda/RELEASE.md`](mac/Agenda/RELEASE.md)).
+A merged change ships in the next release.
 
 ## Code style
 
