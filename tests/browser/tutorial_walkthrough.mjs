@@ -515,6 +515,12 @@ const ACT = {
   },
   'remote-devices.pair': () => tut('next'),
   'remote-devices.remove': () => click('#remote-device-list .remote-device-remove'),
+  'todo-links.number': () => tut('next'),
+  'todo-links.opens': async () => {
+    await hover('.todo:not(.completed)');
+    await click('.todo:not(.completed) .todo-context-btn');
+  },
+  'todo-links.only-shows': () => click('#f-cancel'),
 };
 
 // What a feature's chapter needs on a fresh board before it can run, by

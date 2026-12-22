@@ -157,6 +157,19 @@ FEATURES: tuple[Feature, ...] = (
         contributors=("willschulz",),
         tutorial="web:remote-devices",
     ),
+    Feature(
+        key="todo_links",
+        label="Open todos from links",
+        summary="Lets a link such as agenda://todo/12, in a note, an email or a web page, "
+                "open that todo here. A link only shows the todo; it can't change anything.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="todo_links.md",
+        contributors=("willschulz",),
+        tutorial="web:todo-links",
+    ),
 )
 
 

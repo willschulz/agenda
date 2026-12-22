@@ -1025,6 +1025,52 @@
           "padding": 3
         }
       ]
+    },
+    {
+      "id": "todo-links",
+      "feature": "todo_links",
+      "title": "Open todos from links",
+      "summary": "Link to a todo from a note, an email or a web page.",
+      "wrapUp": "Write <b>agenda://todo/</b> and a todo's number anywhere that takes a link. Clicking it brings Agenda forward with that todo open.",
+      "steps": [
+        {
+          "id": "number",
+          "reveal": true,
+          "onStart": ["close", "top"],
+          "anchor": ".todo:not(.completed) .todo-id-label",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "Every todo has a number",
+          "body": "Hover a todo to see it. Put <kbd>agenda://todo/</kbd> in front, as in <kbd>agenda://todo/12</kbd>, and you have a link to that todo for a note, an email or a web page.",
+          "missingHint": "Add a todo to any project first, then come back with <b>Show me</b> in Settings.",
+          "padding": 3
+        },
+        {
+          "id": "opens",
+          "reveal": true,
+          "anchor": ".todo:not(.completed) .todo-context-btn",
+          "keepClear": ".card",
+          "placement": "right",
+          "title": "What a link opens",
+          "body": "Clicking a link brings Agenda forward and opens the todo's own window, the same one this button opens.",
+          "doThis": "Hover a todo and open its notes",
+          "missingHint": "Add a todo to any project first, then come back with <b>Show me</b> in Settings.",
+          "completeOn": "appear:#project-modal[open]",
+          "show": {"do": "click"},
+          "allowOutside": true,
+          "padding": 2
+        },
+        {
+          "id": "only-shows",
+          "anchor": "#f-cancel",
+          "title": "A link only shows the todo",
+          "body": "It never ticks, edits or deletes anything, whoever wrote it. If you're in the middle of an edit here, Agenda leaves it alone and asks you to finish first.",
+          "doThis": "Click <b>Cancel</b>",
+          "completeOn": "gone:#project-modal[open]",
+          "show": {"do": "click"},
+          "padding": 3
+        }
+      ]
     }
   ]
 }

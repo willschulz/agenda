@@ -21,5 +21,9 @@ enum AgendaRuntime {
 
     static let port: Int = isSandbox ? 8562 : 8552
 
+    /// The scheme of links to todos (TodoLink.swift). The sandbox has its own,
+    /// set by try-first-run.sh, so it never takes a click meant for the real app.
+    static let linkScheme: String = isSandbox ? "agenda-sandbox" : "agenda"
+
     static let dataFolderName: String = isSandbox ? "Agenda Sandbox" : "Agenda"
 }

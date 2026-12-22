@@ -94,6 +94,8 @@ mv "$APP_DEST/Contents/MacOS/Agenda" "$APP_DEST/Contents/MacOS/$APP_NAME"
     -c "Set :CFBundleName $APP_NAME" \
     -c "Set :CFBundleDisplayName $APP_NAME" \
     -c "Add :AgendaSandbox bool true" \
+    -c "Set :CFBundleURLTypes:0:CFBundleURLName $BUNDLE_ID.todo" \
+    -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 agenda-sandbox" \
     -c "Set :AgendaDefaultLaunchAtLogin false" \
     -c "Delete :SUFeedURL" \
     -c "Delete :SUEnableAutomaticChecks" \

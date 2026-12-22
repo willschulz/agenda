@@ -2560,6 +2560,8 @@
     transition: opacity .2s, transform .2s;
     z-index: 200;
   }
+  /* Inside a dialog (linkNotice): clear of its buttons. */
+  dialog > #toast { bottom: 68px; width: max-content; max-width: calc(100% - 32px); }
   #toast.show {
     opacity: 0.9;
     transform: translateX(-50%) translateY(0);
@@ -5362,12 +5364,12 @@ async function renderProjectMeetings() {
 // ---------------------------------------------------------------------------
 
 let _toastTimer = null;
-function toast(msg) {
+function toast(msg, ms = 1600) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.add('show');
   if (_toastTimer) clearTimeout(_toastTimer);
-  _toastTimer = setTimeout(() => el.classList.remove('show'), 1600);
+  _toastTimer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
 function setStatus(msg) {
@@ -8786,6 +8788,7 @@ async function openTodoContextModal(todo) {
     badge.style.display = 'none';
   }
 
+  _todoDialogAsOpened = todoDialogState();
   modal.showModal();
   showTodoUsage(todo.id);
   // Keep the top of the dialog (and any brief) in view.
@@ -10097,6 +10100,7 @@ async function _reloadOnce() {
     scheduleProactiveRecap();
       if (_hasPendingLLM()) _schedulePendingPoll();
     refreshStaleTodoNotes();
+    boardReadyForLinks();
   } catch (err) {
     setStatus('offline');
     toast(err.message);
@@ -10440,6 +10444,87 @@ function scrollToTodo(todo, project) {
   } else {
     requestAnimationFrame(doScroll);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Links to todos (Labs switch todo_links): agenda://todo/<number>, which the
+// Mac app passes to agendaOpenTodo(), and #todo=<number> on the board's own
+// address in a browser. A link can come from any web page, so all it may do is
+// show a todo: no writes, and never over something the user is in the middle of.
+// ---------------------------------------------------------------------------
+let _boardReady = false;      // the first load has finished
+let _todoLinkWaiting = null;  // a link that arrived before it
+let _todoDialogAsOpened = '';
+
+/** Everything the user can edit in the todo dialog, to tell whether they have. */
+function todoDialogState() {
+  return JSON.stringify([pendingNotes, fPaths.value, fTodoDeadline.value, fTodoDay.value, fTodoOwner.value,
+    fBriefInput.value, fNoteInput.value, _notesEditRef.idx]);
+}
+
+function todoNumberFrom(value) {
+  const digits = String(value ?? '');
+  return /^[1-9][0-9]{0,14}$/.test(digits) ? Number(digits) : null;
+}
+
+/** Say why a link didn't open its todo: longer than a usual toast, as the
+ *  user has only just come here, and above any dialog that's in the way. */
+function linkNotice(message) {
+  const el = document.getElementById('toast');
+  const dialog = document.querySelector('dialog[open]');
+  if (dialog) {
+    // Nothing outside a modal dialog can show above it, so visit it for a while.
+    dialog.appendChild(el);
+    setTimeout(() => document.body.appendChild(el), 4300);
+  }
+  toast(message, 4000);
+}
+
+/** Show the todo with this number. The Mac app calls this for agenda:// links. */
+async function agendaOpenTodo(value) {
+  const id = todoNumberFrom(value);
+  if (id === null) { linkNotice("That link doesn't name a todo"); return; }
+  if (!_boardReady) { _todoLinkWaiting = id; return; }
+  if (!agendaFeature('todo_links')) {
+    linkNotice('To open todos from links, turn on "Open todos from links" in Settings › Labs');
+    return;
+  }
+  const open = document.querySelector('dialog[open]');
+  if (open === modal && state.modalTodoId === id) return;
+  const replaceable = open === modal && state.modalTodoId != null && todoDialogState() === _todoDialogAsOpened;
+  if ((open && !replaceable) || document.body.classList.contains('rows-editing')) {
+    linkNotice(`Finish what's open here first, then click the link to #${id} again`);
+    return;
+  }
+  const find = () => _allBoardTodos().find(t => t.id === id);
+  // A todo made a moment ago may not be on the page yet.
+  if (!find() && !_isUserEntering()) await reload();
+  const todo = find();
+  if (!todo) { linkNotice(`There's no todo #${id} on this board`); return; }
+  if (replaceable) modal.close();
+  const project = findProjectByTodo(id);
+  if (project && !todo.completed) scrollToTodo(todo, project);
+  await openTodoContextModal(todo);
+}
+window.agendaOpenTodo = agendaOpenTodo;
+
+/** Follow #todo=<number>, then drop it from the address so that reloading the
+ *  page doesn't open the todo again and the same link works twice. */
+function openTodoFromAddress() {
+  const match = /^#todo=(.*)$/.exec(location.hash);
+  if (!match || !agendaFeature('todo_links')) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  agendaOpenTodo(match[1]);
+}
+window.addEventListener('hashchange', () => { if (_boardReady) openTodoFromAddress(); });
+
+function boardReadyForLinks() {
+  if (_boardReady) return;
+  _boardReady = true;
+  const waiting = _todoLinkWaiting;
+  _todoLinkWaiting = null;
+  if (waiting !== null) agendaOpenTodo(waiting);
+  else openTodoFromAddress();
 }
 
 // ---------------------------------------------------------------------------

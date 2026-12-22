@@ -3,6 +3,39 @@ import Sparkle
 
 final class AppLifecycleDelegate: NSObject, NSApplicationDelegate {
     weak var supervisor: PythonSupervisor?
+    /// Shows an `agenda://` link (TodoLink.swift). Set once the board exists;
+    /// a link that starts the app waits for it.
+    var openLink: ((URL) -> Void)? {
+        didSet {
+            guard let openLink, let url = earlyLink else { return }
+            earlyLink = nil
+            openLink(url)
+        }
+    }
+    private var earlyLink: URL?
+
+    /// Links are taken here rather than with SwiftUI's onOpenURL, which opens
+    /// a second board window when a link starts the app and macOS also
+    /// restores the last one.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(
+            self, andSelector: #selector(handleLink(_:reply:)),
+            forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc private func handleLink(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let link = event.paramDescriptor(forKeyword: keyDirectObject)?.stringValue,
+              let url = URL(string: link) else { return }
+        let starting = openLink == nil
+        if let openLink { openLink(url) } else { earlyLink = url }
+        // With the board's window closed there's nowhere to show it. Passing
+        // the link on to SwiftUI makes a new window, which then shows it.
+        // While the app starts, give its own window time to appear first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (starting ? 3 : 0.3)) {
+            let hasWindow = NSApp.windows.contains { $0.canBecomeMain && ($0.isVisible || $0.isMiniaturized) }
+            if !hasWindow { NSApp.delegate?.application?(NSApp, open: [url]) }
+        }
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         supervisor?.forceStop()
@@ -43,6 +76,9 @@ struct AgendaApp: App {
                 .environmentObject(serverController)
                 .frame(minWidth: 480, minHeight: 400)
                 .onAppear {
+                    if appDelegate.openLink == nil {
+                        appDelegate.openLink = { [webState] in webState.openLink($0) }
+                    }
                     if webState.settingsHost == nil {
                         webState.settingsHost = MacSettingsHost(
                             serverController: serverController,

@@ -25,6 +25,31 @@ final class WebViewState: ObservableObject {
         loadError = nil
         webView?.reload()
     }
+
+    /// The link to a todo still to be shown: its number, or 0 for a link that
+    /// names no todo. Kept while the board is loading.
+    private var waitingLink: Int?
+
+    /// Shows the todo an `agenda://` link names and brings its window forward.
+    func openLink(_ url: URL) {
+        waitingLink = TodoLink.todoNumber(in: url) ?? 0
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = webView?.window {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        }
+        showWaitingLink()
+    }
+
+    /// Hands a waiting link to the page. `loaded` is true once the page has
+    /// finished loading: a page that can't take the link then never will.
+    func showWaitingLink(loaded: Bool = false) {
+        guard let number = waitingLink, let webView else { return }
+        webView.evaluateJavaScript(TodoLink.script(number: number)) { [weak self] result, _ in
+            guard loaded || (result as? Bool) == true, self?.waitingLink == number else { return }
+            self?.waitingLink = nil
+        }
+    }
 }
 
 // MARK: - Clipboard bridge
@@ -271,6 +296,7 @@ struct WebView: NSViewRepresentable {
                 self.state.isLoading = false
                 self.state.loadError = nil
                 webView.window?.makeFirstResponder(webView)
+                self.state.showWaitingLink(loaded: true)
             }
         }
 

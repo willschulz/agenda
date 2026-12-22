@@ -30,6 +30,21 @@
     <key>CFBundleShortVersionString</key>
     <string>0.11.0</string>
 
+    <!-- agenda://todo/<number> opens that todo (TodoLink.swift). -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLName</key>
+            <string>com.willschulz.Agenda.todo</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>agenda</string>
+            </array>
+        </dict>
+    </array>
+
     <!-- Matches Package.swift's .macOS(.v13). Without this, an older Mac
          launches the app and crashes on a missing symbol instead of being
          told plainly that it needs a newer macOS. -->
