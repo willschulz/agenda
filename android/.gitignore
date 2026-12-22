@@ -1,0 +1,18 @@
+# Gradle and Android Studio
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing material never goes in the repository (the debug keystore lives in ~/.android).
+*.keystore
+*.jks
+keystore.properties
+
+# Emulator screenshots taken while testing
+screenshots/

@@ -1,0 +1,162 @@
+{
+ "generated_at": "2026-12-22T01:03:12+00:00",
+ "records": [
+  {
+   "deleted": false,
+   "entity_kind": "project",
+   "payload_json": "{\"archived\": false, \"category\": \"in_development\", \"created_at\": \"2026-12-22T01:03:12+00:00\", \"display_order\": 0, \"name\": \"Reading group\", \"northstars\": [\"Pick, read and discuss one book a month.\"], \"notes\": [], \"stable_id\": \"42e97285-11a9-4012-80ff-10cea8794d90\", \"structure\": [{\"display_order\": -10, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"d62786f9-1979-4922-a3ba-6bedca44ab91\"}, {\"display_order\": 0, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"0171c0c7-733f-4710-8627-88e73dd9aef6\"}], \"structure_revision\": 2, \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 2,
+   "schema_version": 2,
+   "stable_id": "42e97285-11a9-4012-80ff-10cea8794d90",
+   "structure_revision": 2
+  },
+  {
+   "deleted": false,
+   "entity_kind": "project",
+   "payload_json": "{\"archived\": false, \"category\": \"top_of_mind\", \"created_at\": \"2026-12-22T00:45:45+00:00\", \"display_order\": 0, \"name\": \"Correspondence\", \"northstars\": [\"Emails and messages that need a reply.\"], \"notes\": [], \"stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"structure\": [{\"display_order\": -50, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"8150ce0f-ec20-4a28-818d-757f5b392dde\"}, {\"display_order\": -40, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"1ef5dcb9-c937-4af1-92f9-e35d5c72350f\"}, {\"display_order\": -30, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"e89c203c-35e6-4c47-8277-601cfc7cdd8b\"}, {\"display_order\": -20, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"c61a1588-51c0-4b06-b777-04bb61756d5f\"}, {\"display_order\": -10, \"for_later\": false, \"parent_stable_id\": \"fb13655e-3068-4931-a0b5-6c749b38e925\", \"stable_id\": \"34dce4d2-9daf-44d2-912d-cbf223c8c64d\"}, {\"display_order\": -10, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"7cb6523d-fb46-4915-82de-5fc271576386\"}, {\"display_order\": 0, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"fb13655e-3068-4931-a0b5-6c749b38e925\"}, {\"display_order\": 0, \"for_later\": false, \"parent_stable_id\": \"fb13655e-3068-4931-a0b5-6c749b38e925\", \"stable_id\": \"a398a7f3-cb8d-4acf-9564-4626860d0ad9\"}, {\"display_order\": 0, \"for_later\": true, \"parent_stable_id\": null, \"stable_id\": \"c03fc5ce-27e7-4a54-af6a-435d87204741\"}], \"structure_revision\": 9, \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 9,
+   "schema_version": 2,
+   "stable_id": "f4c52eaf-39e0-48bf-8f12-716264ea0297",
+   "structure_revision": 9
+  },
+  {
+   "deleted": false,
+   "entity_kind": "project",
+   "payload_json": "{\"archived\": false, \"category\": \"top_of_mind\", \"created_at\": \"2026-12-22T00:45:45+00:00\", \"display_order\": 1, \"name\": \"Life Stuff\", \"northstars\": [\"Errands, appointments, and everything outside work.\"], \"notes\": [], \"stable_id\": \"d1c3e942-8ff1-41dc-9224-c5244373fc43\", \"structure\": [{\"display_order\": -10, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"55ad090c-a8dc-4a76-9dc5-03d53d2a6975\"}, {\"display_order\": 0, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"4e5ad19a-ba29-420b-a800-1f589aedb69a\"}], \"structure_revision\": 2, \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 2,
+   "schema_version": 2,
+   "stable_id": "d1c3e942-8ff1-41dc-9224-c5244373fc43",
+   "structure_revision": 2
+  },
+  {
+   "deleted": false,
+   "entity_kind": "project",
+   "payload_json": "{\"archived\": false, \"category\": \"top_of_mind\", \"created_at\": \"2026-12-22T00:45:45+00:00\", \"display_order\": 2, \"name\": \"Work Miscellany\", \"northstars\": [\"Small work tasks that don't belong to a bigger project.\"], \"notes\": [], \"stable_id\": \"f26b3e21-ed86-49ef-90b4-f6b53fa3f269\", \"structure\": [{\"display_order\": 0, \"for_later\": true, \"parent_stable_id\": null, \"stable_id\": \"1500f5f3-7c92-4560-8c5c-3e43bdafd916\"}, {\"display_order\": 0, \"for_later\": false, \"parent_stable_id\": null, \"stable_id\": \"5074b336-25f7-4327-a595-2d274ef07ef9\"}], \"structure_revision\": 2, \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 2,
+   "schema_version": 2,
+   "stable_id": "f26b3e21-ed86-49ef-90b4-f6b53fa3f269",
+   "structure_revision": 2
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": true, \"completed_at\": \"2026-12-22T01:03:12+00:00\", \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": -50, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 9, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"8150ce0f-ec20-4a28-818d-757f5b392dde\", \"text\": \"Send the agenda\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 1,
+   "schema_version": 2,
+   "stable_id": "8150ce0f-ec20-4a28-818d-757f5b392dde"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": -40, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 7, \"owner\": \"Alex\", \"parent_stable_id\": null, \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"1ef5dcb9-c937-4af1-92f9-e35d5c72350f\", \"text\": \"Wait for the signed form\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "1ef5dcb9-c937-4af1-92f9-e35d5c72350f"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": true, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": -30, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 6, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"e89c203c-35e6-4c47-8277-601cfc7cdd8b\", \"text\": \"Check the shared calendar\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "e89c203c-35e6-4c47-8277-601cfc7cdd8b"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": -20, \"effort\": null, \"flagged\": true, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 5, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"c61a1588-51c0-4b06-b777-04bb61756d5f\", \"text\": \"Book the meeting room\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "c61a1588-51c0-4b06-b777-04bb61756d5f"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": -10, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 3, \"owner\": \"\", \"parent_stable_id\": \"fb13655e-3068-4931-a0b5-6c749b38e925\", \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"34dce4d2-9daf-44d2-912d-cbf223c8c64d\", \"text\": \"Ask for comments\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "34dce4d2-9daf-44d2-912d-cbf223c8c64d"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": -10, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": true, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 4, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"7cb6523d-fb46-4915-82de-5fc271576386\", \"text\": \"Reply to the venue about dates\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "7cb6523d-fb46-4915-82de-5fc271576386"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": \"2026-12-24\", \"display_order\": 0, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 1, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"fb13655e-3068-4931-a0b5-6c749b38e925\", \"text\": \"Draft the quarterly update\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "fb13655e-3068-4931-a0b5-6c749b38e925"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": 0, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 2, \"owner\": \"\", \"parent_stable_id\": \"fb13655e-3068-4931-a0b5-6c749b38e925\", \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"a398a7f3-cb8d-4acf-9564-4626860d0ad9\", \"text\": \"Collect the figures\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "a398a7f3-cb8d-4acf-9564-4626860d0ad9"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": 0, \"effort\": null, \"flagged\": false, \"for_later\": true, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": true, \"notes\": [], \"number\": 8, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"f4c52eaf-39e0-48bf-8f12-716264ea0297\", \"stable_id\": \"c03fc5ce-27e7-4a54-af6a-435d87204741\", \"text\": \"Tidy the reading list\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "c03fc5ce-27e7-4a54-af6a-435d87204741"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": -10, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 11, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"d1c3e942-8ff1-41dc-9224-c5244373fc43\", \"stable_id\": \"55ad090c-a8dc-4a76-9dc5-03d53d2a6975\", \"text\": \"Find two more examples\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "55ad090c-a8dc-4a76-9dc5-03d53d2a6975"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": 0, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": true, \"is_followup\": false, \"notes\": [{\"author\": \"human\", \"text\": \"Start from the summary in the last draft.\", \"ts\": \"2026-12-22T01:03:12+00:00\"}], \"number\": 10, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"d1c3e942-8ff1-41dc-9224-c5244373fc43\", \"stable_id\": \"4e5ad19a-ba29-420b-a800-1f589aedb69a\", \"text\": \"Outline the next chapter\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 1,
+   "schema_version": 2,
+   "stable_id": "4e5ad19a-ba29-420b-a800-1f589aedb69a"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": 0, \"effort\": null, \"flagged\": false, \"for_later\": true, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": true, \"notes\": [], \"number\": 12, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"f26b3e21-ed86-49ef-90b4-f6b53fa3f269\", \"stable_id\": \"1500f5f3-7c92-4560-8c5c-3e43bdafd916\", \"text\": \"Try the new layout idea\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "1500f5f3-7c92-4560-8c5c-3e43bdafd916"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": 0, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 13, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"f26b3e21-ed86-49ef-90b4-f6b53fa3f269\", \"stable_id\": \"5074b336-25f7-4327-a595-2d274ef07ef9\", \"text\": \"Sketch the first screen\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "5074b336-25f7-4327-a595-2d274ef07ef9"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": -10, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 15, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"42e97285-11a9-4012-80ff-10cea8794d90\", \"stable_id\": \"d62786f9-1979-4922-a3ba-6bedca44ab91\", \"text\": \"Send the discussion questions\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "d62786f9-1979-4922-a3ba-6bedca44ab91"
+  },
+  {
+   "deleted": false,
+   "entity_kind": "todo",
+   "payload_json": "{\"awaiting_review\": false, \"brief\": \"\", \"completed\": false, \"completed_at\": null, \"created_at\": \"2026-12-22T01:03:12+00:00\", \"deadline\": null, \"display_order\": 0, \"effort\": null, \"flagged\": false, \"for_later\": false, \"in_progress\": false, \"is_blocker\": false, \"is_followup\": false, \"notes\": [], \"number\": 14, \"owner\": \"\", \"parent_stable_id\": null, \"project_stable_id\": \"42e97285-11a9-4012-80ff-10cea8794d90\", \"stable_id\": \"0171c0c7-733f-4710-8627-88e73dd9aef6\", \"text\": \"Choose the next book\", \"updated_at\": \"2026-12-22T01:03:12+00:00\"}",
+   "revision": 0,
+   "schema_version": 2,
+   "stable_id": "0171c0c7-733f-4710-8627-88e73dd9aef6"
+  }
+ ],
+ "schema_version": 2
+}

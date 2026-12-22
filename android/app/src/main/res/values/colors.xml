@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="agenda_background">#FBF9F4</color>
+    <color name="agenda_accent">#8A3324</color>
+    <color name="agenda_icon_background">#8A3324</color>
+</resources>

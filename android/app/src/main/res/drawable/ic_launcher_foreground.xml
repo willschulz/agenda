@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A ticked status circle above two list lines, in Agenda's cream. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FBF9F4"
+        android:pathData="M42,30a12,12 0,1 1,0 24a12,12 0,1 1,0 -24z" />
+    <path
+        android:strokeColor="#8A3324"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000"
+        android:pathData="M36.5,42.5 L40.5,46.5 L48,38.5" />
+    <path
+        android:strokeColor="#FBF9F4"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M60,42 L74,42 M34,64 L74,64 M34,76 L62,76" />
+</vector>

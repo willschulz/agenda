@@ -1,0 +1,63 @@
+{
+ "chained_scalar_edits": true,
+ "daily_goal": 10,
+ "day_overrides": [],
+ "generated_at": "2026-12-22T01:03:13+00:00",
+ "points_enabled": true,
+ "row_definitions": [
+  {
+   "key": "top_of_mind",
+   "label": "Top of Mind"
+  },
+  {
+   "key": "near_publication",
+   "label": "Nearly Done"
+  },
+  {
+   "key": "in_development",
+   "label": "In Development"
+  },
+  {
+   "key": "early_stage",
+   "label": "Early Stage"
+  },
+  {
+   "key": "future_ideas",
+   "label": "Future Ideas"
+  }
+ ],
+ "rows": {
+  "in_development": [
+   "42e97285-11a9-4012-80ff-10cea8794d90"
+  ],
+  "top_of_mind": [
+   "f4c52eaf-39e0-48bf-8f12-716264ea0297",
+   "d1c3e942-8ff1-41dc-9224-c5244373fc43",
+   "f26b3e21-ed86-49ef-90b4-f6b53fa3f269"
+  ]
+ },
+ "running_todo_ids": [],
+ "schema_version": 2,
+ "settings": {
+  "board_sort": "activity",
+  "retire_hours": 24,
+  "vel_goal": 1.0
+ },
+ "todo_numbers": {
+  "0171c0c7-733f-4710-8627-88e73dd9aef6": 14,
+  "1500f5f3-7c92-4560-8c5c-3e43bdafd916": 12,
+  "1ef5dcb9-c937-4af1-92f9-e35d5c72350f": 7,
+  "34dce4d2-9daf-44d2-912d-cbf223c8c64d": 3,
+  "4e5ad19a-ba29-420b-a800-1f589aedb69a": 10,
+  "5074b336-25f7-4327-a595-2d274ef07ef9": 13,
+  "55ad090c-a8dc-4a76-9dc5-03d53d2a6975": 11,
+  "7cb6523d-fb46-4915-82de-5fc271576386": 4,
+  "a398a7f3-cb8d-4acf-9564-4626860d0ad9": 2,
+  "c03fc5ce-27e7-4a54-af6a-435d87204741": 8,
+  "c61a1588-51c0-4b06-b777-04bb61756d5f": 5,
+  "d62786f9-1979-4922-a3ba-6bedca44ab91": 15,
+  "e89c203c-35e6-4c47-8277-601cfc7cdd8b": 6,
+  "fb13655e-3068-4931-a0b5-6c749b38e925": 1
+ },
+ "touched_todo_ids": []
+}
