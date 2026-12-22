@@ -23,7 +23,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +38,7 @@ import com.willschulz.agenda.ui.AgendaViewModel
 import com.willschulz.agenda.ui.components.Gap
 import com.willschulz.agenda.ui.components.SectionLabel
 import com.willschulz.agenda.ui.components.checkedTime
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.theme.Agenda
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -131,7 +131,7 @@ fun IssueDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IssuesScreen(vm: AgendaViewModel) {
-    val board by vm.board.collectAsState()
+    val board by vm.board.collectAsStateOnMain()
     val p = Agenda.palette
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     Scaffold(

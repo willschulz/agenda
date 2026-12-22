@@ -67,7 +67,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +82,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -90,6 +90,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -104,6 +105,7 @@ import com.willschulz.agenda.ui.AgendaViewModel
 import com.willschulz.agenda.ui.Screen
 import com.willschulz.agenda.ui.components.Gap
 import com.willschulz.agenda.ui.components.SectionLabel
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.theme.Agenda
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -118,11 +120,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun MeetingScreen(vm: AgendaViewModel, meetingId: String?) {
     val model: MeetingsModel = viewModel()
-    val meetings by model.meetings.collectAsState()
-    val live by model.live.collectAsState()
-    val keepScreenOn by model.keepScreenOn.collectAsState()
-    val draft by model.draft.collectAsState()
-    val pairing by vm.pairing.collectAsState()
+    val meetings by model.meetings.collectAsStateOnMain()
+    val live by model.live.collectAsStateOnMain()
+    val keepScreenOn by model.keepScreenOn.collectAsStateOnMain()
+    val draft by model.draft.collectAsStateOnMain()
+    val pairing by vm.pairing.collectAsStateOnMain()
     val mac = pairing?.mac ?: "your Mac"
     val p = Agenda.palette
     val meeting = meetingId?.let { id -> meetings.firstOrNull { it.id == id } }
@@ -431,7 +433,7 @@ private fun AboutRecording(m: Meeting) {
 @Composable
 private fun DetailsForm(details: MeetingDetails, vm: AgendaViewModel, model: MeetingsModel, onChange: (MeetingDetails) -> Unit) {
     val p = Agenda.palette
-    val board by vm.board.collectAsState()
+    val board by vm.board.collectAsStateOnMain()
     var pickingProject by remember { mutableStateOf(false) }
     var title by remember(details.title) { mutableStateOf(details.title) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -469,13 +471,20 @@ private fun DetailsForm(details: MeetingDetails, vm: AgendaViewModel, model: Mee
     Gap(14)
     Text("Who’s there", style = MaterialTheme.typography.bodyLarge)
     Gap(8)
+    // Large fonts: "One-on-one" and the check mark don't fit a third of a phone's width
+    // (it showed as "One-on-o" at 1.5×). Drop the check mark there (the fill still marks
+    // the choice) and the side padding, and let a label take a second line if it must.
+    val roomy = LocalDensity.current.fontScale <= 1.15f
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().testTag("meeting-mode")) {
         MeetingMode.entries.forEachIndexed { index, mode ->
+            val selected = details.mode == mode
             SegmentedButton(
-                selected = details.mode == mode,
+                selected = selected,
                 onClick = { onChange(details.copy(title = title).select(mode)) },
                 shape = SegmentedButtonDefaults.itemShape(index, MeetingMode.entries.size),
-            ) { Text(mode.label, maxLines = 1) }
+                icon = { if (roomy) SegmentedButtonDefaults.Icon(selected) },
+                contentPadding = if (roomy) SegmentedButtonDefaults.ContentPadding else PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+            ) { Text(mode.label, maxLines = 2, textAlign = TextAlign.Center) }
         }
     }
     if (details.mode != MeetingMode.JUST_ME) {

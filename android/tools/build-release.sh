@@ -7,13 +7,18 @@
 # and prints the APK's path and SHA-256, so the tester can check that what
 # they install is what you sent.
 #
-# Signing, from the environment only (nothing is read from or written to the
-# repository; a keystore must never be committed):
-#   AGENDA_ANDROID_KEYSTORE           path to the keystore (.jks / .keystore)
-#   AGENDA_ANDROID_KEYSTORE_PASSWORD  its password
-#   AGENDA_ANDROID_KEY_ALIAS          the key's alias
+# Signing (nothing is read from or written to the repository; a keystore
+# must never be committed). Set up once as in android/README.md, "Release
+# builds for a tester", it needs no variables at all:
+#   AGENDA_ANDROID_KEYSTORE           the keystore; default ~/.config/agenda-android/release.jks
+#                                     when that file exists
+#   AGENDA_ANDROID_KEYSTORE_PASSWORD  its password; default: the login Keychain's generic
+#                                     password, service agenda-android-keystore, account agenda
+#   AGENDA_ANDROID_KEY_ALIAS          the key's alias (default agenda)
 #   AGENDA_ANDROID_KEY_PASSWORD       the key's password (defaults to the keystore's)
-# Without AGENDA_ANDROID_KEYSTORE, --debug-signed signs with this computer's
+# The password goes to Gradle in the environment only: never printed, never
+# on a command line, never in a file.
+# Without a keystore, --debug-signed signs with this computer's
 # Android SDK debug key instead, and the file is named ...-DEBUG-SIGNED: fine
 # for trying a release build, but a phone that installed it can't update to a
 # properly signed one without uninstalling first (which deletes its copy of
@@ -30,26 +35,48 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --out) OUT="$2"; shift 2 ;;
         --debug-signed) debug_signed=1; shift ;;
-        -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
+
+# The maintainer's usual setup (android/README.md): the keystore in
+# ~/.config/agenda-android, its password in the login Keychain. The two
+# overrides below exist so the script can be tested with a throwaway key
+# without going near the real one.
+config_dir="${AGENDA_ANDROID_CONFIG_DIR:-$HOME/.config/agenda-android}"
+keychain_service="${AGENDA_ANDROID_KEYCHAIN_SERVICE:-agenda-android-keystore}"
+keychain_account="agenda"
+if [[ -z "${AGENDA_ANDROID_KEYSTORE:-}" && "$debug_signed" == 0 && -f "$config_dir/release.jks" ]]; then
+    export AGENDA_ANDROID_KEYSTORE="$config_dir/release.jks"
+fi
 
 if [[ -n "${AGENDA_ANDROID_KEYSTORE:-}" ]]; then
     [[ -f "$AGENDA_ANDROID_KEYSTORE" ]] || { echo "No keystore at $AGENDA_ANDROID_KEYSTORE" >&2; exit 1; }
     case "$(cd "$(dirname "$AGENDA_ANDROID_KEYSTORE")" && pwd)/" in
         "$ROOT"/*) echo "The keystore is inside the repository. Keep it outside, e.g. in ~/.config/agenda-android/." >&2; exit 1 ;;
     esac
-    for var in AGENDA_ANDROID_KEYSTORE_PASSWORD AGENDA_ANDROID_KEY_ALIAS; do
-        [[ -n "${!var:-}" ]] || { echo "Set $var too." >&2; exit 1; }
-    done
+    export AGENDA_ANDROID_KEY_ALIAS="${AGENDA_ANDROID_KEY_ALIAS:-agenda}"
+    if [[ -z "${AGENDA_ANDROID_KEYSTORE_PASSWORD:-}" ]]; then
+        # Straight into the variable: never echoed, never in a file or on a command line.
+        if ! AGENDA_ANDROID_KEYSTORE_PASSWORD="$(security find-generic-password -s "$keychain_service" -a "$keychain_account" -w 2>/dev/null)" \
+                || [[ -z "$AGENDA_ANDROID_KEYSTORE_PASSWORD" ]]; then
+            echo "No password for the keystore: set AGENDA_ANDROID_KEYSTORE_PASSWORD, or store it in the login" >&2
+            echo "Keychain (service $keychain_service, account $keychain_account; see android/README.md)." >&2
+            exit 1
+        fi
+        export AGENDA_ANDROID_KEYSTORE_PASSWORD
+        echo "==> Keystore password: from the login Keychain ($keychain_service)"
+    fi
+    echo "==> Keystore: $AGENDA_ANDROID_KEYSTORE (alias $AGENDA_ANDROID_KEY_ALIAS)"
     kind="release"
     unset AGENDA_ANDROID_DEBUG_SIGNED
 elif [[ "$debug_signed" == 1 ]]; then
     kind="DEBUG-SIGNED"
     export AGENDA_ANDROID_DEBUG_SIGNED=1
 else
-    echo "No signing key. Set AGENDA_ANDROID_KEYSTORE (and its passwords, see --help)," >&2
+    echo "No signing key: nothing at $config_dir/release.jks and AGENDA_ANDROID_KEYSTORE unset (see --help)." >&2
+    echo "Set one up as in android/README.md, \"Release builds for a tester\"," >&2
     echo "or pass --debug-signed for a build signed with this computer's debug key." >&2
     exit 2
 fi

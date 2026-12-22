@@ -13,7 +13,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.Lifecycle
@@ -22,6 +21,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.willschulz.agenda.Appearance
 import com.willschulz.agenda.container
 import com.willschulz.agenda.ui.board.BoardScreen
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.issues.IssuesScreen
 import com.willschulz.agenda.ui.meetings.MeetingScreen
 import com.willschulz.agenda.ui.meetings.MeetingsScreen
@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
         }
         if (savedInstanceState == null) openMeetingFrom(intent)
         setContent {
-            val appearance by vm.appearance.collectAsState()
+            val appearance by vm.appearance.collectAsStateOnMain()
             val dark = when (appearance) {
                 Appearance.AUTO -> isSystemInDarkTheme()
                 Appearance.LIGHT -> false
@@ -102,9 +102,9 @@ class MainActivity : ComponentActivity() {
                 // A Surface gives every screen the theme's text colour (the
                 // pairing screen has no Scaffold of its own).
                 Surface(color = MaterialTheme.colorScheme.background) {
-                    val draft by feedback.draft.collectAsState()
-                    val offer by feedback.offer.collectAsState()
-                    val pairing by vm.pairing.collectAsState()
+                    val draft by feedback.draft.collectAsStateOnMain()
+                    val offer by feedback.offer.collectAsStateOnMain()
+                    val pairing by vm.pairing.collectAsStateOnMain()
                     val mac = pairing?.mac ?: "your Mac"
                     Box(Modifier.fillMaxSize()) {
                         val open = draft
@@ -176,8 +176,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AgendaRoot(vm: AgendaViewModel, feedback: FeedbackViewModel? = null) {
-    val pairing by vm.pairing.collectAsState()
-    val stack by vm.stack.collectAsState()
+    val pairing by vm.pairing.collectAsStateOnMain()
+    val stack by vm.stack.collectAsStateOnMain()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(vm) { vm.notices.collect { snackbar.showSnackbar(it) } }
 

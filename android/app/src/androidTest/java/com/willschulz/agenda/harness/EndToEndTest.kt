@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -100,7 +101,8 @@ class EndToEndTest {
         }
         repo.moveTodo(project("Life Stuff"), find, DropIntent.Root(forLater = true))
         mac.eventually("moved to Later") { it.todo("Find two more examples")?.optBoolean("for_later") == true }
-        assertEquals(0, repo.status.value.pendingCount)
+        // The Mac applies a change before the phone has its answer: wait for the outbox to empty.
+        phoneEventually("the outbox empty, every change acknowledged") { repo.status.value.pendingCount == 0 }
         Unit
     }
 
@@ -155,7 +157,7 @@ class EndToEndTest {
         mac.offline(false)
         airplane(false)
         repo.sync()
-        assertEquals(0, repo.status.value.pendingCount)
+        phoneEventually("both replayed from the outbox") { repo.status.value.pendingCount == 0 }
         mac.eventually("both replayed") {
             it.todo("Collect the figures")?.optBoolean("in_progress") == true && it.todo("Written on the train") != null
         }
@@ -189,8 +191,21 @@ class EndToEndTest {
             compose.waitFor(hasTestTag("feedback-offer"), 10_000)
             compose.onNodeWithTag("feedback-offer-send").performClick()
             compose.waitFor(hasTestTag("feedback-note"))
+            // The system's screenshot preview takes window focus for a few seconds; typing
+            // before the app has it back can be dropped, leaving Send disabled, and a tap on
+            // a disabled Send does nothing, silently (a CI flake). So: focus, text, enabled.
+            phoneEventually("the app's window focused again after the system screenshot", 20_000) {
+                var focused = false
+                it.onActivity { activity -> focused = activity.hasWindowFocus() }
+                focused
+            }
             compose.onNodeWithTag("feedback-note").performTextInput("Offered after a screenshot.")
+            compose.waitFor(hasTestTag("feedback-note") and hasText("Offered after a screenshot.", substring = true))
+            compose.waitFor(hasTestTag("feedback-send") and isEnabled())
             compose.onNodeWithTag("feedback-send").performScrollTo().performClick()
+            phoneEventually("the feedback screen closed, the note kept or sent") {
+                compose.onAllNodes(hasTestTag("feedback-note")).fetchSemanticsNodes().isEmpty()
+            }
             // Encoding a full-screen PNG and sending it is slow on a software-rendered CI emulator.
             try {
                 mac.eventually("the offered feedback, with its screenshot", 60_000) {

@@ -24,7 +24,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,13 +39,14 @@ import androidx.compose.ui.unit.dp
 import com.willschulz.agenda.ui.AgendaViewModel
 import com.willschulz.agenda.ui.Screen
 import com.willschulz.agenda.ui.components.SectionLabel
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.theme.Agenda
 
 /** Search projects and todos on this phone's copy of the board (nothing is sent anywhere). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(vm: AgendaViewModel) {
-    val board by vm.board.collectAsState()
+    val board by vm.board.collectAsStateOnMain()
     val p = Agenda.palette
     var query by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }

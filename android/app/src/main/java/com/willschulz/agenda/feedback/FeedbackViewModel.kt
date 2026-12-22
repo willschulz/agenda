@@ -90,7 +90,10 @@ class FeedbackViewModel(application: Application) : AndroidViewModel(application
 
     /** Keeps it on the phone, then tries the Mac. */
     fun send(note: String, includeScreenshot: Boolean, onSaved: (String) -> Unit) {
-        val draft = _draft.value ?: return
+        val draft = _draft.value ?: run {
+            android.util.Log.w("AgendaFeedback", "Send with no feedback open: nothing kept")
+            return
+        }
         _draft.value = null
         viewModelScope.launch {
             val shot = if (includeScreenshot) draft.screenshot?.let {
@@ -104,6 +107,7 @@ class FeedbackViewModel(application: Application) : AndroidViewModel(application
                 androidVersion = Build.VERSION.RELEASE ?: "",
                 screenshot = shot,
             )
+            android.util.Log.i("AgendaFeedback", "kept feedback about ${draft.screen} (screenshot: ${shot?.bytes?.size ?: 0} bytes)")
             val sent = outbox.flush()
             val result = if (sent > 0 && outbox.pending.value == 0) "sent" else "waiting"
             _lastResult.value = result

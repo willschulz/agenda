@@ -201,6 +201,7 @@ harness_instrument() {
     # adb sometimes reports the emulator offline for a moment; wait it out.
     timeout 60 "$ADB_BIN" -s "$SERIAL" wait-for-device 2>/dev/null || adb_ wait-for-device
     adb_ shell pm clear "$APP_ID" >/dev/null
+    adb_ logcat -c 2>/dev/null || true
     out="$(adb_ shell am instrument -w -r -e class "$klass" -e pairingCode "$PAIRING_CODE" \
         -e macApi "http://127.0.0.1:$DEV_PORT" -e standin "http://127.0.0.1:$PROXY_PORT" \
         -e variant "$variant" "$RUNNER" | tr -d '\r')"
@@ -210,6 +211,13 @@ harness_instrument() {
     fi
     # The failing test's message and where in the tests it stopped.
     grep -E "INSTRUMENTATION_STATUS: stack=|^\s+at com\.willschulz\.agenda\.|^(FAILURES|Tests run)" <<<"$out" | head -30
+    # What the app and the Mac said meanwhile (the board folder goes when the script ends).
+    echo "--- the app's log (Agenda tags, last 40 lines):"
+    adb_ logcat -d -s Agenda:V AgendaFeedback:V AgendaWalkthrough:V AndroidRuntime:E 2>/dev/null | tail -40 || true
+    if [[ -n "${MAC_BOARD:-}" && -f "$MAC_BOARD/server.log" ]]; then
+        echo "--- the dev server's log (last 40 lines):"
+        tail -40 "$MAC_BOARD/server.log"
+    fi
     [[ -n "${HARNESS_LOG:-}" ]] && printf '%s\n' "$out" >"$HARNESS_LOG"
     grep -q "OK (" <<<"$out"
 }

@@ -30,7 +30,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +51,7 @@ import com.willschulz.agenda.ui.components.SyncBanner
 import com.willschulz.agenda.ui.components.TodoDialogs
 import com.willschulz.agenda.ui.components.TodoListState
 import com.willschulz.agenda.ui.components.TodoRowItem
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.components.rememberTodoListState
 import com.willschulz.agenda.ui.theme.Agenda
 import java.time.LocalDate
@@ -63,10 +63,10 @@ private const val ROWS_ON_CARD = 5
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BoardScreen(vm: AgendaViewModel, snackbar: SnackbarHostState) {
-    val board by vm.board.collectAsState()
-    val status by vm.status.collectAsState()
-    val pairing by vm.pairing.collectAsState()
-    val refreshing by vm.refreshing.collectAsState()
+    val board by vm.board.collectAsStateOnMain()
+    val status by vm.status.collectAsStateOnMain()
+    val pairing by vm.pairing.collectAsStateOnMain()
+    val refreshing by vm.refreshing.collectAsStateOnMain()
     val list = rememberTodoListState(vm, collapsedByDefault = true)
     val mac = pairing?.mac ?: "your Mac"
     val p = Agenda.palette
