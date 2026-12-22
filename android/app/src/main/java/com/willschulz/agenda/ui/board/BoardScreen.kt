@@ -67,7 +67,7 @@ fun BoardScreen(vm: AgendaViewModel, snackbar: SnackbarHostState) {
     val status by vm.status.collectAsState()
     val pairing by vm.pairing.collectAsState()
     val refreshing by vm.refreshing.collectAsState()
-    val list = rememberTodoListState(vm)
+    val list = rememberTodoListState(vm, collapsedByDefault = true)
     val mac = pairing?.mac ?: "your Mac"
     val p = Agenda.palette
     val sections = BoardPresentation.sections(

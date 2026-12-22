@@ -18,6 +18,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -94,7 +95,7 @@ fun SettingsScreen(vm: AgendaViewModel) {
                 color = p.muted,
             )
             Gap(10)
-            OutlinedButton(onClick = vm::refresh, enabled = !refreshing) { Text("Check now") }
+            OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = Agenda.palette.accent), onClick = vm::refresh, enabled = !refreshing) { Text("Check now") }
             Gap(12)
             Row(
                 Modifier.fillMaxWidth().clickable { vm.open(Screen.Issues) }.padding(vertical = 12.dp),

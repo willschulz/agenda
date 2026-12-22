@@ -22,11 +22,14 @@ import com.willschulz.agenda.ui.todo.TodoDetailsSheet
 
 /** Which row's menu, details sheet or delete question is open; shared by the board and project screens. */
 @Stable
-class TodoListState(private val vm: AgendaViewModel) : TodoActions {
+class TodoListState(private val vm: AgendaViewModel, private val collapsedByDefault: Boolean) : TodoActions {
     var menuFor by mutableStateOf<String?>(null)
     var detailsFor by mutableStateOf<String?>(null)
     var deleteFor by mutableStateOf<String?>(null)
-    var collapsed by mutableStateOf<Set<String>>(emptySet())
+    /** Todos whose sub-items are shown the other way from the default. */
+    private var toggled by mutableStateOf<Set<String>>(emptySet())
+
+    fun isCollapsed(id: String) = collapsedByDefault xor (id in toggled)
 
     override fun set(todoId: String, vararg fields: Pair<String, Any?>) = vm.set(todoId, *fields)
     override fun move(projectId: String, todoId: String, intent: DropIntent) = vm.move(projectId, todoId, intent)
@@ -43,22 +46,24 @@ class TodoListState(private val vm: AgendaViewModel) : TodoActions {
         }
     }
 
-    fun toggle(id: String) { collapsed = if (id in collapsed) collapsed - id else collapsed + id }
+    fun toggle(id: String) { toggled = if (id in toggled) toggled - id else toggled + id }
 
     /** Placements with collapsed sub-items left out. */
     fun visible(roots: List<TodoNode>): List<TodoPlacement> {
         val out = mutableListOf<TodoPlacement>()
         fun walk(node: TodoNode, depth: Int) {
             out += TodoPlacement(node, depth)
-            if (node.id !in collapsed) node.children.forEach { walk(it, depth + 1) }
+            if (!isCollapsed(node.id)) node.children.forEach { walk(it, depth + 1) }
         }
         roots.forEach { walk(it, 0) }
         return out
     }
 }
 
+/** Sub-items start hidden on the board's cards and shown on a project's own screen. */
 @Composable
-fun rememberTodoListState(vm: AgendaViewModel) = remember(vm) { TodoListState(vm) }
+fun rememberTodoListState(vm: AgendaViewModel, collapsedByDefault: Boolean = false) =
+    remember(vm) { TodoListState(vm, collapsedByDefault) }
 
 /** Rows for a list of todos, each with its long-press menu. */
 fun LazyListScope.todoRows(
@@ -79,7 +84,7 @@ fun TodoRowItem(placement: TodoPlacement, board: BoardData, state: TodoListState
         node = placement.node,
         depth = placement.depth,
         pointsEnabled = board.meta.pointsEnabled,
-        expanded = if (placement.node.children.isEmpty()) null else view.id !in state.collapsed,
+        expanded = if (placement.node.children.isEmpty()) null else !state.isCollapsed(view.id),
         onCheck = { state.cycle(view) },
         onOpen = { state.detailsFor = view.id },
         onLongPress = { state.menuFor = view.id },

@@ -29,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -157,7 +158,7 @@ fun PairingScreen(vm: AgendaViewModel) {
                     Button(onClick = { vm.pair(code) }, enabled = code.isNotBlank(), modifier = Modifier.testTag("pairing-connect")) {
                         Text("Connect")
                     }
-                    OutlinedButton(onClick = { clipboard.getText()?.text?.let { code = it } }) {
+                    OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = Agenda.palette.accent), onClick = { clipboard.getText()?.text?.let { code = it } }) {
                         Icon(Icons.Outlined.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("  Paste")
                     }
@@ -179,6 +180,7 @@ fun PairingScreen(vm: AgendaViewModel) {
                 }
                 Gap(8)
                 OutlinedButton(
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Agenda.palette.accent),
                     onClick = { vm.resetPairing(); mode = Mode.PASTE },
                     modifier = Modifier.fillMaxWidth().testTag("pairing-paste"),
                 ) {

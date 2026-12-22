@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -132,7 +133,7 @@ fun TodoDetailsSheet(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    view.number?.let { "Todo #$it" } ?: if (view.pendingCreate) "New todo" else "Todo",
+                    view.number?.let { "Task #$it" } ?: if (view.pendingCreate) "New todo" else "Todo",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -186,7 +187,7 @@ fun TodoDetailsSheet(
             SectionLabel("Deadline")
             Gap(6)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { pickingDate = true }) {
+                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = Agenda.palette.accent), onClick = { pickingDate = true }) {
                     Text(deadline?.let(::longDate) ?: "No deadline")
                 }
                 if (deadline != null) TextButton(onClick = { deadline = null }) { Text("Clear") }
