@@ -140,6 +140,34 @@ class Mac(private val api: String = HarnessArgs.macApi, private val standin: Str
 
     fun feedback(): JSONArray = JSONObject(call("GET", "$api/api/feedback")).getJSONArray("items")
 
+    /** The meetings the Mac has filed, newest first (its local API, as Agenda for Mac lists them). */
+    fun meetings(): List<JSONObject> {
+        val list = JSONObject(call("GET", "$api/api/meetings")).getJSONArray("meetings")
+        return (0 until list.length()).map { list.getJSONObject(it) }
+    }
+
+    fun meeting(title: String): JSONObject? = meetings().firstOrNull { it.optString("title") == title }
+
+    /**
+     * Stands in for Agenda for Mac's meeting helper: files a made-up
+     * transcript for a recording that's waiting for one, the way the helper
+     * does when it has transcribed the audio.
+     */
+    fun transcribe(macMeetingId: Int, lines: List<Pair<String, String>>) {
+        val speakers = JSONArray()
+        val turns = JSONArray()
+        lines.map { it.first }.distinct().forEachIndexed { i, who ->
+            speakers.put(JSONObject().put("key", "S${i + 1}").put("label", who).put("speakingSeconds", 2))
+        }
+        val keys = lines.map { it.first }.distinct()
+        lines.forEachIndexed { i, (who, said) ->
+            turns.put(JSONObject().put("speakerKey", "S${keys.indexOf(who) + 1}").put("start", i * 2.0)
+                .put("end", i * 2.0 + 1.8).put("text", said))
+        }
+        val transcript = JSONObject().put("speakers", speakers).put("turns", turns).put("recordedOn", "mac")
+        call("PUT", "$api/api/meeting-transcriptions/$macMeetingId", JSONObject().put("transcript", transcript).put("markdown", ""))
+    }
+
     fun offline(on: Boolean) { call("POST", "$standin/__standin/${if (on) "offline" else "online"}") }
 
     /** Waits for the Mac to agree, or fails with what it last said. */
@@ -155,6 +183,19 @@ class Mac(private val api: String = HarnessArgs.macApi, private val standin: Str
             Thread.sleep(300)
         }
         throw AssertionError("The Mac never showed: $what", last)
+    }
+}
+
+/**
+ * Waits for something on the phone's side to hold (polling, with a deadline),
+ * or fails with [what]. For state another thread settles: the Mac can apply a
+ * change before the phone has read its answer and emptied the outbox.
+ */
+fun phoneEventually(what: String, timeoutMillis: Long = 20_000, check: () -> Boolean) {
+    val end = System.currentTimeMillis() + timeoutMillis
+    while (!check()) {
+        if (System.currentTimeMillis() > end) throw AssertionError("The phone never showed: $what")
+        Thread.sleep(100)
     }
 }
 

@@ -259,6 +259,10 @@ class WalkthroughTest {
             shot("search")
             compose.onNode(hasContentDescription("Back")).performClick()
 
+            // ---- Meetings: record, pause, wait for the Mac, send, transcribed ---------------
+            compose.waitFor(hasTestTag("board"))
+            meetings()
+
             // ---- Settings and feedback -----------------------------------------------------
             compose.waitFor(hasTestTag("board"))
             tag("open-settings").performClick()
@@ -268,6 +272,7 @@ class WalkthroughTest {
             compose.waitFor(hasTestTag("feedback-note"))
             tag("feedback-note").performTextInput("The board's cards could show who's responsible.")
             shot("feedback")
+            compose.waitFor(hasTestTag("feedback-send") and androidx.compose.ui.test.isEnabled())
             tag("feedback-send").performScrollTo().performClick()
             mac.eventually("the feedback, on the Mac") {
                 val items = it.feedback()
@@ -311,6 +316,143 @@ class WalkthroughTest {
             assertEquals(null, context.container.pairing.value)
         }
     }
+
+    /**
+     * The Meetings screens. Recording reads a made-up WAV instead of the
+     * microphone (DebugAudio, debug builds; the harness build records the
+     * emulator's silent microphone), with the permissions granted up front so
+     * no system dialog comes up. The Mac's side is the dev server: it files
+     * the upload like Agenda for Mac, and [Mac.transcribe] stands in for its
+     * meeting helper.
+     */
+    private fun meetings() {
+        grantRecordingPermissions()
+        DebugSpeech.write(java.io.File(context.filesDir, "debug-input.wav"))
+        val title = "Planning with Sam"
+        val back = { compose.onNode(hasContentDescription("Back")).performClick() }
+
+        tag("open-meetings").performClick()
+        compose.waitFor(hasTestTag("new-meeting"))
+        shot("meetings-empty")
+
+        // New meeting: its details, then Record.
+        tag("new-meeting").performClick()
+        compose.waitFor(hasTestTag("record"))
+        shot("meeting-new")
+        tag("meeting-title").performTextInput(title)
+        tag("meeting-project").performScrollTo().performClick()
+        compose.waitFor(hasTestTag("project-picker"))
+        shot("meeting-project-picker")
+        compose.onNode(hasText("Reading group") and hasAnyAncestorTag("project-picker")).performClick()
+        compose.waitGone(hasTestTag("project-picker"))
+        tag("meeting-person").performScrollTo().performTextInput("Sam")
+        tag("meeting-add-person").performClick()
+        compose.waitFor(hasText("Sam") and hasAnyAncestorTag("meeting"))
+        runCatching { Espresso.closeSoftKeyboard() }
+        tag("meeting-sensitive").performScrollTo()
+        shot("meeting-details-filled")
+
+        // Recording, paused, and the list while it records.
+        tag("record").performScrollTo().performClick()
+        compose.waitFor(hasTestTag("recorder"), 15_000)
+        compose.waitFor(hasText("0:03"), 15_000)
+        shot("meeting-recording")
+        tag("pause").performClick()
+        compose.waitFor(hasTestTag("resume"))
+        shot("meeting-paused")
+        tag("resume").performClick()
+        compose.waitFor(hasTestTag("pause"))
+        back()
+        compose.waitFor(hasTestTag("live-banner"))
+        shot("meetings-live")
+
+        // Stopped while the Mac is out of reach: it waits on the phone.
+        mac.offline(true)
+        tag("live-banner").performClick()
+        compose.waitFor(hasTestTag("stop"))
+        tag("stop").performClick()
+        compose.waitFor(hasTestTag("status-card"), 20_000)
+        compose.waitFor(hasText("Waiting for your Mac") and hasAnyAncestorTag("status-card"), 20_000)
+        shot("meeting-waiting")
+        back()
+        compose.waitFor(hasText("Can’t reach", substring = true), 30_000)
+        shot("meetings-waiting")
+        assertTrue(mac.meeting(title) == null)
+
+        // Back in reach: Send now, filed on the Mac with its project and people.
+        mac.offline(false)
+        tag("meeting-row").performClick()
+        compose.waitFor(hasTestTag("send-now"))
+        tag("send-now").performClick()
+        compose.waitFor(hasText("Filed on", substring = true), 30_000)
+        shot("meeting-sent")
+        mac.eventually("the recording, filed on the Mac") { m ->
+            val filed = m.meeting(title) ?: return@eventually false
+            val projects = filed.optJSONArray("projects")
+            projects != null && (0 until projects.length()).any { projects.getJSONObject(it).optString("name") == "Reading group" }
+        }
+
+        // The Mac transcribes it; the phone learns that next time it looks.
+        mac.transcribe(mac.meeting(title)!!.getInt("id"), listOf(
+            "Me" to "Let's pick the next book by Friday.",
+            "Sam" to "I'll bring three suggestions.",
+        ))
+        back()
+        compose.waitFor(hasTestTag("stage-transcribed"), 30_000)
+        shot("meetings-transcribed")
+        tag("meeting-row").performClick()
+        compose.waitFor(hasTestTag("status-card"))
+        shot("meeting-transcribed")
+        tag("delete-meeting").performScrollTo()
+        shot("meeting-about")
+        tag("delete-meeting").performClick()
+        compose.waitForText("Delete this recording from the phone?")
+        shot("meeting-delete-confirm")
+        text("Cancel").performClick()
+        back()
+        compose.waitFor(hasTestTag("meeting-row"))
+        back()
+    }
+
+    private fun grantRecordingPermissions() {
+        val app = context.packageName
+        shell("pm grant $app android.permission.RECORD_AUDIO")
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            shell("pm grant $app android.permission.POST_NOTIFICATIONS")
+        }
+    }
 }
 
 fun hasAnyAncestorTag(tag: String) = androidx.compose.ui.test.hasAnyAncestor(hasTestTag(tag))
+
+/**
+ * A made-up recording for DebugAudio: 16 kHz mono 16-bit PCM, a few seconds
+ * of voice-like bursts (a low tone with its overtones, in syllables of
+ * varying loudness), so the level meter moves and the upload has real bytes.
+ */
+object DebugSpeech {
+    fun write(file: java.io.File, seconds: Int = 20) {
+        val rate = 16_000
+        val samples = rate * seconds
+        val pcm = java.nio.ByteBuffer.allocate(samples * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val random = java.util.Random(7)
+        val syllable = rate / 4
+        var loudness = 0.5
+        for (i in 0 until samples) {
+            if (i % syllable == 0) loudness = if (random.nextInt(5) == 0) 0.0 else 0.25 + 0.6 * random.nextDouble()
+            val t = i.toDouble() / rate
+            val envelope = kotlin.math.sin(Math.PI * (i % syllable) / syllable)
+            val voice = 0.6 * kotlin.math.sin(2 * Math.PI * 140 * t) + 0.3 * kotlin.math.sin(2 * Math.PI * 280 * t) +
+                0.1 * kotlin.math.sin(2 * Math.PI * 560 * t)
+            pcm.putShort((voice * envelope * loudness * 26_000).toInt().toShort())
+        }
+        val data = pcm.array()
+        val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + data.size); put("WAVE".toByteArray())
+            put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1); putInt(rate); putInt(rate * 2)
+            putShort(2); putShort(16)
+            put("data".toByteArray()); putInt(data.size)
+        }.array()
+        file.outputStream().use { it.write(header); it.write(data) }
+    }
+}

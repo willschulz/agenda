@@ -36,7 +36,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +54,7 @@ import androidx.core.content.ContextCompat
 import com.willschulz.agenda.ui.AgendaViewModel
 import com.willschulz.agenda.ui.PairingState
 import com.willschulz.agenda.ui.components.Gap
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.theme.Agenda
 
 private enum class Mode { CHOOSE, SCAN, PASTE }
@@ -62,7 +62,7 @@ private enum class Mode { CHOOSE, SCAN, PASTE }
 /** First run: pair with the Mac by scanning its QR code or pasting its code. */
 @Composable
 fun PairingScreen(vm: AgendaViewModel) {
-    val state by vm.pairingState.collectAsState()
+    val state by vm.pairingState.collectAsStateOnMain()
     val p = Agenda.palette
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current

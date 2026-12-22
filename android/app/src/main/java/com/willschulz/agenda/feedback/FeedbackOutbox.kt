@@ -122,14 +122,19 @@ class FeedbackOutbox(
             var sent = 0
             for (folder in folders()) {
                 val body = body(folder)
-                if (body == null) { folder.deleteRecursively(); continue }
+                if (body == null) {
+                    android.util.Log.w(TAG, "unreadable feedback item ${folder.name}: dropped")
+                    folder.deleteRecursively(); continue
+                }
                 try {
                     send.send(body)
                     folder.deleteRecursively()
                     sent++
                 } catch (rejected: MacException.Rejected) {
+                    android.util.Log.w(TAG, "the Mac refused feedback ${folder.name} (${body.length} bytes): ${rejected.detail}")
                     folder.deleteRecursively()
                 } catch (error: MacException) {
+                    android.util.Log.i(TAG, "feedback waits: ${error.message}")
                     break
                 }
             }
@@ -148,6 +153,7 @@ class FeedbackOutbox(
 
     companion object {
         private const val ITEM = "item.json"
+        private const val TAG = "AgendaFeedback"
         const val MAX_NOTE = 4000
         private val JSON = Json { ignoreUnknownKeys = true }
     }

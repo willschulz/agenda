@@ -33,7 +33,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +50,7 @@ import com.willschulz.agenda.meetings.Stage
 import com.willschulz.agenda.ui.AgendaViewModel
 import com.willschulz.agenda.ui.Screen
 import com.willschulz.agenda.ui.components.Gap
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.theme.Agenda
 import com.willschulz.agenda.ui.theme.AgendaPalette
 import kotlinx.coroutines.delay
@@ -64,7 +64,7 @@ import java.util.Locale
 @Composable
 fun MeetingsButton(vm: AgendaViewModel) {
     val model: MeetingsModel = viewModel()
-    val live by model.live.collectAsState()
+    val live by model.live.collectAsStateOnMain()
     val p = Agenda.palette
     IconButton(onClick = { vm.open(Screen.Meetings) }, modifier = Modifier.testTag("open-meetings")) {
         Box {
@@ -80,9 +80,9 @@ fun MeetingsButton(vm: AgendaViewModel) {
 @Composable
 fun MeetingsScreen(vm: AgendaViewModel) {
     val model: MeetingsModel = viewModel()
-    val meetings by model.meetings.collectAsState()
-    val live by model.live.collectAsState()
-    val pairing by vm.pairing.collectAsState()
+    val meetings by model.meetings.collectAsStateOnMain()
+    val live by model.live.collectAsStateOnMain()
+    val pairing by vm.pairing.collectAsStateOnMain()
     val mac = pairing?.mac ?: "your Mac"
     val p = Agenda.palette
 
@@ -213,7 +213,8 @@ private fun MeetingRow(m: Meeting, live: Live?, mac: String, onOpen: () -> Unit)
                 color = p.muted,
             )
             stageNote(m, mac)?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = p.faint, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Whole: cut at two lines it lost its end at large fonts ("…on Tai…").
+                Text(it, style = MaterialTheme.typography.bodySmall, color = p.faint)
             }
         }
     }

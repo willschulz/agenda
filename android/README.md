@@ -152,9 +152,16 @@ deadline), the status cycle, the long-press menu, Later, indent, outdent and
 move up, a Mac edit arriving, airplane mode with the Mac out of reach and the
 change replaying when it's back, a conflict and Retry Mine, search, the
 feedback offer after a screenshot, Settings, Send feedback, a revoked phone,
-and unpairing. Each change is also checked on the Mac through its own API.
-It runs in four looks (light and dark, 1.0× and 1.5× font; `--looks` picks
-some) and saves `<out>/<look>/NN-<step>.png` with stable names, so two runs
+and unpairing. Meetings too: the empty list, a new meeting's details and
+project picker, recording (timer and level meter), paused, the list with the
+live banner, stopped while the Mac is out of reach ("Waiting for your Mac",
+on the meeting and in the list), Send now and filed on the Mac, transcribed
+(the dev server is given a made-up transcript, standing in for Agenda for
+Mac's meeting helper), and the delete confirmation. The recorder reads a
+made-up WAV through `DebugAudio` (no microphone needed; the permissions are
+granted by the test, so no system dialog shows). Each change is also
+checked on the Mac through its own API. It runs in four looks (light and
+dark, 1.0× and 1.5× font; `--looks` picks some) and saves `<out>/<look>/NN-<step>.png` with stable names, so two runs
 compare file by file; `<out>/index.html` shows every step in every look side
 by side, and `<out>/<look>/mac-feedback/` holds the feedback as the Mac saved
 it.
@@ -168,6 +175,14 @@ unreachable, replayed when back; feedback reaching the Mac, and waiting while
 it can't; the screenshot offer; and a revoked phone refused, keeping its
 changes, and saying so. `e2e.sh` runs them twice, with plain forwarding and
 with every header `tailscale serve` adds (`--modes plain,tailscale`).
+
+When a test fails, the scripts print, after its message, the app's log
+(the `Agenda…` tags, from a logcat cleared at the start of the run) and the
+last lines of the dev server's log, since the throwaway board is deleted
+when the script ends. Waits in these tests poll with a deadline (never a
+fixed sleep before an assertion): the Mac can apply a change before the
+phone has read its answer, and the system's screenshot preview holds window
+focus for a few seconds after a screenshot.
 
 "Offline" is the stand-in dropping connections (`POST /__standin/offline`)
 plus airplane mode: `adb reverse` carries loopback traffic over adb, so
@@ -206,20 +221,42 @@ or `GET /api/feedback`, `/api/feedback/<id>`, `/api/feedback/<id>/screenshot`
 ## Release builds for a tester
 
 ```bash
-export AGENDA_ANDROID_KEYSTORE=~/.config/agenda-android/release.jks   # never inside the repository
-export AGENDA_ANDROID_KEYSTORE_PASSWORD=… AGENDA_ANDROID_KEY_ALIAS=agenda
 android/tools/build-release.sh        # prints the APK, its SHA-256 and the R8 mapping file
 android/tools/build-release.sh --debug-signed   # no keystore: signed with the SDK debug key, named …-DEBUG-SIGNED
 ```
 
-Make the keystore once, outside the repository, and back it up with its
-passwords: every later APK must be signed with the same key, or the tester's
-phone refuses the update.
+With the setup below, `build-release.sh` needs no variables: it signs with
+`~/.config/agenda-android/release.jks` (alias `agenda`) and reads the
+password from the login Keychain (generic password, service
+`agenda-android-keystore`, account `agenda`; the key's password is the same).
+The password goes to Gradle only in the environment: it isn't printed, put
+on a command line or written to a file. `AGENDA_ANDROID_KEYSTORE`,
+`AGENDA_ANDROID_KEYSTORE_PASSWORD`, `AGENDA_ANDROID_KEY_ALIAS` and
+`AGENDA_ANDROID_KEY_PASSWORD` still override each part (`--help`). A
+keystore inside the repository is refused.
+
+**Make the key once**, in Terminal.app (not an agent's shell: this is the
+one secret the release depends on). The password is random and goes
+straight into the Keychain; nobody types or sees it:
 
 ```bash
-keytool -genkeypair -v -keystore ~/.config/agenda-android/release.jks -alias agenda \
-    -keyalg RSA -keysize 4096 -validity 10000
+mkdir -p ~/.config/agenda-android && chmod 700 ~/.config/agenda-android
+security add-generic-password -s agenda-android-keystore -a agenda -w "$(openssl rand -base64 30)"
+P="$(security find-generic-password -s agenda-android-keystore -a agenda -w)" \
+  keytool -genkeypair -keystore ~/.config/agenda-android/release.jks -alias agenda \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Agenda for Android" \
+  -storepass:env P -keypass:env P
+chmod 600 ~/.config/agenda-android/release.jks
 ```
+
+**Back up both, together:** the `release.jks` file and its password, as one
+entry in your password manager with the file attached (to copy the password
+out, in Terminal.app: `security find-generic-password -s
+agenda-android-keystore -a agenda -w | pbcopy`). Every later APK must be signed
+with this same key. Lose either the file or the password and the next build
+can't be signed with it: each tester then has to uninstall the app (which
+deletes its copy of the board and its pairing), install the new build and
+pair again.
 
 Keep each build's `…-mapping.txt`: it turns a tester's stack trace back into
 names. How a tester installs it: `docs/ANDROID.md`.

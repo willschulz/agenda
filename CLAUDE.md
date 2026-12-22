@@ -195,7 +195,7 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
   usually no for things that only make sense on a Mac (opening Mac apps,
   styling the web board). If yes, building and testing the iPhone side is
   part of the job, in the same PR or a second one: its switch goes in the
-  iPhone's own Labs (Meetings › Settings › Labs), it gets an iPhone
+  iPhone's own Labs (⋯ › gear › Labs), it gets an iPhone
   tutorial chapter, and you run the iPhone tests in a simulator
   (`docs/IPHONE.md`). If the iPhone side needs new synced data, that sync
   change is maintainer-only: build the rest and say in the PR exactly

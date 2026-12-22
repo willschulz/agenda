@@ -37,7 +37,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.willschulz.agenda.BuildConfig
 import com.willschulz.agenda.ui.components.Gap
 import com.willschulz.agenda.ui.components.SectionLabel
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.theme.Agenda
 
 /** Writing feedback: a note, this screen's screenshot (optional), and what's sent with it. */
@@ -170,9 +170,9 @@ fun FeedbackOfferBar(mac: String, onSend: () -> Unit, onDismiss: () -> Unit, mod
 @Composable
 fun FeedbackSettingsSection(feedback: FeedbackViewModel, mac: String) {
     val p = Agenda.palette
-    val pending by feedback.pending.collectAsState()
-    val offer by feedback.offerAfterScreenshot.collectAsState()
-    val last by feedback.lastResult.collectAsState()
+    val pending by feedback.pending.collectAsStateOnMain()
+    val offer by feedback.offerAfterScreenshot.collectAsStateOnMain()
+    val last by feedback.lastResult.collectAsStateOnMain()
     SectionLabel("Feedback")
     Gap(4)
     Row(

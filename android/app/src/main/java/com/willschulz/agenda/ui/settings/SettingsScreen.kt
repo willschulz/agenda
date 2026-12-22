@@ -29,7 +29,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,16 +46,17 @@ import com.willschulz.agenda.ui.Screen
 import com.willschulz.agenda.ui.components.Gap
 import com.willschulz.agenda.ui.components.SectionLabel
 import com.willschulz.agenda.ui.components.checkedTime
+import com.willschulz.agenda.ui.components.collectAsStateOnMain
 import com.willschulz.agenda.ui.theme.Agenda
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(vm: AgendaViewModel, feedback: com.willschulz.agenda.feedback.FeedbackViewModel? = null) {
-    val pairing by vm.pairing.collectAsState()
-    val status by vm.status.collectAsState()
-    val board by vm.board.collectAsState()
-    val appearance by vm.appearance.collectAsState()
-    val refreshing by vm.refreshing.collectAsState()
+    val pairing by vm.pairing.collectAsStateOnMain()
+    val status by vm.status.collectAsStateOnMain()
+    val board by vm.board.collectAsStateOnMain()
+    val appearance by vm.appearance.collectAsStateOnMain()
+    val refreshing by vm.refreshing.collectAsStateOnMain()
     val p = Agenda.palette
     var confirmUnpair by remember { mutableStateOf(false) }
     val mac = pairing?.mac ?: "your Mac"
@@ -190,8 +190,8 @@ fun SettingsScreen(vm: AgendaViewModel, feedback: com.willschulz.agenda.feedback
 @Composable
 private fun MeetingSettings() {
     val app = androidx.compose.ui.platform.LocalContext.current.container
-    val keepAudio by app.keepMeetingAudio.collectAsState()
-    val keepScreenOn by app.keepScreenOn.collectAsState()
+    val keepAudio by app.keepMeetingAudio.collectAsStateOnMain()
+    val keepScreenOn by app.keepScreenOn.collectAsStateOnMain()
     val p = Agenda.palette
     SectionLabel("Meetings")
     Gap(4)
