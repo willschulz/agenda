@@ -4,7 +4,7 @@ import Network
 import XCTest
 @testable import Agenda
 
-/// Shared meetings (Labs) on the iPhone, in the simulator: three people's
+/// Shared meetings on the iPhone, in the simulator: three people's
 /// phones, each with its own meetings library and identity, meet over the
 /// real local-network link (TLS-PSK on loopback), the host's phone passing
 /// each guest's sealed transcript on to the others, and each files the
@@ -13,19 +13,13 @@ import XCTest
 final class SharedMeetingsTests: XCTestCase {
     private var created: [String] = []
 
-    override func setUp() async throws {
-        UserDefaults.standard.removeObject(forKey: SharedMeetingsLab.key)
-    }
-
     override func tearDown() async throws {
         for id in created { MeetingFiles.delete(id) }
-        UserDefaults.standard.removeObject(forKey: SharedMeetingsLab.key)
     }
 
-    // Swift test names are camelCase; this one keeps the switch's key so
-    // the off test is easy to find (docs/features/shared_meetings.md).
-    func test_shared_meetings_off_unchanged() async throws {
-        XCTAssertFalse(SharedMeetingsLab.enabled, "off by default")
+    /// A meeting nobody shares is recorded and stored exactly as before
+    /// shared meetings existed.
+    func testAMeetingNotSharedIsUnchanged() async throws {
         let library = MeetingLibrary()
         XCTAssertEqual(library.shared.phase, .idle)
         XCTAssertFalse(library.shared.isActive)
@@ -45,21 +39,6 @@ final class SharedMeetingsTests: XCTestCase {
         XCTAssertFalse(files.contains("shared-consent.json"))
         XCTAssertFalse(files.contains("shared-relay"))
         XCTAssertNil(library.meeting(meeting.id)?.transcript?.sharedSensitivity)
-
-        // A meeting left unfinished (say, from before the switch was turned
-        // off some other way) is neither resumed nor touched, and deleting
-        // a meeting doesn't reach for the store.
-        let store = MemorySharedMeetingPairingStore()
-        let hub = try SharedMeetingHub(identity: MeetingIdentity(), name: "Avery", meetingID: "s",
-                                       localRef: meeting.id)
-        try store.save(hub.pairing)
-        library.shared.pairingStore = store
-        library.shared.resumePending()
-        XCTAssertEqual(library.shared.phase, .idle)
-        XCTAssertNil(library.shared.joinPort)
-        XCTAssertTrue(library.shared.resumePorts.isEmpty)
-        library.shared.forget(localMeetingID: meeting.id)
-        XCTAssertEqual(try store.all(), [hub.pairing], "off: the store is left alone")
     }
 
     // MARK: Three phones
@@ -108,7 +87,6 @@ final class SharedMeetingsTests: XCTestCase {
     /// Avery hosts; Blake, then Casey, scan the code and are let in.
     private func room(sensitivity: SharedMeetingSensitivity = .normal,
                       caseyAsks: SharedMeetingSensitivity? = nil, caseyOnlyFromNow: Bool = false) async throws -> Room {
-        UserDefaults.standard.set(true, forKey: SharedMeetingsLab.key)
         let host = phone("Avery", owner: 0, title: "Survey results", session: nil)
         let sessionID = try XCTUnwrap(host.library.meeting(host.meeting.id)?.sessionID)
         host.shared.startHosting(localMeetingID: host.meeting.id, sessionID: sessionID, name: "Avery",
@@ -334,20 +312,14 @@ final class SharedMeetingsTests: XCTestCase {
         guard case .over = blake.shared.phase else { return XCTFail("\(blake.shared.phase)") }
         XCTAssertTrue(try blake.pairings.all().isEmpty)
         XCTAssertNotNil(blake.library.meeting(blake.meeting.id), "own meeting stays")
-        // Off: no button.
-        UserDefaults.standard.removeObject(forKey: SharedMeetingsLab.key)
-        XCTAssertFalse(blake.shared.canStopWaiting)
     }
 
-    func testDeletingTheMeetingOrTurningTheSwitchOffWipesThePairing() async throws {
+    func testDeletingTheMeetingWipesThePairing() async throws {
         let r = try await room()
-        let (host, blake) = (r.host, r.guests[0])
+        let blake = r.guests[0]
         blake.library.delete(blake.meeting.id)
         XCTAssertEqual(blake.shared.phase, .idle)
         XCTAssertTrue(try blake.pairings.all().isEmpty)
-        host.shared.turnedOff()
-        XCTAssertTrue(try host.pairings.all().isEmpty)
-        XCTAssertEqual(host.shared.phase, .idle)
     }
 
     // MARK: Helpers

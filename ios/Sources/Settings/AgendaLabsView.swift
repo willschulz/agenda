@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// Labs switches that became ordinary features (Shared meetings and
+/// Sensitive meetings are always on). A value an iPhone stored for one is
+/// removed at launch and never read, whatever it was; nothing else changes.
+enum RetiredLabs {
+    static let keys = ["agenda.labs.sharedMeetings", "agenda.labs.sensitiveMeetings"]
+
+    static func forget(_ defaults: UserDefaults = .standard) {
+        for key in keys where defaults.object(forKey: key) != nil {
+            defaults.removeObject(forKey: key)
+        }
+    }
+}
+
 /// This iPhone's Labs: experimental features, each off until turned on
 /// here, on this iPhone only. Its own screen, so the list can grow without
 /// lengthening Settings (as the Mac's Labs has its own dialog).

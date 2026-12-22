@@ -136,8 +136,14 @@ final class TutorialCenter: ObservableObject {
 
     // MARK: - Progress
 
-    /// The chapters offered now: a Labs feature's only while it's on.
-    var chapters: [TutorialChapter] { content.chapters.filter(\.isAvailable) }
+    /// The board on screen is Try a sample board (no Mac, so no Meetings).
+    @Published var onSampleBoard = false
+
+    /// The chapters offered now: a Labs feature's only while it's on, and
+    /// one that needs the Mac only on a real board.
+    var chapters: [TutorialChapter] {
+        content.chapters.filter { $0.isAvailable(onSampleBoard: onSampleBoard) }
+    }
 
     var allDone: Bool { chapters.allSatisfy { completed.contains($0.id) } }
 

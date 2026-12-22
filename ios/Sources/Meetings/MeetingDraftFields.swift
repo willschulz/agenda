@@ -58,7 +58,7 @@ struct MeetingDraft: Equatable {
     var mode: MeetingMode = .oneOnOne
     /// A name typed into the participants field but not yet added.
     var pendingName = ""
-    /// Marked sensitive (Labs: Sensitive meetings).
+    /// Marked sensitive (Sensitive meetings).
     var sensitive = false
 
     var expectedSpeakers: Int? { mode.expectedSpeakers }
@@ -167,7 +167,6 @@ struct MeetingDraftFields: View {
     /// (the New meeting screen's, not the recording sheet's).
     var anchorsSensitive = false
     @State private var pickingProject = false
-    @AppStorage(SensitiveMeetingsLab.key) private var sensitiveLab = false
 
     private var projectName: String? {
         MeetingProjectPicker.names(draft.projectIDs, in: sync.store.projects)
@@ -205,9 +204,7 @@ struct MeetingDraftFields: View {
         }
         MeetingParticipantsField(draft: $draft)
         MeetingModePicker(draft: $draft)
-        if sensitiveLab || draft.sensitive {
-            MeetingSensitiveToggle(isOn: $draft.sensitive, anchored: anchorsSensitive)
-        }
+        MeetingSensitiveToggle(isOn: $draft.sensitive, anchored: anchorsSensitive)
     }
 
 }

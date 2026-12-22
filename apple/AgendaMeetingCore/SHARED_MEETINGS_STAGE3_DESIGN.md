@@ -3,7 +3,7 @@
 Status: **steps 1 to 5 built (iPhones, up to six people); steps 5b to 10
 are design.** Agenda todo 2765 (more than two people) and Agenda todo 2763
 (Mac recordings in shared meetings). What is built is described in
-`SHARED_MEETINGS.md` (stages 0 to 3) and `docs/features/shared_meetings.md`;
+`SHARED_MEETINGS.md` (stages 0 to 3) and `docs/shared_meetings.md`;
 "As built" below lists where it differs from this design.
 
 Why a separate file: `SHARED_MEETINGS.md` describes formats that ship and

@@ -62,7 +62,7 @@ and will show on the Mac the next time Agenda there syncs.
 Some features are still being tried out. On the iPhone they're in
 **Settings › Labs** (⋯, then the gear), each off until you switch it on, and
 each with a **Show me** tour. They're this iPhone's own choice: the Mac's
-Labs switches don't change them. The first is the
+Labs switches don't change them. Right now Labs holds one: the
 [calendar](features/calendar.md#on-your-iphone).
 
 ## Privacy

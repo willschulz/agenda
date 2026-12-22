@@ -3,20 +3,15 @@ import AgendaMeetingPipeline
 import XCTest
 @testable import Agenda
 
-/// Sensitive meetings (iPhone Labs): the mark lives on the meeting, follows
+/// Sensitive meetings on the iPhone: the mark lives on the meeting, follows
 /// it into its transcript (the payload the Mac files), and is one notion
 /// with a shared meeting's Sensitive.
 @MainActor
 final class SensitiveMeetingsTests: XCTestCase {
     private var created: [String] = []
 
-    override func setUp() async throws {
-        UserDefaults.standard.removeObject(forKey: SensitiveMeetingsLab.key)
-    }
-
     override func tearDown() async throws {
         for id in created { MeetingFiles.delete(id) }
-        UserDefaults.standard.removeObject(forKey: SensitiveMeetingsLab.key)
     }
 
     private func readyMeeting(_ library: MeetingLibrary, sensitive: Bool = false) -> StoredMeeting {
@@ -37,10 +32,9 @@ final class SensitiveMeetingsTests: XCTestCase {
         return try XCTUnwrap(object?["transcript"] as? [String: Any])
     }
 
-    // Swift test names are camelCase; this one keeps the switch's key so the
-    // off test is easy to find (docs/features/sensitive_meetings.md).
-    func test_sensitive_meetings_off_unchanged() throws {
-        XCTAssertFalse(SensitiveMeetingsLab.isOn, "off by default")
+    /// A meeting never marked sends exactly what it sent before the mark
+    /// existed.
+    func testAnUnmarkedMeetingIsUnchanged() throws {
         let library = MeetingLibrary()
         let meeting = readyMeeting(library)
         library.edit(meeting.id) { $0.title = "Hiring, renamed" }
@@ -58,6 +52,23 @@ final class SensitiveMeetingsTests: XCTestCase {
         let decoded = try MeetingFiles.decoder().decode(StoredMeeting.self,
                                                         from: JSONSerialization.data(withJSONObject: dict))
         XCTAssertNil(decoded.sensitive)
+    }
+
+    /// The retired Labs switches: whatever an iPhone stored for them is
+    /// removed at launch, other settings are left alone, and doing it twice
+    /// is harmless.
+    func testRetiredLabSwitchesAreForgotten() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "RetiredLabsTests"))
+        defaults.removePersistentDomain(forName: "RetiredLabsTests")
+        defer { defaults.removePersistentDomain(forName: "RetiredLabsTests") }
+        defaults.set(true, forKey: "agenda.labs.sharedMeetings")
+        defaults.set("odd", forKey: "agenda.labs.sensitiveMeetings")
+        defaults.set(true, forKey: "agenda.labs.calendar")
+        RetiredLabs.forget(defaults)
+        RetiredLabs.forget(defaults)
+        XCTAssertNil(defaults.object(forKey: "agenda.labs.sharedMeetings"))
+        XCTAssertNil(defaults.object(forKey: "agenda.labs.sensitiveMeetings"))
+        XCTAssertTrue(defaults.bool(forKey: "agenda.labs.calendar"), "Calendar is still a Labs switch")
     }
 
     func testMarkedBeforeRecordingTravelsInThePayload() throws {
