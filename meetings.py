@@ -106,10 +106,15 @@ def file_meeting(
         raise ValueError("invalid meeting id")
     existing = _existing_folder(root, meeting_id)
     created = existing is None
+    previous_sensitive = None
     if existing is not None:
         folder = existing
         try:
             previous = json.loads((folder / MEETING_FILE).read_text(encoding="utf-8"))
+            # What this Mac last applied (filing.sensitive), not the
+            # device's field: a copy filed by a Mac too old to apply the
+            # mark has none, so the mark applies when it's next sent.
+            previous_sensitive = device_sensitive(previous.get("filing"))
             if int(previous.get("filing", {}).get("revision", 0)) > revision:
                 # An older copy arrived late; keep the newer one.
                 return {"folder": str(folder), "files": [], "created": False, "skipped": True}
@@ -135,6 +140,8 @@ def file_meeting(
         "revision": revision,
         "filedAt": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
     }
+    if device_sensitive(transcript) is not None:
+        meta["filing"]["sensitive"] = device_sensitive(transcript)
     _write_atomic(folder / MEETING_FILE, json.dumps(meta, indent=2, ensure_ascii=False).encode("utf-8"))
     files.append(MEETING_FILE)
 
@@ -149,7 +156,8 @@ def file_meeting(
             shutil.copyfile(src, tmp)
             os.replace(tmp, dest)
             files.append(dest.name)
-    return {"folder": str(folder), "files": files, "created": created, "skipped": False}
+    return {"folder": str(folder), "files": files, "created": created, "skipped": False,
+            "previous_sensitive": previous_sensitive}
 
 
 def _clock(seconds: float) -> str:
@@ -187,6 +195,30 @@ def shared_sensitive(transcript: Any) -> bool:
     by someone who joined asking for it; docs/features/shared_meetings.md).
     Filing it marks the meeting sensitive; nothing here ever unmarks one."""
     return isinstance(transcript, dict) and transcript.get("sharedSensitivity") == "sensitive"
+
+
+def device_sensitive(transcript: Any) -> bool | None:
+    """The mark the recording device put on a meeting (iPhone Labs switch
+    Sensitive meetings, docs/features/sensitive_meetings.md): True marked,
+    False unmarked there after marking, None never marked (and every
+    payload from before the field)."""
+    if not isinstance(transcript, dict):
+        return None
+    value = transcript.get("sensitive")
+    return value if isinstance(value, bool) else None
+
+
+def sensitive_change(previous: bool | None, current: bool | None) -> bool | None:
+    """What a filing does to the Mac's mark: True marks, False unmarks, None
+    leaves it. Only a change on the device counts, so sending a meeting
+    again (an edited title, say) doesn't undo a mark the user changed on the
+    Mac since: marking applies unless the last filed copy was marked
+    already, and unmarking only undoes a mark the device itself made."""
+    if current is True and previous is not True:
+        return True
+    if current is False and previous is True:
+        return False
+    return None
 
 
 def store_fields(transcript: dict[str, Any], folder: str, files: list[str]) -> dict[str, Any]:

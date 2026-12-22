@@ -3403,6 +3403,7 @@ async def import_meeting(payload: MeetingImport):
         raise HTTPException(status_code=422, detail=str(exc))
     except OSError as exc:
         raise HTTPException(status_code=507, detail=f"could not write meeting files to {root}: {exc}")
+    previous_sensitive = result.pop("previous_sensitive", None)
     if result.get("skipped"):
         existing = meeting_store.find_external(conn, payload.meeting_id)
         return {**result, "meeting_id": existing, "project_id": project["id"] if project else None}
@@ -3416,6 +3417,12 @@ async def import_meeting(payload: MeetingImport):
         meeting_id = meeting_store.create(conn, source=payload.source, external_id=payload.meeting_id, **fields)
     else:
         meeting_store.update_content(conn, meeting_id, **fields)
+    # Marked or unmarked on the device (iPhone Labs: Sensitive meetings),
+    # applied as if done here, whatever this Mac's own switch says: the
+    # switch only offers marking, and a mark always holds.
+    change = meetings.sensitive_change(previous_sensitive, meetings.device_sensitive(payload.transcript))
+    if change is not None:
+        meeting_store.set_sensitive(conn, meeting_id, change)
     if meetings.shared_sensitive(payload.transcript):
         meeting_store.set_sensitive(conn, meeting_id, True)
     tag_source = "phone" if payload.source == "iphone" else "recorder"
@@ -3817,7 +3824,7 @@ def backfill_meetings(base: Optional[Path] = None) -> dict[str, int]:
             )
             fields = meetings.store_fields(data, str(folder), files)
             meeting_id = meeting_store.create(conn, source="iphone", external_id=external, **fields)
-            if meetings.shared_sensitive(data):
+            if meetings.shared_sensitive(data) or meetings.device_sensitive(data) is True:
                 meeting_store.set_sensitive(conn, meeting_id, True)
             stable = data.get("projectStableID")
             if stable:

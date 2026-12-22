@@ -15,6 +15,7 @@ struct MeetingDetailView: View {
     @State private var pickedProjects: [String] = []
     @State private var editingPeople = false
     @State private var peopleDraft = MeetingDraft()
+    @AppStorage(SensitiveMeetingsLab.key) private var sensitiveLab = false
     @Environment(\.dismiss) private var dismiss
 
     private var meeting: StoredMeeting? { library.meeting(meetingID) }
@@ -211,6 +212,17 @@ struct MeetingDetailView: View {
                 }
             }
             .accessibilityIdentifier("meeting-participants")
+            // Labs: Sensitive meetings. A meeting marked here keeps its row
+            // with the switch off, so it can still be unmarked.
+            if sensitiveLab || meeting.sensitive == true {
+                MeetingSensitiveToggle(
+                    isOn: Binding(
+                        get: { meeting.sensitive == true },
+                        set: { on in library.edit(meetingID) { $0.setSensitive(on) } }
+                    ),
+                    locked: meeting.sharedSensitive
+                )
+            }
             HStack {
                 Label(meeting.startedAt.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
                 Spacer()

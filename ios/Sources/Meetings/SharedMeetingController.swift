@@ -904,6 +904,10 @@ extension MeetingLibrary {
             revision: 1, upload: .init())
         meeting.moreProjectStableIDs = local.moreProjectStableIDs
         meeting.sessionID = sessionID
+        if let sensitive = local.sensitive {
+            meeting.sensitive = sensitive
+            meeting.transcript?.sensitive = sensitive
+        }
         storeShared(meeting)
         if settings.sendAutomatically, meeting.projectStableID != nil {
             Task { await send(id) }
@@ -917,8 +921,9 @@ extension MeetingLibrary {
 
     /// D2: recordings others shared into `local`'s meeting stay part of it,
     /// so a later change to its title or projects applies to them too (and
-    /// reaches the Mac with their next send). Only title and projects: a
-    /// shared recording has no notes, attendees or bookmarks of its own.
+    /// reaches the Mac with their next send). Only title, projects and the
+    /// Sensitive mark: a shared recording has no notes, attendees or
+    /// bookmarks of its own.
     func followSharedRecordings(of local: StoredMeeting) {
         guard let session = local.sessionID, local.transcript?.recordedOn != "shared" else { return }
         for other in meetings where other.id != local.id && other.sessionID == session
@@ -927,8 +932,10 @@ extension MeetingLibrary {
             let title = Self.sharedTitle(local.displayTitle, sender: sender)
             guard other.title != title || other.projectStableID != local.projectStableID
                 || other.moreProjectStableIDs != local.moreProjectStableIDs || other.projectName != local.projectName
+                || other.sensitive != local.sensitive
             else { continue }
             edit(other.id) { meeting in
+                meeting.sensitive = local.sensitive
                 meeting.title = title
                 meeting.projectStableID = local.projectStableID
                 meeting.moreProjectStableIDs = local.moreProjectStableIDs

@@ -56,6 +56,10 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     /// Shared with recordings of this meeting on the user's other devices
     /// (one started recording, the others joined).
     var sessionID: String? = nil
+    /// Marked sensitive on this iPhone (Labs, `SensitiveMeetingsLab`):
+    /// true when marked, false when unmarked after being marked, nil when
+    /// never marked. Copied into the transcript, which carries it to the Mac.
+    var sensitive: Bool? = nil
     /// When the Mac shredded this meeting's raw content. Its transcript,
     /// audio and notes are then gone from this iPhone too; what's left is
     /// a stub (title, time, project, attendees).
@@ -79,6 +83,7 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
             && lhs.moreProjectStableIDs == rhs.moreProjectStableIDs
             && lhs.notes == rhs.notes && lhs.failure == rhs.failure
             && lhs.transcript == rhs.transcript && lhs.shreddedAt == rhs.shreddedAt
+            && lhs.sensitive == rhs.sensitive
     }
 
     func hash(into hasher: inout Hasher) {

@@ -79,6 +79,10 @@ them in, it becomes Sensitive for everyone). It never goes back. Every
 copy is marked, and each person's Mac marks the meeting sensitive when it's
 filed, which keeps its review on their own board. It's an agreement, not a
 lock: it can't stop someone ignoring it, and the consent screen says so.
+With the iPhone's **Sensitive meetings** Labs switch, it's the same mark as
+marking a meeting sensitive on the phone: a meeting you marked is shared as
+Sensitive, and joining with your meeting marked asks for it
+(docs/features/sensitive_meetings.md).
 
 Things to know before you share:
 

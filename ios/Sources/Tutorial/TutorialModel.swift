@@ -156,6 +156,7 @@ enum TutorialAnchorID {
     static let meetingsRecord = "meetings.record"
     static let meetingsJoin = "meetings.join"
     static let meetingsDone = "meetings.done"
+    static let meetingsSensitive = "meetings.sensitive"
 
     static let all: [String] = [
         card, cardHeader, addTodo, projectContext, later, row, check,
@@ -164,7 +165,7 @@ enum TutorialAnchorID {
         detailsNumber, sampleBanner,
         searchField, searchFirstResult, searchDone,
         settingsBoard, settingsLearn, settingsDone,
-        meetingsButton, meetingsRecord, meetingsJoin, meetingsDone,
+        meetingsButton, meetingsRecord, meetingsJoin, meetingsDone, meetingsSensitive,
     ]
 
     /// Whether a chapter's anchor (after any suffix) names a known anchor.

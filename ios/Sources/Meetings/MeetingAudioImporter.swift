@@ -71,7 +71,8 @@ extension MeetingLibrary {
         moreProjectStableIDs: [String] = [],
         projectName: String?,
         attendees: [String],
-        expectedSpeakers: Int?
+        expectedSpeakers: Int?,
+        sensitive: Bool = false
     ) throws -> String {
         let (meeting, url) = beginRecording(
             title: title,
@@ -79,7 +80,8 @@ extension MeetingLibrary {
             moreProjectStableIDs: moreProjectStableIDs,
             projectName: projectName,
             attendees: attendees,
-            expectedSpeakers: expectedSpeakers
+            expectedSpeakers: expectedSpeakers,
+            sensitive: sensitive
         )
         let accessed = source.startAccessingSecurityScopedResource()
         defer { if accessed { source.stopAccessingSecurityScopedResource() } }

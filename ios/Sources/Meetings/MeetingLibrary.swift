@@ -102,7 +102,8 @@ final class MeetingLibrary: ObservableObject {
         attendees: [String],
         expectedSpeakers: Int?,
         live: Bool = false,
-        joiningSession: String? = nil
+        joiningSession: String? = nil,
+        sensitive: Bool = false
     ) -> (StoredMeeting, URL) {
         let id = UUID().uuidString
         var meeting = StoredMeeting(
@@ -122,6 +123,7 @@ final class MeetingLibrary: ObservableObject {
             upload: .init()
         )
         if !moreProjectStableIDs.isEmpty { meeting.moreProjectStableIDs = moreProjectStableIDs }
+        if sensitive { meeting.sensitive = true }
         if live {
             // A live recording gets a session other devices can join.
             meeting.sessionID = joiningSession ?? UUID().uuidString
@@ -204,6 +206,10 @@ final class MeetingLibrary: ObservableObject {
                           artifacts: MeetingProcessingArtifacts) -> MeetingTranscript {
         var transcript = MeetingProcessor.assemble(request(for: meeting, audio: audio), artifacts: artifacts)
         transcript.moreProjectStableIDs = meeting.moreProjectStableIDs
+        transcript.sensitive = meeting.sensitive
+        // A shared meeting's Sensitive never goes back: redoing speakers
+        // or relabelling keeps it.
+        if let shared = meeting.transcript?.sharedSensitivity { transcript.sharedSensitivity = shared }
         return transcript
     }
 
@@ -359,6 +365,7 @@ final class MeetingLibrary: ObservableObject {
             transcript.moreProjectStableIDs = meeting.moreProjectStableIDs
             transcript.projectName = meeting.projectName
             transcript.bookmarks = meeting.bookmarks
+            transcript.sensitive = meeting.sensitive
             meeting.transcript = transcript
         }
         meeting.revision += 1

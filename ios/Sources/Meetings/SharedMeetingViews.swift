@@ -266,13 +266,18 @@ struct SharedMeetingHostSheet: View {
             TextField("Your name", text: $name)
                 .textInputAutocapitalization(.words)
                 .accessibilityIdentifier("shared-host-name")
-            Toggle("Sensitive meeting", isOn: $sensitive)
+            Toggle("Sensitive meeting", isOn: Binding(
+                get: { sensitive || markedHere },
+                set: { sensitive = $0 }
+            ))
+                .disabled(markedHere)
                 .accessibilityIdentifier("shared-sensitive")
             Button("Show the join code") { begin() }
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 .accessibilityIdentifier("shared-show-code")
         } footer: {
-            Text("People in the room record this meeting on their own iPhones. You let each of them in. Once each of you stops, your transcripts (words and timings, never audio) go to everyone over the local network. Nothing from your board is shared. Sensitive asks everyone’s Agenda to keep the meeting’s review on their own board; it can’t stop someone ignoring that.")
+            Text((markedHere ? "You marked this meeting sensitive, so it's shared as Sensitive. " : "")
+                 + "People in the room record this meeting on their own iPhones. You let each of them in. Once each of you stops, your transcripts (words and timings, never audio) go to everyone over the local network. Nothing from your board is shared. Sensitive asks everyone’s Agenda to keep the meeting’s review on their own board; it can’t stop someone ignoring that.")
         }
         if case .failed(let message) = shared.phase {
             Section { Text(message).foregroundStyle(AgendaPalette.flagged) }
@@ -336,11 +341,15 @@ struct SharedMeetingHostSheet: View {
         }
     }
 
+    /// Marked sensitive on this iPhone (Labs: Sensitive meetings): shared
+    /// as Sensitive, so the others' Agendas keep it on their boards too.
+    private var markedHere: Bool { library.meeting(meetingID)?.sensitive == true }
+
     private func begin() {
         guard let sessionID = library.meeting(meetingID)?.sessionID else { return }
         shared.startHosting(localMeetingID: meetingID, sessionID: sessionID,
                             name: name.trimmingCharacters(in: .whitespaces),
-                            sensitivity: sensitive ? .sensitive : .normal)
+                            sensitivity: sensitive || markedHere ? .sensitive : .normal)
     }
 
     static func qrImage(_ text: String) -> UIImage? {
@@ -398,8 +407,16 @@ struct SharedMeetingJoinSheet: View {
     @State private var invite: SharedMeetingInvite?
     @State private var problem: String?
     @State private var name = ""
-    @State private var sensitive = false
+    @State private var sensitive: Bool
     @State private var scanning = false
+
+    /// `askSensitive`: the meeting is marked Sensitive on the New meeting
+    /// screen (Labs: Sensitive meetings), so joining asks for it.
+    init(askSensitive: Bool = false,
+         onAgree: @escaping (SharedMeetingInvite, String, SharedMeetingSensitivity) -> Void) {
+        self.onAgree = onAgree
+        _sensitive = State(initialValue: askSensitive)
+    }
 
     var body: some View {
         NavigationStack {

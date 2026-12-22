@@ -66,7 +66,7 @@ struct MeetingsHomeView: View {
                     }
                 }
                 Section {
-                    MeetingDraftFields(draft: $draft, titlePlaceholder: "Title")
+                    MeetingDraftFields(draft: $draft, titlePlaceholder: "Title", anchorsSensitive: true)
                     Button {
                         importing = true
                     } label: {
@@ -164,7 +164,7 @@ struct MeetingsHomeView: View {
                 MeetingSettingsView()
             }
             .sheet(isPresented: $joiningShared) {
-                SharedMeetingJoinSheet { invite, name, sensitivity in
+                SharedMeetingJoinSheet(askSensitive: draft.sensitive) { invite, name, sensitivity in
                     Task { await start(sharedWith: invite, name: name, sensitivity: sensitivity) }
                 }
             }
@@ -265,7 +265,8 @@ struct MeetingsHomeView: View {
             attendees: draft.attendees,
             expectedSpeakers: draft.expectedSpeakers,
             live: true,
-            joiningSession: session?.sessionID
+            joiningSession: session?.sessionID,
+            sensitive: draft.sensitive
         )
         recording = RecordingSession(id: meeting.id, url: url, draft: draft)
         draft = MeetingDraft(projectID: preselectedProjectID)
@@ -292,7 +293,8 @@ struct MeetingsHomeView: View {
             attendees: draft.attendees,
             expectedSpeakers: draft.expectedSpeakers,
             live: true,
-            joiningSession: invite.meetingID
+            joiningSession: invite.meetingID,
+            sensitive: draft.sensitive
         )
         library.shared.join(invite, localMeetingID: meeting.id, name: name, sensitivity: sensitivity)
         recording = RecordingSession(id: meeting.id, url: url, draft: draft)
@@ -310,7 +312,8 @@ struct MeetingsHomeView: View {
                 moreProjectStableIDs: draft.moreProjectIDs,
                 projectName: projectName,
                 attendees: draft.attendees,
-                expectedSpeakers: draft.expectedSpeakers
+                expectedSpeakers: draft.expectedSpeakers,
+                sensitive: draft.sensitive
             )
             draft = MeetingDraft(projectID: preselectedProjectID)
             path = [id]
@@ -427,6 +430,9 @@ struct MeetingRow: View {
             }
             .font(.caption)
             .foregroundStyle(AgendaPalette.muted)
+            if meeting.isSensitive {
+                MeetingSensitiveLabel()
+            }
             MeetingStatusLabel(meeting: meeting, progress: progress, unsentShred: unsentShred)
         }
         .padding(.vertical, 2)
@@ -761,6 +767,7 @@ struct RecordingView: View {
             meeting.projectName = projectName
             meeting.attendees = draft.attendees
             meeting.expectedSpeakers = draft.expectedSpeakers
+            meeting.setSensitive(draft.sensitive)
         }
     }
 

@@ -185,6 +185,13 @@ public struct MeetingTranscript: Codable, Hashable, Sendable {
     /// Sensitive (by its host, or by someone who joined asking for it): the
     /// Mac marks the meeting sensitive when it's filed. Nil otherwise.
     public var sharedSensitivity: String?
+    /// The owner's own mark (iPhone Labs switch Sensitive meetings,
+    /// docs/features/sensitive_meetings.md): true when they marked this
+    /// meeting sensitive on the device, false when they unmarked it there
+    /// after marking it, nil when they never did either. The Mac applies a
+    /// change (nil or false to true marks it, true to false unmarks it) as
+    /// if it had been made on the Mac. Older Macs ignore it.
+    public var sensitive: Bool?
     /// The recognizer's words with their exact times, as recognized (turns
     /// may since have been edited). Lets the Mac line this recording up
     /// word by word with others of the same meeting. Nil in transcripts

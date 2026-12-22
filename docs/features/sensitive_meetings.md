@@ -36,13 +36,15 @@ unless you mark it, one meeting at a time.
   exactly as before. They already happen on your iPhone or Mac.
 - Nothing is deleted. Marking or unmarking only changes the label and the
   instructions; shredding and the trash work as before.
-- The mark lives on your Mac. Your iPhone doesn't see it.
+- A mark made on the Mac stays on the Mac: your iPhone doesn't see it.
+  You can also mark a meeting on the iPhone (below); that mark comes to the
+  Mac with the recording.
 - **Shared meetings** (the iPhone Labs feature for recording with someone
   else in the room) happen on the phones while you record, before the Mac
-  knows about the meeting, so this mark can't stop a meeting from being
-  shared. If a meeting is sensitive, don't invite anyone to share it.
-  Marking it later doesn't take back a transcript the other person already
-  has.
+  knows about the meeting, so a mark made on the Mac can't stop a meeting
+  from being shared. If a meeting is sensitive, don't invite anyone to
+  share it, or mark it on the iPhone before you do (below). Marking it
+  later doesn't take back a transcript the other person already has.
 
 ## How to turn it on
 
@@ -50,6 +52,46 @@ Open **Settings** and switch on **Sensitive meetings** under **Labs**. The
 choice applies to your board on this Mac. Then open a meeting (the
 Meetings button on the board, or a project's meetings) and click **Mark
 sensitive** next to its date. Click **Unmark sensitive** to undo it.
+
+## On your iPhone
+
+The iPhone has its own switch: **Meetings › Settings (gear) › Labs ›
+Sensitive meetings**. Each iPhone chooses for itself, and it doesn't need
+the Mac's switch to be on. With it on, a **Sensitive** switch joins the
+meeting's details:
+
+- **before you record**, under Title, Project and Participants on the
+  Meetings screen;
+- **while recording**, in the details you open from the recording screen;
+- **afterwards**, on the meeting itself, whether or not it has gone to
+  your Mac yet.
+
+A marked meeting shows a small grey **Sensitive** label in the list. The
+mark goes to your Mac with the transcript, and your Mac treats it exactly
+as if you had marked the meeting there, **even if the Mac's own switch is
+off**: a mark is your decision about that meeting, and on the Mac a mark
+always holds whatever the switch says. Marking a meeting that's already on
+your Mac sends it again with the mark; unmarking it on the iPhone unmarks
+it on the Mac the next time it's sent.
+
+Each side only changes what it changed itself. If you unmark a meeting on
+the Mac, sending it again from the iPhone (after renaming it, say) doesn't
+mark it again, and unmarking on the iPhone only lifts a mark the iPhone
+made. The iPhone doesn't see marks made or removed on the Mac.
+
+**Shared meetings.** It's one mark. A meeting you marked sensitive is
+shared as **Sensitive** when you invite people in the room (the invite's
+Sensitive switch is on and stays on), and if you're joining someone
+else's meeting, your request asks for Sensitive. A shared meeting that is
+Sensitive shows as sensitive, and that can't be undone, as before.
+Recordings other people shared into your meeting follow your mark.
+Marking your own meeting after the others have joined marks it on your
+Mac only; it doesn't change what the others get.
+
+Turning the iPhone's switch off hides the Sensitive switch for new
+meetings. Meetings you marked stay marked, keep their label and their
+Sensitive switch (so you can unmark them), and still go to your Mac
+marked.
 
 ## Turning it off
 
@@ -87,7 +129,7 @@ it there, one meeting at a time.
   and `start_meeting_review`'s meeting brief carry a `sensitive` string.
   `review_prompt` (the Mac app's "review this meeting" prompt) adds one
   sentence.
-- **Files touched:** `features.py`, `meeting_store.py`, `main.py`,
+- **Files touched:** `features.py`, `meeting_store.py`, `main.py`, `meetings.py`,
   `static/index.html`, `agent-integration/mcp/agenda_mcp.py`,
   `agent-integration/docs/MCP.md`, `tests/test_sensitive_meetings.py`, this
   page
@@ -103,10 +145,45 @@ it there, one meeting at a time.
   marked meeting is still treated as sensitive everywhere and can still be
   unmarked. Marking never deletes or rewrites meeting content. No project
   defaults: a meeting is sensitive only when the user marks it.
-- **Not covered (by design, for now):** the iPhone doesn't see the mark,
-  and the mark can't block shared meetings, which happen on the phones
-  before filing. Blocking would need a field in the iPhone-to-Mac meeting
-  payload and a toggle on the phone before recording.
+- **iPhone:** its own Labs switch, `UserDefaults` key
+  `agenda.labs.sensitiveMeetings` (`SensitiveMeetingsLab` in
+  `ios/Sources/Meetings/SensitiveMeetings.swift`), device scope, default
+  off; not in `FEATURES` (board switches don't reach the iPhone), and not
+  synced with the Mac's. The mark is `StoredMeeting.sensitive` (`Bool?`:
+  nil never marked, true marked, false unmarked after marking), copied into
+  `MeetingTranscript.sensitive` by `MeetingLibrary.edit` and `assemble`.
+  `StoredMeeting.isSensitive` is true for that mark or a shared meeting's
+  `sharedSensitivity == "sensitive"` (one notion); the latter locks the
+  row. Controls: `MeetingSensitiveToggle` in `MeetingDraftFields` (New
+  meeting, recording details) and `MeetingDetailView`'s header;
+  `MeetingSensitiveLabel` in `MeetingRow`. The shared host sheet starts
+  Sensitive (locked on) for a marked meeting; the join sheet's "Ask for a
+  Sensitive meeting" starts on when the draft is marked;
+  `followSharedRecordings` and `addSharedRecording` copy the mark onto
+  received recordings. `assemble` now also keeps `sharedSensitivity`
+  across relabelling and redoing speakers.
+- **Payload:** `transcript.sensitive` (optional bool) in the iCloud meeting
+  payload (`MeetingCloudRecord.Payload`), absent unless the meeting was
+  ever marked on the device. The Mac's inbox passes the transcript through
+  as a dictionary, and `POST /api/meetings/import` takes
+  `transcript: dict[str, Any]`, so Macs from 0.11.0 accept it (and
+  ignore it); a new Mac files payloads without it as before.
+  `meetings.device_sensitive` reads it (booleans only);
+  `meetings.sensitive_change(previous, current)` compares it with what
+  this Mac last applied (`filing.sensitive` in the meeting's
+  `meeting.json`, written by `file_meeting` and returned as
+  `previous_sensitive`, popped before the response): marks when it turns
+  true, unmarks when it turns from true to false, otherwise leaves the
+  Mac's mark alone. A copy filed by an older Mac has no
+  `filing.sensitive`, so the mark applies when the meeting is next sent. Applied with `meeting_store.set_sensitive` regardless
+  of the Mac's switch (marks hold whatever the switch says), before the
+  shared-meeting mark. `backfill_meetings` marks a `meeting.json` with
+  `sensitive: true`.
+- **Not covered (by design, for now):** the iPhone doesn't see marks made
+  or lifted on the Mac (meetings don't sync back); marking a shared meeting
+  after people joined doesn't raise its sensitivity for them (the roster's
+  sensitivity is the host's and joiners' choice when joining); the mark
+  can't stop someone in a shared meeting ignoring it.
 - **Off test:** `test_sensitive_meetings_off_unchanged` in
   `tests/test_sensitive_meetings.py`
 - **Tutorial:** `web:sensitive-meetings`, a four-step Learn Agenda chapter
@@ -114,3 +191,14 @@ it there, one meeting at a time.
   switch's row in Settings once it's on: open a meeting, mark it, the
   label, what it can't do. The toggle carries the class
   `meeting-sensitive-toggle` for it.
+- **iPhone tutorial:** `ios:sensitive-meetings`, a Labs chapter
+  (`"labs": "agenda.labs.sensitiveMeetings"` in
+  `ios/Sources/Tutorial/tutorial-chapters.json`) that **Show me** under the
+  iPhone switch starts: open Meetings, turn on Sensitive on the New meeting
+  screen (anchor `meetings.sensitive`, event `meetingMarkedSensitive`),
+  what happens on the Mac, close. Played by `testSensitiveMeetingsChapter`
+  in `ios/UITests/TutorialWalkthroughUITests.swift`.
+- **iPhone tests:** `ios/Tests/SensitiveMeetingsTests.swift`
+  (`test_sensitive_meetings_off_unchanged`: off by default, no key in the
+  payload, old stored meetings decode), `ios/UITests/SensitiveMeetingsUITests.swift`;
+  Mac side of the payload in `tests/test_sensitive_meetings_iphone.py`.

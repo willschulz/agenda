@@ -157,6 +157,16 @@ their own Mac combines with everyone named. See
 `docs/features/shared_meetings.md` and
 `apple/AgendaMeetingCore/SHARED_MEETINGS.md`.
 
+## Marking a meeting sensitive (Labs)
+
+With **Settings › Labs › Sensitive meetings** on, a **Sensitive** switch
+joins the meeting's details (before recording, while recording, and on the
+meeting afterwards), and marked meetings show **Sensitive** in the list.
+The mark travels to the Mac as `sensitive` in the transcript, and the Mac
+marks the meeting sensitive there, so an agent reviewing it keeps the
+review on the user's own board. A meeting marked here is shared as
+Sensitive. See `docs/features/sensitive_meetings.md`, "On your iPhone".
+
 ## Privacy
 
 - Audio is transcribed and separated on the iPhone. It goes nowhere unless

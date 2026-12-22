@@ -436,6 +436,54 @@
           "completeOn": "meetingsClosed"
         }
       ]
+    },
+    {
+      "id": "sensitive-meetings",
+      "labs": "agenda.labs.sensitiveMeetings",
+      "title": "Sensitive meetings",
+      "summary": "Mark a meeting sensitive so its review stays on your board (Labs).",
+      "wrapUp": "One switch per meeting: marked here, it's marked on your Mac too.",
+      "steps": [
+        {
+          "id": "more",
+          "anchor": "header.more",
+          "skipIfVisible": "header.meetings",
+          "title": "Meetings",
+          "body": "Sensitive meetings are marked where you record.",
+          "doThis": "Tap ⋯",
+          "completeOn": "headerExpanded"
+        },
+        {
+          "id": "open",
+          "anchor": "header.meetings",
+          "title": "Meetings",
+          "body": "Your recordings, and the details you give each one.",
+          "doThis": "Tap the microphone",
+          "completeOn": "meetingsOpened"
+        },
+        {
+          "id": "mark",
+          "anchor": "meetings.sensitive",
+          "title": "Mark it sensitive",
+          "body": "Turn on Sensitive before you record, or later from the meeting itself or its details while recording. Turn it off again the same way.",
+          "doThis": "Turn on Sensitive",
+          "completeOn": "meetingMarkedSensitive"
+        },
+        {
+          "id": "after",
+          "placement": "bottom",
+          "title": "On your Mac",
+          "body": "The mark goes to your Mac with the transcript. An agent reviewing the meeting there is told to keep the review on your own board: no summary page, no sharing. It's an instruction, not a lock, and the agent's AI still reads the transcript."
+        },
+        {
+          "id": "close",
+          "anchor": "meetings.done",
+          "title": "Close Meetings",
+          "body": "Back to the board.",
+          "doThis": "Tap Done",
+          "completeOn": "meetingsClosed"
+        }
+      ]
     }
   ]
 }
