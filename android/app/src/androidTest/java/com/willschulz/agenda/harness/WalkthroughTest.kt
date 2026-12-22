@@ -231,8 +231,17 @@ class WalkthroughTest {
             shot("search")
             compose.onNode(hasContentDescription("Back")).performClick()
 
-            // ---- Settings and feedback -----------------------------------------------------
+            // ---- Feedback offered after a screenshot (Android 14+) --------------------------
             compose.waitFor(hasTestTag("board"))
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                shell("input keyevent 120") // the system screenshot, as power + volume down
+                compose.waitFor(hasTestTag("feedback-offer"), 10_000)
+                shot("feedback-offer")
+                text("Not now").performClick()
+                compose.waitGone(hasTestTag("feedback-offer"))
+            }
+
+            // ---- Settings and feedback -----------------------------------------------------
             tag("open-settings").performClick()
             compose.waitForText("Settings")
             shot("settings")
