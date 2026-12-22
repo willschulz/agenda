@@ -82,6 +82,29 @@ user can choose to turn on or off.
   leave people unsure how their app behaves. If you aren't sure whether
   your change is a fix or a feature, ask in the issue or PR.
 
+### Build into what's there
+
+A feature should feel like part of Agenda, not something bolted on beside
+it. Before you add a field, a button, a menu or a panel, look for the part
+of Agenda that already does something close, and build on that.
+
+- **Extend before adding.** If a todo already has a control for a similar
+  job, add your option to that control (a new choice in its menu, a new
+  mode of its setting) instead of putting a second control next to it. A
+  todo row should have one control per idea: one for dates, one for
+  effort, one for context.
+- **Reuse data before adding data.** If an existing field means what you
+  need, use it. Add a new field only when it means something different,
+  and say why in the PR. For example, a day you plan to do a todo isn't its
+  deadline: storing it as the deadline would make the todo overdue the day
+  after. So it gets its own field, but it shares the deadline's button.
+- **Look at it with the switch on.** Check that the board doesn't show two
+  ways to do the same thing, and that the old way still works when the
+  switch is off.
+- **The PR says what it builds on.** The template asks which existing
+  controls and data your change uses or extends, and why anything new was
+  needed. The maintainer checks this in review.
+
 ### Where switches live
 
 Every switch is one entry in `features.py`, plus a short page about it in

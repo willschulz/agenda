@@ -7,6 +7,14 @@
      labs or stable. Link its docs/features/<key>.md page.
      A bug fix with nothing to switch: say so. See CONTRIBUTING.md, "Every feature is a switch". -->
 
+## What it builds on
+
+<!-- Which existing controls, settings and data this change uses or extends
+     (for example "adds a choice to the todo's date menu" or "a new mode of
+     Effort points"). If it adds a new button, menu, panel or database field,
+     say why an existing one couldn't do the job. See CONTRIBUTING.md,
+     "Build into what's there". -->
+
 ## Tutorial
 
 <!-- Every change someone can see is taught in Learn Agenda, in this PR. Name the

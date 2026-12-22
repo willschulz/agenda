@@ -35,7 +35,8 @@ sign-in.
    `gh auth login` once; let them do the sign-in themselves). The fork's
    `upstream` remote is this repository.
 2. **Plan the switch** (see "Every feature is a switch") and tell the user
-   in a sentence what you'll build and how it's turned on.
+   in a sentence what you'll build, which existing part of Agenda it builds
+   on, and how it's turned on.
 3. **Build it on its own branch from upstream:**
    `git fetch upstream && git switch -c <short-name> upstream/main`. Write
    tests, run `scripts/check.sh`, and look at it yourself in
@@ -180,6 +181,14 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
 - An alternative to existing behavior (progress tracking, deadlines,
   ordering) becomes a new mode of a setting. The current behavior stays as
   the default; never replace or remove it.
+- **Build into what's there.** Before adding a field, button, menu or
+  panel, find the existing part of Agenda that does something close
+  (search `static/index.html` and `main.py` for it) and extend it: a new
+  choice in its menu or a new mode of its setting, not a second control
+  beside it. A todo row has one control per idea. Reuse an existing field
+  when it means what you need; add a new one only when it means something
+  different, and say why in the PR (CONTRIBUTING.md, "Build into what's
+  there"). Tell the user, in the plan, what you'll build on.
 - With the switch off, the app behaves exactly as before. Test that.
   Turning a feature off hides it and never deletes its data.
 - Fixes are not features: a bug fix, or a change the maintainer decides on
