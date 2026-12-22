@@ -162,7 +162,7 @@ fun TodoDetailsSheet(
             Gap(6)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TodoStatus.entries.forEach { option ->
-                    FilterChip(selected = status == option, onClick = { status = option }, label = { Text(option.label) })
+                    FilterChip(selected = status == option, onClick = { status = option }, label = { Text(option.label) }, modifier = Modifier.testTag("status-${option.name.lowercase()}"))
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -179,7 +179,7 @@ fun TodoDetailsSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = effort == null, onClick = { effort = null }, label = { Text("None") })
                     EFFORT_POINTS.forEach { points ->
-                        FilterChip(selected = effort == points, onClick = { effort = points }, label = { Text("$points") })
+                        FilterChip(selected = effort == points, onClick = { effort = points }, label = { Text("$points") }, modifier = Modifier.testTag("effort-$points"))
                     }
                 }
             }
@@ -187,7 +187,7 @@ fun TodoDetailsSheet(
             SectionLabel("Deadline")
             Gap(6)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = Agenda.palette.accent), onClick = { pickingDate = true }) {
+                OutlinedButton(colors = ButtonDefaults.outlinedButtonColors(contentColor = Agenda.palette.accent), onClick = { pickingDate = true }, modifier = Modifier.testTag("details-deadline")) {
                     Text(deadline?.let(::longDate) ?: "No deadline")
                 }
                 if (deadline != null) TextButton(onClick = { deadline = null }) { Text("Clear") }

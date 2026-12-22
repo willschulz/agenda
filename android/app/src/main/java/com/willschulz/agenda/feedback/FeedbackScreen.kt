@@ -169,6 +169,7 @@ fun FeedbackSettingsSection(feedback: FeedbackViewModel, mac: String) {
     val p = Agenda.palette
     val pending by feedback.pending.collectAsState()
     val offer by feedback.offerAfterScreenshot.collectAsState()
+    val last by feedback.lastResult.collectAsState()
     SectionLabel("Feedback")
     Gap(4)
     Row(
@@ -180,7 +181,7 @@ fun FeedbackSettingsSection(feedback: FeedbackViewModel, mac: String) {
             Text("Send feedback", style = MaterialTheme.typography.bodyLarge)
             Text(
                 when (pending) {
-                    0 -> "A note and a screenshot of the screen you came from, to $mac only"
+                    0 -> if (last == "sent") "Sent to $mac. Thank you!" else "A note and a screenshot of the screen you came from, to $mac only"
                     1 -> "1 waiting to reach $mac"
                     else -> "$pending waiting to reach $mac"
                 },

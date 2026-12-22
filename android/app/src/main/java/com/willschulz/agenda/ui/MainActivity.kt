@@ -102,7 +102,10 @@ class MainActivity : ComponentActivity() {
                         if (open != null && pairing != null) {
                             FeedbackScreen(open, mac, onCancel = feedback::cancel, onSend = { note, shot ->
                                 feedback.send(note, shot) { result ->
-                                    vm.notice(if (result == "sent") "Feedback sent to $mac" else "Feedback saved; it goes to $mac when it can")
+                                    // In Settings its row says so; elsewhere (the offer after a screenshot) a snackbar does.
+                                    if (vm.stack.value.lastOrNull() != Screen.Settings) {
+                                        vm.notice(if (result == "sent") "Feedback sent to $mac" else "Feedback saved; it goes to $mac when it can")
+                                    }
                                 }
                             })
                         } else {

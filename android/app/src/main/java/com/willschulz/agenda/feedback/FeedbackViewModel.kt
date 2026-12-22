@@ -33,6 +33,10 @@ class FeedbackViewModel(application: Application) : AndroidViewModel(application
 
     val pending: StateFlow<Int> = outbox.pending
 
+    /** "sent" or "waiting" after the last Send, for Settings to say so; null before. */
+    private val _lastResult = MutableStateFlow<String?>(null)
+    val lastResult: StateFlow<String?> = _lastResult.asStateFlow()
+
     private val _draft = MutableStateFlow<FeedbackDraft?>(null)
     val draft: StateFlow<FeedbackDraft?> = _draft.asStateFlow()
 
@@ -101,7 +105,9 @@ class FeedbackViewModel(application: Application) : AndroidViewModel(application
                 screenshot = shot,
             )
             val sent = outbox.flush()
-            onSaved(if (sent > 0 && outbox.pending.value == 0) "sent" else "waiting")
+            val result = if (sent > 0 && outbox.pending.value == 0) "sent" else "waiting"
+            _lastResult.value = result
+            onSaved(result)
         }
     }
 
