@@ -23,6 +23,11 @@ work on each todo and see how each day went.
   a todo by its circle onto a day, or onto the day's list. Once planned, the
   todo shows its day on its card ("Today", "Thu", "Oct 21"). A todo's
   context window has a **Day** field too.
+- **One date button.** The same calendar button sets the todo's deadline,
+  under **Deadline** in its menu, so while the calendar is on it takes the
+  place of the deadline clock. The card shows both dates on one button,
+  such as "Thu · due Fri". A planned day and a deadline stay separate:
+  planning a todo for Thursday never makes it overdue on Friday.
 
 While it's on, the calendar takes the place of the row of dots at the top
 of the board.

@@ -3498,6 +3498,15 @@
   .day-menu .dm-current .dm-hint { color: var(--green); font-weight: 600; }
   .day-menu .dm-remove { color: var(--blocker-bar); }
   .day-menu hr { border: none; border-top: 1px solid var(--border-soft); margin: 4px 2px; }
+  .day-menu .dm-heading {
+    padding: 6px 9px 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--text-faint);
+  }
+  .todo-day-btn.has-due { opacity: 1; }
+  .todo-day-sep { color: var(--text-faint); font-weight: 400; }
+  .todo-day-due { color: var(--text-muted); font-weight: 500; }
+  .todo-day-due.due-soon, .todo-day-due.overdue { color: var(--blocker-bar); }
+  .todo.completed .todo-day-due { color: var(--text-faint); }
   .day-menu label { display: block; font-size: 11.5px; color: var(--text-faint); padding: 4px 9px 2px; }
   .day-menu input[type=date] {
     width: calc(100% - 12px); margin: 2px 6px 4px;
@@ -7598,24 +7607,37 @@ function renderTodoNode(node, group, card) {
     'aria-label': hasCtx ? 'Edit todo context' : 'Add todo context',
     onclick: () => openTodoContextModal(t),
   });
-  // Calendar (Labs): the day this todo is planned for ("Today", "Thu",
-  // "Oct 21"), or a hover-only calendar icon to pick one.
-  if (agendaFeature('calendar')) {
+  // Calendar (Labs): one date button for both of the todo's dates, the day
+  // it's planned for and its deadline ("Thu", "Thu · due Fri", "Due Fri"),
+  // in place of the deadline clock. Its menu sets either one.
+  const calendarOn = agendaFeature('calendar');
+  if (calendarOn) {
     const sd = t.scheduled_date || null;
-    const overdue = sd && !t.completed && sd < localISODate(new Date());
+    const today = localISODate(new Date());
+    const overdue = sd && !t.completed && sd < today;
+    const dl = t.deadline ? fmtDeadline(t.deadline) : null;
+    const parts = [];
+    if (sd) parts.push(el('span', {}, [shortDayLabel(sd)]));
+    if (t.deadline) {
+      parts.push(el('span', { class: 'todo-day-due' + (dl?.cls && !t.completed ? ` ${dl.cls}` : '') },
+        [(sd ? 'due ' : 'Due ') + shortDayLabel(t.deadline)]));
+    }
+    const said = [sd ? `Planned for ${longDayLabel(sd)}` : '', t.deadline ? `Deadline: ${dl ? dl.text : t.deadline}` : '']
+      .filter(Boolean).join('; ');
     right.appendChild(el('button', {
       type: 'button',
-      class: 'todo-day-btn' + (sd ? ' is-set' : '') + (overdue ? ' overdue' : ''),
-      title: sd ? `Planned for ${longDayLabel(sd)} — click to change` : 'Plan for a day',
-      'aria-label': sd ? `Planned for ${longDayLabel(sd)}` : 'Plan for a day',
+      class: 'todo-day-btn' + (sd ? ' is-set' : '') + (t.deadline ? ' has-due' : '') + (overdue ? ' overdue' : ''),
+      title: said ? `${said} — click to change` : 'Plan for a day or set a deadline',
+      'aria-label': said || 'Plan for a day or set a deadline',
       'aria-haspopup': 'menu',
       onclick: (e) => { e.stopPropagation(); openDayMenu(e.currentTarget, t.id); },
-    }, [svgIcon(ICONS.calendar, { size: 13 }), sd ? el('span', {}, [shortDayLabel(sd)]) : null]));
+    }, [svgIcon(ICONS.calendar, { size: 13 }), ...parts.flatMap((part, i) => i ? [el('span', { class: 'todo-day-sep' }, ['·']), part] : [part])]));
   }
 
   // Deadline clock icon — hidden until hover; urgency-colored when a deadline is set.
   // Positioned left of the context button so it sits immediately right of the effort/ring badge.
-  {
+  // With the calendar on, the date button above sets the deadline instead.
+  if (!calendarOn) {
     const todoDl = t.deadline ? fmtDeadline(t.deadline) : null;
     const dlUrgency = todoDl?.cls || '';
     const dlTitle = t.deadline
@@ -9794,11 +9816,28 @@ function openDayMenu(anchor, todoId) {
   dateInput.value = current || '';
   dateInput.addEventListener('change', () => { if (dateInput.value) pick(dateInput.value); });
 
-  const children = [...items, el('hr'), el('label', {}, ['Another day']), dateInput];
+  const children = [el('div', { class: 'dm-heading' }, ['Plan for a day']), ...items,
+    el('label', {}, ['Another day']), dateInput];
   if (current) {
-    children.push(el('hr'), el('button', {
+    children.push(el('button', {
       type: 'button', role: 'menuitem', class: 'dm-remove', onclick: () => pick(null),
     }, [el('span', {}, ['Take off this day']), el('span', { class: 'dm-hint' }, [shortDayLabel(current)])]));
+  }
+
+  // The deadline lives in the same menu: one date button per todo.
+  const deadline = entry.todo.deadline || null;
+  const dueInput = el('input', { type: 'date', 'aria-label': 'Deadline', id: 'day-menu-deadline' });
+  dueInput.value = deadline || '';
+  dueInput.addEventListener('change', () => {
+    closeDayMenu();
+    commitTodoDeadlineEdit(entry.todo, dueInput.value, false);
+  });
+  children.push(el('hr'), el('div', { class: 'dm-heading' }, ['Deadline']), dueInput);
+  if (deadline) {
+    children.push(el('button', {
+      type: 'button', role: 'menuitem', class: 'dm-remove',
+      onclick: () => { closeDayMenu(); commitTodoDeadlineEdit(entry.todo, '', false); },
+    }, [el('span', {}, ['Clear deadline']), el('span', { class: 'dm-hint' }, [shortDayLabel(deadline)])]));
   }
   menu.replaceChildren(...children);
   menu.classList.remove('hidden');

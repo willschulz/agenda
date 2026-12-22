@@ -384,6 +384,12 @@ const ACT = {
     await need(`${made(2)} .todo-deadline-input`);
     await evaluate(`(() => { const i = document.querySelector(window.__tutorial.resolve('${made(2)} .todo-deadline-input')); i.value = '2030-01-15'; i.dispatchEvent(new Event('change', {bubbles: true})); })()`);
   },
+  'todos.deadline-calendar': async () => {
+    await hover(made(2));
+    await click(`${made(2)} .todo-day-btn`);
+    await need('#day-menu-deadline');
+    await evaluate(`(() => { const i = document.getElementById('day-menu-deadline'); i.value = '2030-01-15'; i.dispatchEvent(new Event('change', {bubbles: true})); })()`);
+  },
   'todos.effort': async () => {
     await hover(made(2));
     await click(`${made(2)} .effort-badge`);
@@ -696,6 +702,15 @@ async function main() {
   // from a zoom left behind by an earlier session.
   await waitFor(async () => (await evaluate('document.readyState').catch(() => '')) === 'complete', 20000, 'the page');
   await evaluate(`localStorage.setItem('agenda.boardZoom', '0.4')`);
+  // TUTORIAL_FEATURES=calendar,... plays the tour with those switches already
+  // on, for the steps that change with them (each feature's own chapter is
+  // then left out, since it expects to start with its switch off).
+  const preset = (process.env.TUTORIAL_FEATURES || '').split(',').map(k => k.trim()).filter(Boolean);
+  if (preset.length) {
+    const ok = await evaluate(`fetch('/api/features', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(${JSON.stringify(Object.fromEntries(preset.map(k => [k, true])))}) }).then(r => r.ok)`);
+    if (!ok) fail(`couldn't switch on ${preset.join(', ')}`);
+  }
   await evaluate(`localStorage.setItem('agendaTutorial.progress', JSON.stringify({ v: 2, completed: ['todos'], current: { chapter: 'organize', step: 'later', made: { todo: [999], project: [] } } }))`);
   await S('Page.reload', {});
   await sleep(500);
@@ -707,7 +722,7 @@ async function main() {
   await waitFor(async () => { const s = await snap(); return s && s.phase === 'step'; }, 5000, 'setup to start');
   await walkAll();
   if (!failures.length) await replayFromMap();
-  if (!failures.length) await playFeatureChapters();
+  if (!failures.length && !preset.length) await playFeatureChapters();
   const settings = await evaluate(`fetch('/api/settings').then(r => r.json())`);
   if (settings.onboarding_pending) fail('onboarding is still pending after setup');
   const rows = (await evaluate(`fetch('/api/rows').then(r => r.json())`)).rows.map(r => r.label);
