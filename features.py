@@ -12,6 +12,11 @@ read this list, and the database never needs another migration for a switch.
 Settings that predate this registry (points_enabled, board_sort, ...) stay
 in the settings table, because the iPhone app syncs them. Board-scope
 switches here live on this Mac's board and do not reach the iPhone.
+
+Retiring a switch (the feature became part of Agenda for everyone, or went
+away): delete its entry from FEATURES and add its key to RETIRED_KEYS. Its
+stored row stays in feature_flags and is ignored; a PATCH that still sends
+it is accepted and changes nothing, so an older page or script doesn't fail.
 """
 from __future__ import annotations
 
@@ -80,32 +85,6 @@ class Feature:
 # ---------------------------------------------------------------------------
 FEATURES: tuple[Feature, ...] = (
     Feature(
-        key="sensitive_meetings",
-        label="Sensitive meetings",
-        summary="Lets you mark a meeting sensitive, so an agent reviewing it keeps "
-                "everything on your own board: no summary page, nothing shared.",
-        kind="bool",
-        default=False,
-        scope="board",
-        stage="labs",
-        doc="sensitive_meetings.md",
-        contributors=("willschulz",),
-        tutorial="web:sensitive-meetings",
-    ),
-    Feature(
-        key="custom_style",
-        label="Custom style",
-        summary="Restyle the board with your own CSS, or ask your agent to: colours, fonts, "
-                "sizes, corners. Every change can be undone.",
-        kind="bool",
-        default=False,
-        scope="board",
-        stage="labs",
-        doc="custom_style.md",
-        contributors=("willschulz", "pjesscarter"),
-        tutorial="web:custom-style",
-    ),
-    Feature(
         key="start_with_agent",
         label="Start with Claude or Codex",
         summary="Adds buttons to each todo that open Claude or Codex in the right "
@@ -144,20 +123,16 @@ FEATURES: tuple[Feature, ...] = (
         contributors=("danny-daneri",),
         tutorial="web:calendar",
     ),
-    Feature(
-        key="remote_devices",
-        label="Use Agenda on your other devices",
-        summary="Lets a phone you pair here, such as Agenda for Android, reach this Mac's board "
-                "privately over Tailscale. Nothing is reachable until you pair a device.",
-        kind="bool",
-        default=False,
-        scope="board",
-        stage="labs",
-        doc="remote_devices.md",
-        contributors=("willschulz",),
-        tutorial="web:remote-devices",
-    ),
 )
+
+
+# Keys of switches that no longer exist. Never reuse one for a new switch:
+# boards may still hold its old value.
+RETIRED_KEYS: frozenset[str] = frozenset({
+    "sensitive_meetings",  # Sensitive meetings: always available
+    "custom_style",        # Custom style: always in Settings › Appearance
+    "remote_devices",      # Other devices: a Settings section, opened by pairing
+})
 
 
 def registry() -> tuple[Feature, ...]:
@@ -188,6 +163,8 @@ def validate_registry(features: tuple[Feature, ...] | None = None,
             problems.append(f"{name}: key must be snake_case (a-z, 0-9, _), 2-48 characters")
         if f.key in seen:
             problems.append(f"{name}: key is registered twice")
+        if f.key in RETIRED_KEYS:
+            problems.append(f"{name}: key belonged to a retired switch; pick a new one")
         seen.add(f.key)
         if not (f.label or "").strip():
             problems.append(f"{name}: needs a label")
@@ -313,6 +290,8 @@ def set_features(conn: sqlite3.Connection, patch: dict[str, Any]) -> list[dict[s
     rows: list[tuple[str, str]] = []
     for key, value in patch.items():
         feature = get_feature(key)
+        if feature is None and key in RETIRED_KEYS:
+            continue  # no longer a switch: accepted, and ignored
         if feature is None:
             raise FeatureError(f"unknown feature: {key!r}")
         if feature.scope != "board":
@@ -323,6 +302,8 @@ def set_features(conn: sqlite3.Connection, patch: dict[str, Any]) -> list[dict[s
             allowed = "true or false" if feature.kind == "bool" else ", ".join(feature.modes)
             raise FeatureError(f"{key!r} must be {allowed}, not {value!r}")
         rows.append((key, json.dumps(value)))
+    if not rows:
+        return list_features(conn)
     with conn:
         conn.executemany(
             "INSERT INTO feature_flags (key, value) VALUES (?, ?) "

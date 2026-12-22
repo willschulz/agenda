@@ -90,8 +90,8 @@ LATER_COLUMNS = {
     # Set while a meeting is in Agenda's trash: it is hidden everywhere,
     # can be restored, and is removed for good after TRASH_KEEP_DAYS.
     "trashed_at": "TEXT",
-    # Set while the user has marked the meeting sensitive (Labs switch
-    # sensitive_meetings): its review stays on their own board. Cleared,
+    # Set while the user has marked the meeting sensitive
+    # (docs/sensitive_meetings.md): its review stays on their own board. Cleared,
     # never deleted with anything, when they unmark it.
     "sensitive_at": "TEXT",
 }
@@ -181,22 +181,8 @@ def glossary(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Sensitive meetings (Labs switch, docs/features/sensitive_meetings.md)
+# Sensitive meetings (docs/sensitive_meetings.md)
 # ---------------------------------------------------------------------------
-
-SENSITIVE_FEATURE = "sensitive_meetings"
-
-
-def sensitive_enabled(conn: sqlite3.Connection) -> bool:
-    """Whether the Sensitive meetings switch is on: it offers marking.
-    A mark is the user's decision about that meeting, so it holds whatever
-    the switch says: with the switch off, marked meetings stay sensitive
-    (and can be unmarked one by one) and unmarked ones look as before."""
-    import features  # local: features is a leaf module, keep imports one-way
-    try:
-        return features.effective_value(conn, SENSITIVE_FEATURE) is True
-    except sqlite3.OperationalError:  # a bare test database without feature_flags
-        return False
 
 
 def sensitive_ids(conn: sqlite3.Connection, links: dict[int, list[int]]) -> set[int]:
@@ -487,7 +473,6 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
     }
     links = overlaps(conn)
     sensitive = sensitive_ids(conn, links)
-    every = sensitive_enabled(conn)
     out = []
     for members in _recording_groups(rows, links):
         start = members[0]
@@ -518,8 +503,7 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
             "sources": sources,
         }
         marked = any(m in sensitive for m in members)
-        if every or marked:
-            entry["sensitive"] = marked
+        entry["sensitive"] = marked
         entry["prompt"] = review_prompt(main, sources, sensitive=marked)
         out.append(entry)
         if len(out) >= limit:
@@ -724,8 +708,7 @@ def get(conn: sqlite3.Connection, meeting_id: int, *, full: bool = True) -> Opti
     d["overlaps"] = links.get(d["id"], [])
     _apply_group_review(d, reviewed_with(conn, links))
     marked = d["id"] in sensitive_ids(conn, links)
-    if marked or sensitive_enabled(conn):
-        d["sensitive"] = marked
+    d["sensitive"] = marked
     if full:
         said = "\n".join(row[k] or "" for k in ("transcript", "notes_text", "chat_text"))
         d["known_corrections"] = known_corrections(conn, meeting_id, said)
@@ -823,13 +806,11 @@ def list_meetings(
     rows = conn.execute(sql, params).fetchall()
     tag_map = tags(conn, [int(r["id"]) for r in rows])
     sensitive = sensitive_ids(conn, overlap_map)
-    every = sensitive_enabled(conn)
     out = []
     for r in rows:
         d = _row_to_dict(r, tag_map[int(r["id"])], False)
         d["overlaps"] = overlap_map.get(d["id"], [])
-        if every or d["id"] in sensitive:
-            d["sensitive"] = d["id"] in sensitive
+        d["sensitive"] = d["id"] in sensitive
         out.append(_apply_group_review(d, via))
     return out
 

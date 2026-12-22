@@ -5,8 +5,8 @@ an Agenda board kept on the user's Mac. It's an early test version. For what
 it does and how to set it up as a user, see [`docs/ANDROID.md`](../docs/ANDROID.md).
 
 The Mac stays the only authority, as with the iPhone. The phone reaches it
-over Tailscale through the Mac's **Use Agenda on your other devices** Labs
-switch (`remote_devices`, see `docs/features/remote_devices.md`), reads
+over Tailscale through the Mac's **Settings › Other devices** (see
+`docs/remote_devices.md`), reads
 `/api/sync/canonical-v2` and `/api/sync/board-order`, and writes by posting
 wire-schema-2 mutations to `/api/sync/mutations`, the same contract the
 iPhone uses (`apple/AgendaSyncCore`, `sync_contract.py`).
@@ -81,8 +81,8 @@ decided by the dev server.
 export ANDROID_HOME=$HOME/Library/Android/sdk
 # 1. A dev server on its own port, never asking the real Tailscale app.
 AGENDA_TAILSCALE_CLI=none AGENDA_DEV_PORT=8586 scripts/dev.sh --fresh --no-open &
-# 2. A stand-in for `tailscale serve`: turns the switch on, sets a made-up
-#    Tailscale name, adds a device and writes its pairing code (pointed at
+# 2. A stand-in for `tailscale serve`: sets a made-up Tailscale name and
+#    adds a device (which opens remote mode) and writes its pairing code (pointed at
 #    http://127.0.0.1:8587 on the phone, which adb reverse carries here).
 python3 android/tools/serve_standin.py --upstream http://127.0.0.1:8586 --port 8587 \
     --code-file /tmp/agenda-pair-code.txt &

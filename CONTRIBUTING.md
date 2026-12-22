@@ -81,6 +81,8 @@ user can choose to turn on or off.
   place), ships to everyone without a switch. Making a fix optional would
   leave people unsure how their app behaves. If you aren't sure whether
   your change is a fix or a feature, ask in the issue or PR.
+- **Features the maintainer adds directly may ship without a switch.**
+  Contributions arrive as switches.
 
 ### Build into what's there
 

@@ -1,11 +1,13 @@
-// Use Agenda on your other devices (Labs switch remote_devices;
-// docs/features/remote_devices.md). The panel under the switch's row in
-// Labs: Tailscale setup, this Mac's ts.net name, pairing a device (QR code
-// and copyable code, shown once) and the list of paired devices.
+// Use Agenda on your other devices (Settings › Other devices;
+// docs/remote_devices.md). Tailscale setup, this Mac's ts.net
+// name, pairing a device (QR code and copyable code, shown once) and the
+// list of paired devices.
 //
-// Settings rebuilds the Labs rows on every board reload, so everything the
-// panel shows lives in `RD` and the panel is redrawn from it. The pairing
-// code stays only in this page's memory, until Done or the dialog closes.
+// Until the user presses Set up (or has saved a name or paired a device),
+// the section is one line and a button, and Tailscale isn't asked anything.
+// Everything the panel shows lives in `RD` and the panel is redrawn from it.
+// The pairing code stays only in this page's memory, until Done or Settings
+// closes.
 // The QR encoder (static/vendor/qrcode-generator.js, MIT) is loaded only
 // when a code is first drawn, and runs in the page: nothing is sent anywhere.
 (function () {
@@ -19,6 +21,7 @@
     tsDraft: null,
     error: '',
     panel: null,       // the panel currently on screen
+    open: false,       // the steps and devices are showing
   };
 
   const h = (...a) => el(...a);
@@ -189,10 +192,16 @@
 
   function draw(panel) {
     const s = RD.status;
-    if (!s || !s.enabled) {
+    if (!s) {
       panel.replaceChildren(h('p', { class: 'settings-hint' }, [RD.error || 'Checking Tailscale…']));
       return;
     }
+    const count = (s.devices || []).length;
+    // The server's rule (remote_devices.enabled), kept current as devices
+    // are added and removed here: a saved name and a paired device.
+    const state = s.tailscale_name && count
+      ? `Open: ${count === 1 ? 'one paired device' : count + ' paired devices'} can reach this Mac.`
+      : 'Closed: no other device can reach this Mac yet.';
     const nameInput = h('input', { type: 'text', id: 'remote-device-name', autocomplete: 'off',
       placeholder: 'Device name, like Pixel', 'aria-label': 'Device name', value: RD.nameDraft, maxlength: '60' });
     nameInput.addEventListener('input', () => { RD.nameDraft = nameInput.value; });
@@ -200,6 +209,7 @@
     const add = h('button', { type: 'button', class: 'rows-btn small', id: 'remote-device-add', disabled: !s.tailscale_name }, ['Add device']);
     add.addEventListener('click', addDevice);
     panel.replaceChildren(
+      h('p', { class: 'settings-hint', id: 'remote-state' }, [state]),
       setupSteps(s),
       h('div', { class: 'remote-section-title' }, ['Paired devices']),
       RD.pairing ? pairingBox(RD.pairing) : h('div', { class: 'remote-inline', id: 'remote-add' }, [nameInput, add]),
@@ -209,22 +219,40 @@
     );
   }
 
-  /** The panel for the switch's row in Labs (renderFeatureRow). */
   function panel() {
     const p = h('div', { class: 'remote-panel', id: 'remote-devices-panel' });
     RD.panel = p;
-    if (!closeHooked) {
-      const modal = document.getElementById('labs-modal');
-      if (modal) { modal.addEventListener('close', () => { RD.pairing = null; RD.error = ''; }); closeHooked = true; }
-    }
     draw(p);
     load(false);
     return p;
   }
 
-  // The code is shown once: closing Labs, or turning the switch off, drops it.
-  function forget() { RD.pairing = null; RD.error = ''; RD.status = null; RD.loadedAt = 0; }
-  let closeHooked = false;
+  /** Fill Settings' Other devices section (called when Settings opens). */
+  function mount() {
+    const holder = document.getElementById('setting-other-devices-panel');
+    const button = document.getElementById('setting-open-other-devices');
+    if (!holder || !button) return;
+    if (!button.dataset.wired) {
+      button.dataset.wired = '1';
+      button.addEventListener('click', () => { RD.open = true; mount(); });
+    }
+    button.hidden = RD.open;
+    if (!RD.open) {
+      holder.replaceChildren();
+      RD.panel = null;
+      // Already set up? Then show it at once. (detect=false: no Tailscale call.)
+      api('GET', '/api/remote?detect=false').then(s => {
+        if (!RD.open && (s.tailscale_name || (s.devices || []).length)) { RD.open = true; mount(); }
+      }).catch(() => {});
+      return;
+    }
+    if (!RD.panel || !RD.panel.isConnected) holder.replaceChildren(panel());
+    else load(false);
+  }
 
-  window.RemoteDevices = { panel, forget, _state: RD };
+  // The code is shown once: closing Settings drops it. A section that was
+  // never set up folds back to its one line.
+  function forget() { RD.pairing = null; RD.error = ''; RD.status = null; RD.loadedAt = 0; RD.open = false; }
+
+  window.RemoteDevices = { mount, panel, forget, _state: RD };
 })();

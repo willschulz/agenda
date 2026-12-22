@@ -11,8 +11,7 @@ cloud copy.
 
 ## What you need
 
-- A Mac running Agenda, with **Use Agenda on your other devices** available
-  in **Agenda › Settings › Labs**.
+- A Mac running Agenda, with **Other devices** in **Agenda › Settings**.
 - Tailscale on the Mac and on the phone, signed in to the same account.
 - An Android phone running Android 12 or newer.
 - The app itself. While it's in testing, you get it as a file (an APK) from
@@ -20,8 +19,8 @@ cloud copy.
 
 ## Set it up
 
-1. **On your Mac,** open **Agenda › Settings › Labs** and turn on **Use
-   Agenda on your other devices**. Follow its steps: it shows the command
+1. **On your Mac,** open **Agenda › Settings**, find **Other devices** and
+   click **Set up…**. Follow its steps: it shows the command
    that lets Tailscale reach Agenda, and your Mac's Tailscale name (it ends
    in ts.net).
 2. **Add this phone** there. Agenda shows a QR code and a code you can copy.

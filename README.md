@@ -92,6 +92,15 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
   device remembers its zoom.
 - **Usage-limit pace dials**: optional gauges for your Claude subscription
   limits (see [AI and usage tracking](#ai-and-usage-tracking)).
+- **Custom style**: **Settings → Appearance** starts from Classic or
+  Alternate; then ask your agent (through the MCP server) or write CSS to
+  make the board your own. Every change can be undone, and nothing in a
+  style can load from the internet ([docs/custom_style.md](docs/custom_style.md)).
+- **Other devices**: **Settings → Other devices** pairs a phone running
+  Agenda for Android, which reaches this Mac's board privately over
+  Tailscale. Nothing remote is accepted until you save the Mac's Tailscale
+  name and pair a device ([docs/remote_devices.md](docs/remote_devices.md),
+  [docs/ANDROID.md](docs/ANDROID.md)).
 
 ## Getting started (development)
 
@@ -405,7 +414,11 @@ Zoom recording folder, a transcript, notes) can be dragged onto the board.
 Either way the meeting is stored in Agenda, tagged with the projects it
 concerns (Agenda suggests them, ranked), and its files go to one folder per
 meeting under `~/Documents/Agenda Meetings/`. The Meetings button lists them;
-agents read and review them through the MCP server. Dropped videos are
+agents read and review them through the MCP server. A meeting marked
+**Sensitive** (on the Mac or the iPhone) keeps an agent's review on your own
+board ([docs/sensitive_meetings.md](docs/sensitive_meetings.md)); several
+iPhones in the room can record one meeting together
+([docs/shared_meetings.md](docs/shared_meetings.md)). Dropped videos are
 read for shared screens (stills and their text are kept) and moved to the
 Trash after 30 days. Nothing is sent to a transcription
 service. See [`ios/MEETINGS.md`](ios/MEETINGS.md) for how it works, where

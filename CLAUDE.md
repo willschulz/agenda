@@ -209,6 +209,8 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
   to fix something confusing (one place for all settings, say), ships to
   everyone with no switch. Don't wrap those in `features.py`. If you can't
   tell whether a change is a fix or a feature, ask the user.
+- Features the maintainer adds directly may ship without a switch;
+  contributions arrive as switches.
 - Register the switch in `features.py`, nowhere else. That one entry gives
   it a row in Settings (under **Features**, or **Labs** while it's
   experimental), storage, and `GET`/`PATCH /api/features`. No migration,

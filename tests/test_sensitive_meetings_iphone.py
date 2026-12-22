@@ -1,4 +1,4 @@
-"""Sensitive meetings marked on the iPhone (its Labs switch): the mark
+"""Sensitive meetings marked on the iPhone: the mark
 travels in the meeting payload's ``transcript.sensitive`` and the Mac applies
 it as if it had been made here. Temporary database and meetings folder only."""
 
@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest import mock
 
 import db
-import features
 import main
 import meeting_store
 import meetings
@@ -94,25 +93,18 @@ class IphoneMarkImportTests(unittest.IsolatedAsyncioTestCase):
         mid = result["meeting_id"]
         self.assertFalse(self._marked(mid))
         self.assertNotIn("previous_sensitive", result)
-        self.assertNotIn("sensitive", await main.get_meeting(mid))
+        self.assertIs((await main.get_meeting(mid))["sensitive"], False)
         meta = json.loads((Path(result["folder"]) / meetings.MEETING_FILE).read_text())
         self.assertNotIn("sensitive", meta)
         self.assertNotIn("sensitive", meta["filing"])
 
-    async def test_marked_on_iphone_is_marked_here_even_with_the_mac_switch_off(self):
-        self.assertFalse(meeting_store.sensitive_enabled(self.conn))
+    async def test_marked_on_iphone_is_marked_here(self):
         mid = (await self._send(sensitive=True))["meeting_id"]
         self.assertTrue(self._marked(mid))
-        # A mark holds whatever the switch says, so the meeting reads as
-        # sensitive and its review stays on the board.
+        # The meeting reads as sensitive and its review stays on the board.
         self.assertIs((await main.get_meeting(mid))["sensitive"], True)
         pending = (await main.pending_meeting_reviews())["meetings"]
         self.assertIn("marked sensitive", next(p for p in pending if p["meeting_id"] == mid)["prompt"])
-
-    async def test_marked_on_iphone_with_the_mac_switch_on(self):
-        features.set_features(self.conn, {"sensitive_meetings": True})
-        mid = (await self._send(sensitive=True))["meeting_id"]
-        self.assertIs((await main.get_meeting(mid))["sensitive"], True)
 
     async def test_marked_after_it_was_sent(self):
         mid = (await self._send())["meeting_id"]
