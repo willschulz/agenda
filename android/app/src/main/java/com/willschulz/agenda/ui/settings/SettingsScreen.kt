@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.willschulz.agenda.Appearance
 import com.willschulz.agenda.BuildConfig
+import com.willschulz.agenda.container
 import com.willschulz.agenda.data.Connection
 import com.willschulz.agenda.ui.AgendaViewModel
 import com.willschulz.agenda.ui.Screen
@@ -132,6 +133,8 @@ fun SettingsScreen(vm: AgendaViewModel) {
                 modifier = Modifier.padding(top = 6.dp),
             )
             Gap(24)
+            MeetingSettings()
+            Gap(24)
             SectionLabel("About")
             Gap(8)
             Text("Agenda for Android ${BuildConfig.VERSION_NAME}, an early test version.", style = MaterialTheme.typography.bodyMedium)
@@ -175,6 +178,49 @@ fun SettingsScreen(vm: AgendaViewModel) {
                 TextButton(onClick = { confirmUnpair = false; vm.unpair() }) { Text("Unpair", color = p.blocker) }
             },
             dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Meetings: what happens to a recording's audio, and the screen while recording. */
+@Composable
+private fun MeetingSettings() {
+    val app = androidx.compose.ui.platform.LocalContext.current.container
+    val keepAudio by app.keepMeetingAudio.collectAsState()
+    val keepScreenOn by app.keepScreenOn.collectAsState()
+    val p = Agenda.palette
+    SectionLabel("Meetings")
+    Gap(4)
+    SettingSwitch(
+        "Keep audio after it’s transcribed",
+        if (keepAudio) "Recordings stay on this phone until you delete them."
+        else "A recording stays on this phone until your Mac has transcribed it, then its audio is deleted here. Your Mac keeps its copy.",
+        keepAudio,
+        "keep-meeting-audio",
+        app::setKeepMeetingAudio,
+    )
+    SettingSwitch(
+        "Keep the screen on while recording",
+        "Only while the recorder is on screen. Recording carries on with the screen off either way.",
+        keepScreenOn,
+        "keep-screen-on",
+        app::setKeepScreenOn,
+    )
+}
+
+@Composable
+private fun SettingSwitch(title: String, detail: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    val p = Agenda.palette
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = p.muted)
+        }
+        androidx.compose.material3.Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = p.accent),
+            modifier = Modifier.testTag(tag),
         )
     }
 }

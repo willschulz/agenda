@@ -82,6 +82,7 @@ fun BoardScreen(vm: AgendaViewModel, snackbar: SnackbarHostState) {
                 title = { Text("Agenda", fontWeight = FontWeight.SemiBold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.background),
                 actions = {
+                    com.willschulz.agenda.ui.meetings.MeetingsButton(vm)
                     IconButton(onClick = { vm.open(Screen.Search) }) { Icon(Icons.Outlined.Search, "Search") }
                     IconButton(onClick = { vm.open(Screen.Settings) }, modifier = Modifier.testTag("open-settings")) {
                         Icon(Icons.Outlined.Settings, "Settings")
