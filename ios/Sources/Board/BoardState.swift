@@ -111,6 +111,10 @@ final class AgendaBoardController: ObservableObject {
     @Published var deleteRequest: AgendaTodoDeleteRequest?
     @Published var projectSheetID: String?
     @Published var toast: String?
+    /// The calendar (Labs), open on a day.
+    @Published var calendarRoute: AgendaCalendarRoute?
+    /// Picking a todo's day or deadline from its date menu.
+    @Published var datePick: AgendaDatePickRequest?
     private var toastTask: Task<Void, Never>?
 
     private static let expandedKey = "agenda.mobile.expandedTodos"
@@ -123,7 +127,8 @@ final class AgendaBoardController: ObservableObject {
         // UI tests start from a clean board state.
         if UserDefaults.standard.bool(forKey: "AgendaResetBoardState") {
             for key in [Self.expandedKey, Self.laterKey, Self.showAllKey, Self.closedOthersKey, "agenda.mobile.boardZoom",
-                        "AgendaPaceDockHidden", "AgendaUsageWindowDays", "AgendaAppearance"] {
+                        "AgendaPaceDockHidden", "AgendaUsageWindowDays", "AgendaAppearance",
+                        AgendaCalendarLab.key] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
         }

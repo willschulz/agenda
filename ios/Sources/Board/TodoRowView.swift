@@ -118,6 +118,7 @@ struct AgendaTodoRowView: View {
     @EnvironmentObject private var board: AgendaBoardController
     @Environment(\.agendaBoardScale) private var scale
     @Environment(\.agendaPointsEnabled) private var pointsEnabled
+    @Environment(\.agendaCalendarOn) private var calendarOn
     let node: AgendaTodoNode
     let depth: Int
     let context: AgendaTodoRowContext
@@ -267,6 +268,7 @@ struct AgendaTodoRowView: View {
     private var hasAccessories: Bool {
         !node.children.isEmpty
             || todo.deadline != nil
+            || (calendarOn && todo.scheduledDate != nil)
             || !todo.notes.isEmpty
             || context.pending
     }
@@ -283,7 +285,13 @@ struct AgendaTodoRowView: View {
                     }
                 }
             }
-            if let deadline = todo.deadline {
+            if calendarOn {
+                // The calendar (Labs): one date button for the planned day
+                // and the deadline, in place of the deadline clock.
+                if todo.scheduledDate != nil || todo.deadline != nil {
+                    AgendaTodoDateButton(todo: todo)
+                }
+            } else if let deadline = todo.deadline {
                 AgendaDeadlineChip(deadline: deadline)
             }
             if !todo.notes.isEmpty {
@@ -374,6 +382,12 @@ struct AgendaTodoRowView: View {
                         }
                     }
                     .controlGroupStyle(.compactMenu)
+                    if calendarOn {
+                        // The same menu as the row's date button.
+                        Menu("Date", systemImage: "calendar") {
+                            AgendaTodoDateMenu(todo: todo)
+                        }
+                    }
                     if pointsEnabled, node.children.isEmpty {
                         Menu("Effort", systemImage: "gauge.with.dots.needle.33percent") {
                             Picker("Effort", selection: effortBinding) {

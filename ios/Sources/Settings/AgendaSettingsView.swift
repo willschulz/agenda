@@ -8,6 +8,7 @@ struct AgendaSettingsView: View {
     @EnvironmentObject private var sync: MobileSyncController
     @AppStorage("AgendaAppearance") private var appearance = "auto"
     @AppStorage("AgendaPaceDockHidden") private var dockHidden = false
+    @AppStorage(AgendaCalendarLab.key) private var calendarOn = false
 
     /// Values being adjusted, sent once the stepping pauses so a run of
     /// taps makes one change on the Mac rather than many.
@@ -189,10 +190,16 @@ struct AgendaSettingsView: View {
                 set: { dockHidden = !$0 }
             ))
             .accessibilityIdentifier("setting-usage-dials")
+            NavigationLink {
+                AgendaLabsView()
+            } label: {
+                LabeledContent("Labs", value: calendarOn ? "Calendar" : "Off")
+            }
+            .accessibilityIdentifier("settings-labs")
         } header: {
             Text("This iPhone")
         } footer: {
-            Text("Auto follows the phone's light or dark setting. The dials can also be swiped off the board, and brought back from their tab.")
+            Text("Auto follows the phone's light or dark setting. The dials can also be swiped off the board, and brought back from their tab. Labs has experimental features to try on this iPhone.")
         }
     }
 

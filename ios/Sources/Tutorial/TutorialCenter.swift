@@ -24,7 +24,7 @@ enum TutorialEvent {
         "dayOpened", "dayClosed", "headerExpanded", "searchOpened",
         "searchResults", "searchClosed", "projectOpened", "projectClosed",
         "settingsOpened", "settingsClosed", "boardRefreshed", "meetingsOpened",
-        "meetingsClosed",
+        "meetingsClosed", "calendarOpened", "calendarClosed", "dayPlanned",
     ]
 }
 

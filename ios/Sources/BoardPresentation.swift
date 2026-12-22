@@ -89,6 +89,9 @@ struct TodoViewValue: Identifiable, Hashable {
     /// The todo's number on the Mac (#1234), for display only (nil until the
     /// Mac has sent it). Never an identity: that's `id`.
     var number: Int? = nil
+    /// The day it's planned for ("YYYY-MM-DD", the calendar, Labs), or nil.
+    /// Separate from `deadline`: a planned day never makes a todo overdue.
+    var scheduledDate: String? = nil
 
     /// The Mac board's "Copy Task #…" text: `Task #12 "Title"`.
     var copyLabel: String? {
@@ -118,6 +121,10 @@ struct AgendaTodoEditValues: Hashable {
     var effort: Int?
     var deadline: String?
     var owner: String
+    /// The planned day (calendar, Labs). The details sheet shows it only
+    /// with the switch on and a Mac that takes it, so otherwise it stays as
+    /// it came and `changes(from:)` never sends it.
+    var scheduledDate: String?
 
     init(todo: TodoViewValue) {
         text = todo.text
@@ -130,6 +137,7 @@ struct AgendaTodoEditValues: Hashable {
         effort = todo.effort
         deadline = todo.deadline
         owner = todo.owner
+        scheduledDate = todo.scheduledDate
     }
 }
 
@@ -152,6 +160,9 @@ extension AgendaTodoEditValues {
         if isBlocker != original.isBlocker { fields["is_blocker"] = isBlocker }
         if effort != original.effort { fields["effort"] = effort ?? NSNull() }
         if deadline != original.deadline { fields["deadline"] = deadline ?? NSNull() }
+        if scheduledDate != original.scheduledDate {
+            fields["scheduled_date"] = scheduledDate ?? NSNull()
+        }
         let cleanOwner = owner.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         if cleanOwner != original.owner { fields["owner"] = String(cleanOwner.prefix(60)) }
         return fields

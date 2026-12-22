@@ -44,6 +44,35 @@ icons and the Day field go away, and Agenda looks and works exactly as it
 did before. The days you planned are kept: turn the calendar back on and
 they're all there again.
 
+## On your iPhone
+
+The iPhone has the calendar too, behind its own switch. Days you plan on
+either one show on the other.
+
+- **This week** takes the place of the dots at the top of the board. Each
+  day turns greener as you finish things, and a short bar under a date
+  means todos are planned for it.
+- **Tap a day** for the month, that day's circle, and the todos planned
+  for it. Tick a todo's box to finish it, or tap × to take it off the day.
+  Below them is everything else you finished that day. **Mark as day off**
+  works as it does on the Mac.
+- **Planning a todo.** Touch and hold a todo, then **Date**: plan it for
+  **Today**, **Tomorrow** or **Pick a Day…**, or set its deadline. A todo
+  with a day or a deadline shows one date button on its card ("Today ·
+  due Fri"), and tapping it opens the same menu. **Details** has a **Plan
+  for a day** switch beside **Deadline**.
+
+To turn it on, open **Settings** on the iPhone (⋯, then the gear), tap
+**Labs** and switch on **Calendar**. **Show me** plays its Learn Agenda
+chapter. It's this iPhone's own choice: switching the calendar on or off
+on the Mac doesn't change it, and the other way round. Turning it off on
+the iPhone brings the dots and the deadline clock back and keeps every
+planned day.
+
+Planning on the iPhone needs Agenda on your Mac to be up to date. If the
+Mac is older, the calendar still shows what you finished, and Labs says
+the Mac needs updating.
+
 ## Agent appendix
 
 - **Setting key:** `calendar` (in `FEATURES`, `features.py`)
@@ -109,3 +138,33 @@ they're all there again.
   `[data-day]` buttons), and the day's list. In the main tour, the
   `todos.dot` step is skipped while the calendar is on and `todos.ring`
   points at the circle instead.
+- **iPhone:** a device switch, UserDefaults `agenda.labs.calendar`
+  (`AgendaCalendarLab` in `ios/Sources/Calendar/AgendaCalendar.swift`),
+  default off, in **Settings › Labs** (`ios/Sources/Settings/AgendaLabsView.swift`,
+  a screen of its own so Labs can grow). It isn't in `FEATURES`, and the
+  Mac's switch doesn't sync. The environment's `agendaCalendarOn` swaps
+  `AgendaProgressDots` for `AgendaCalendarWeek` in the header (the tap opens
+  `AgendaCalendarSheet`: month grid, `AgendaCalendarRing`,
+  `AgendaCalendarDayList`). It also swaps the row's `AgendaDeadlineChip`
+  for `AgendaTodoDateButton`, and adds **Date** (`AgendaTodoDateMenu`, the
+  same menu) to the row's touch-and-hold menu. Planning needs
+  `agendaPlanningEnabled`, which is the switch plus
+  `MobileAgendaStore.scheduledDatesSupported`, true once the board order
+  carries `scheduled_dates`; otherwise the menu says the Mac needs
+  updating. The day is `TodoViewValue.scheduledDate` (the payload's, else
+  the board order's map). Edits send `{"scheduled_date": day | null}` as a
+  scalar edit (undoable by shaking). The details sheet sends it only when
+  changed (`AgendaTodoEditValues.changes(from:)`). The ring counts as the
+  dots do (`AgendaProgressHistory`, unpointed todos at 0.25).
+  - **Off test:** `test_calendar_off_unchanged` in `ios/Tests/CalendarTests.swift`
+    (off by default; no edit carries the day) and `testCalendarOffUnchanged`
+    in `ios/UITests/CalendarUITests.swift` (dots, the deadline clock, no
+    Date in the menu, no day in Details, on a board with planned todos).
+  - **Tutorial:** `ios:calendar`, a Labs chapter (`"labs": "agenda.labs.calendar"`
+    in `ios/Sources/Tutorial/tutorial-chapters.json`) that **Show me** under
+    the switch starts: this week, the month, the day's circle and list,
+    then planning a new todo with Date › Today and its date button. Played
+    by `testCalendarChapter` in `ios/UITests/TutorialWalkthroughUITests.swift`.
+    With the switch on, the main tour skips `board.today-dot` and
+    `board.day-detail` (`onlyIfPresent: header.todayDot`), and
+    `details.date-button` replaces `details.chip`.

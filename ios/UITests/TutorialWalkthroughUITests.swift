@@ -51,6 +51,16 @@ final class TutorialWalkthroughUITests: XCTestCase {
         XCTAssertFalse(any("tutorial.card").exists, "the chapter ended")
     }
 
+    /// Calendar (Labs): its chapter is offered only with the switch on, and
+    /// plays on this week, the calendar sheet and a todo's date menu.
+    func testCalendarChapter() throws {
+        app.launchArguments += ["-UITestTutorialReset", "-agenda.labs.calendar", "YES",
+                                "-UITestTutorialChapter", "calendar"]
+        app.launch()
+        try playTour(only: "calendar")
+        XCTAssertFalse(any("tutorial.card").exists, "the chapter ended")
+    }
+
     /// The same tour on Try a sample board, as someone without a Mac (an
     /// App Store reviewer, say) would play it: no preview data, an empty
     /// board waiting for the Mac, then the sample and its own stand-in Mac.
@@ -171,6 +181,7 @@ final class TutorialWalkthroughUITests: XCTestCase {
             XCTAssertTrue(row.exists, id)
         }
         XCTAssertFalse(any("tutorial.chapter.shared-meetings").exists, "a Labs chapter shows only with its switch on")
+        XCTAssertFalse(any("tutorial.chapter.calendar").exists, "a Labs chapter shows only with its switch on")
         let search = any("tutorial.chapter.search")
         for _ in 0..<3 where !(search.exists && search.isHittable) { app.swipeDown() }
         search.tap()
@@ -248,7 +259,7 @@ final class TutorialWalkthroughUITests: XCTestCase {
             let card = any("tutorial.card").frame
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: 6, dy: card.maxY + 20)).tap()
-        case "todos.add", "menu.add", "details.add":
+        case "todos.add", "menu.add", "details.add", "calendar.add":
             let field = app.textFields["add-todo-\(firstProjectName)"]
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             touch(field)
@@ -257,7 +268,7 @@ final class TutorialWalkthroughUITests: XCTestCase {
             snap("\(step)-typing")
             try settleKeyboard(step)
             let text = ["todos.add": "Water the plants", "menu.add": "Call the bank",
-                        "details.add": "Renew passport"][step]!
+                        "details.add": "Renew passport", "calendar.add": "Book the dentist"][step]!
             app.typeText(text + "\n")
         case "menu.to-later":
             press(any("tutorial.target"), seconds: 1.0)
@@ -271,6 +282,16 @@ final class TutorialWalkthroughUITests: XCTestCase {
             XCTAssertTrue(details.waitForExistence(timeout: 4), "the todo's menu")
             snap("\(step)-menu")
             touch(details)
+        case "calendar.plan":
+            press(any("tutorial.target"), seconds: 1.0)
+            let date = app.buttons["Date"]
+            XCTAssertTrue(date.waitForExistence(timeout: 4), "the todo's menu")
+            snap("\(step)-menu")
+            touch(date)
+            let today = app.buttons["Today"]
+            XCTAssertTrue(today.waitForExistence(timeout: 4), "the Date menu")
+            snap("\(step)-date-menu")
+            touch(today)
         case "details.deadline":
             let toggle = app.switches["Deadline"].firstMatch
             XCTAssertTrue(toggle.waitForExistence(timeout: 4))

@@ -156,6 +156,13 @@ enum TutorialAnchorID {
     static let meetingsRecord = "meetings.record"
     static let meetingsJoin = "meetings.join"
     static let meetingsDone = "meetings.done"
+    /// The calendar (Labs).
+    static let calendarWeek = "header.calendar"
+    static let calendarToday = "header.calendarToday"
+    static let calendarMonth = "calendar.month"
+    static let calendarDay = "calendar.day"
+    static let calendarDone = "calendar.done"
+    static let dateButton = "board.date."
 
     static let all: [String] = [
         card, cardHeader, addTodo, projectContext, later, row, check,
@@ -165,6 +172,7 @@ enum TutorialAnchorID {
         searchField, searchFirstResult, searchDone,
         settingsBoard, settingsLearn, settingsDone,
         meetingsButton, meetingsRecord, meetingsJoin, meetingsDone,
+        calendarWeek, calendarToday, calendarMonth, calendarDay, calendarDone, dateButton,
     ]
 
     /// Whether a chapter's anchor (after any suffix) names a known anchor.
