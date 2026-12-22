@@ -74,8 +74,10 @@ class CalendarMigrationTests(unittest.TestCase):
                 db._conn.close()
                 db.DB_PATH, db._conn = old_path, old_conn
 
-    def test_not_a_sync_field(self):
-        self.assertNotIn("scheduled_date", db.SYNC_TRACKED_TODO_FIELDS)
+    def test_a_sync_field(self):
+        """The planned day reaches the iPhone (docs/features/calendar.md),
+        so changing it advances the todo's sync revision."""
+        self.assertIn("scheduled_date", db.SYNC_TRACKED_TODO_FIELDS)
 
 
 class CalendarApiTests(unittest.TestCase):
@@ -196,9 +198,11 @@ class CalendarApiTests(unittest.TestCase):
                 main.TodoCreate(project_id=1, text="x", scheduled_date=bad)
         self.assertEqual(main.TodoUpdate(scheduled_date=" 2028-02-29 ").scheduled_date, "2028-02-29")
 
-    def test_planning_is_not_a_sync_edit(self):
-        """The day stays on this Mac: it doesn't advance the todo's sync
-        revision or touch its other fields."""
+    def test_planning_is_a_sync_edit_of_the_day_only(self):
+        """Planning a day advances the todo's sync revision by one, so the
+        iPhone gets it, records that only the day changed (a phone edit to
+        another field made meanwhile still applies), and touches no other
+        field."""
         self._switch(True)
         tid = self.todo["id"]
         cols = "sync_revision, text, completed, effort, deadline, display_order, updated_at"
@@ -206,7 +210,13 @@ class CalendarApiTests(unittest.TestCase):
         self._plan(tid, "2026-12-22")
         after = dict(self.conn.execute(f"SELECT {cols} FROM todos WHERE id = ?", (tid,)).fetchone())
         after.pop("updated_at"), before.pop("updated_at")
+        self.assertEqual(after.pop("sync_revision"), before.pop("sync_revision") + 1)
         self.assertEqual(after, before)
+        stable = self.conn.execute("SELECT stable_uuid, sync_revision FROM todos WHERE id = ?", (tid,)).fetchone()
+        fields = self.conn.execute(
+            "SELECT fields FROM sync_revision_fields WHERE entity_uuid = ? AND revision = ?",
+            (stable["stable_uuid"], stable["sync_revision"])).fetchone()["fields"]
+        self.assertEqual(fields, "scheduled_date")
 
     def test_finished_todos_keep_their_day(self):
         self._switch(True)

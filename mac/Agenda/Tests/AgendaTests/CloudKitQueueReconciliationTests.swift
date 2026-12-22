@@ -550,6 +550,68 @@ final class CloudKitQueueReconciliationTests: XCTestCase {
         ))
     }
 
+    // MARK: Planned days (scheduled_date, an additive payload key)
+
+    func testSemanticEqualityTreatsScheduledDateAsAdditive() {
+        let before = canonical(id: "todo-1", revision: 2, text: "same")
+        let unplanned = canonical(id: "todo-1", revision: 2, text: "same", scheduledDate: .some(nil))
+        let planned = canonical(id: "todo-1", revision: 2, text: "same", scheduledDate: "2026-12-22")
+        // A copy published before the key existed, against either export.
+        XCTAssertTrue(agendaCanonicalsSemanticallyEqual(before, unplanned))
+        XCTAssertTrue(agendaCanonicalsSemanticallyEqual(before, planned))
+        XCTAssertTrue(agendaCanonicalsSemanticallyEqual(planned, before))
+        // Both carry it: it must match, null included.
+        XCTAssertFalse(agendaCanonicalsSemanticallyEqual(unplanned, planned))
+        XCTAssertFalse(agendaCanonicalsSemanticallyEqual(
+            planned,
+            canonical(id: "todo-1", revision: 2, text: "same", scheduledDate: "2026-12-23")
+        ))
+        XCTAssertTrue(agendaCanonicalsSemanticallyEqual(
+            planned,
+            canonical(id: "todo-1", revision: 2, text: "same", scheduledDate: "2026-12-22")
+        ))
+        // A real change still differs.
+        XCTAssertFalse(agendaCanonicalsSemanticallyEqual(
+            before,
+            canonical(id: "todo-1", revision: 2, text: "changed", scheduledDate: "2026-12-22")
+        ))
+    }
+
+    /// The first launch of a Mac that exports planned days: canonicals in
+    /// iCloud lack the key (some todos already had a day, set while it was
+    /// Mac-only). None may be quarantined or saved again.
+    func testCanonicalsPublishedBeforeScheduledDatesAreAcknowledged() async throws {
+        let fixture = try makeFixture()
+        var locals: [AgendaCanonicalRecordV2] = []
+        for index in 1...20 {
+            let id = "todo-\(index)"
+            let server = try AgendaCloudRecord.canonical(
+                canonical(id: id, revision: 3, text: "text \(index)", number: index)
+            )
+            await fixture.database.setFetched(server, for: server.recordID)
+            locals.append(canonical(
+                id: id, revision: 3, text: "text \(index)", number: index,
+                scheduledDate: index.isMultiple(of: 2) ? "2026-12-22" : .some(nil)
+            ))
+        }
+
+        try await fixture.coordinator.publishChangedCanonicalsDirectly(
+            locals,
+            results: [],
+            into: fixture.store,
+            engine: fixture.engine
+        )
+
+        for local in locals {
+            let quarantined = await fixture.store.isCanonicalQuarantined(
+                try AgendaCloudRecord.canonical(local).recordID.recordName
+            )
+            XCTAssertFalse(quarantined)
+        }
+        let savedNames = await fixture.database.savedNames()
+        XCTAssertTrue(savedNames.isEmpty)
+    }
+
     /// The first launch of a Mac that exports numbers: every canonical in
     /// iCloud was published without one, at the same revision (so the same
     /// record name). None may be quarantined or saved again.
@@ -1085,15 +1147,19 @@ final class CloudKitQueueReconciliationTests: XCTestCase {
         revision: Int,
         text: String,
         updatedAt: String? = nil,
-        number: Int? = nil
+        number: Int? = nil,
+        scheduledDate: String?? = nil
     ) -> AgendaCanonicalRecordV2 {
         let stamp = updatedAt.map { #","updated_at":"\#($0)""# } ?? ""
         let numbered = number.map { #","number":\#($0)"# } ?? ""
+        let planned = scheduledDate.map { day in
+            #","scheduled_date":"# + (day.map { "\"\($0)\"" } ?? "null")
+        } ?? ""
         return AgendaCanonicalRecordV2(
             entityKind: .todo,
             stableID: id,
             revision: revision,
-            payloadJSON: #"{"id":"\#(id)","revision":\#(revision),"text":"\#(text)"\#(stamp)\#(numbered)}"#
+            payloadJSON: #"{"id":"\#(id)","revision":\#(revision),"text":"\#(text)"\#(stamp)\#(numbered)\#(planned)}"#
         )
     }
 

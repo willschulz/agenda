@@ -78,7 +78,8 @@ class SyncTodoNumberTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._revisions(), before)
 
     async def test_canonical_payload_is_otherwise_unchanged(self):
-        """Old phones see the same payload plus one key they ignore."""
+        """Old phones see the same payload plus keys they ignore (number, and
+        scheduled_date from tests/test_sync_scheduled_date.py)."""
         await self._todo("Same as before")
         canonical = await main.sync_canonical_v2()
         record = next(r for r in canonical["records"] if r["entity_kind"] == "todo")
@@ -90,7 +91,7 @@ class SyncTodoNumberTests(unittest.IsolatedAsyncioTestCase):
                 "text", "is_blocker", "for_later", "is_followup", "in_progress",
                 "flagged", "awaiting_review", "owner", "brief", "display_order",
                 "completed", "completed_at", "notes", "effort", "deadline",
-                "created_at", "updated_at",
+                "scheduled_date", "created_at", "updated_at",
             },
         )
 

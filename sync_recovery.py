@@ -169,6 +169,18 @@ _BOOLEAN_FIELDS = {
 }
 
 
+def _is_day_or_none(value: Any) -> bool:
+    """A deadline or planned day: None, or a real "YYYY-MM-DD" date."""
+    if value is None:
+        return True
+    if type(value) is not str:
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
 def _same_value(key: str, value: Any, row: dict[str, Any]) -> bool:
     """Whether a proposed field already holds this value on the Mac."""
     if key not in row:
@@ -569,7 +581,12 @@ def _apply_accepted(
             "awaiting_review",
             "for_later",
         }
-        allowed = boolean_fields | {"text", "effort", "deadline", "owner"}
+        # scheduled_date (the calendar, Labs): only phones that saw this
+        # Mac's board order carry scheduled_dates send it; an older Mac
+        # refuses it here as invalid_payload.
+        allowed = boolean_fields | {
+            "text", "effort", "deadline", "owner", "scheduled_date",
+        }
         if not proposed or not set(proposed).issubset(allowed):
             return _conflict(decision, "invalid_payload")
         if any(type(proposed[key]) is not bool for key in boolean_fields & proposed.keys()):
@@ -587,14 +604,8 @@ def _apply_accepted(
             or len(proposed["owner"].strip()) > MAX_OWNER_LENGTH
         ):
             return _conflict(decision, "invalid_payload")
-        if "deadline" in proposed and proposed["deadline"] is not None:
-            deadline = proposed["deadline"]
-            if type(deadline) is not str:
-                return _conflict(decision, "invalid_payload")
-            try:
-                if date.fromisoformat(deadline).isoformat() != deadline:
-                    return _conflict(decision, "invalid_payload")
-            except ValueError:
+        for key in ("deadline", "scheduled_date"):
+            if key in proposed and not _is_day_or_none(proposed[key]):
                 return _conflict(decision, "invalid_payload")
 
         fields: dict[str, Any] = {}
@@ -614,6 +625,8 @@ def _apply_accepted(
             fields["deadline"] = proposed["deadline"]
         if "owner" in proposed:
             fields["owner"] = proposed["owner"].strip()
+        if "scheduled_date" in proposed:
+            fields["scheduled_date"] = proposed["scheduled_date"]
         if "completed" in proposed:
             completed = proposed["completed"]
             current = conn.execute(

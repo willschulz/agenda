@@ -121,7 +121,11 @@ struct AgendaCanonicalReconciliationReport: Equatable {
 /// differing only here carries no synced change and must not be quarantined.
 let agendaCanonicalVolatilePayloadKeys: Set<String> = ["updated_at"]
 
-/// Display-only payload keys added after canonicals were already in iCloud.
+/// Payload keys added after canonicals were already in iCloud: `number`
+/// (display only) and `scheduled_date` (a todo's planned day, which since
+/// its addition advances the revision when it changes, so a same-revision
+/// copy without it carries no newer change; the board order's
+/// `scheduled_dates` shows days the server copy lacks).
 /// A canonical's record name is keyed by its revision, and a new export adds
 /// these at the same revision, so a server copy published before a key
 /// existed lacks it. When one side lacks the key it carries no synced change
@@ -129,7 +133,7 @@ let agendaCanonicalVolatilePayloadKeys: Set<String> = ["updated_at"]
 /// `same_record_id_semantic_mismatch` on the first launch of a Mac that
 /// exports it. When both sides carry it, it must match. The server copy then
 /// gains the key at the todo's next revision.
-let agendaCanonicalAdditivePayloadKeys: Set<String> = ["number"]
+let agendaCanonicalAdditivePayloadKeys: Set<String> = ["number", "scheduled_date"]
 
 func agendaCanonicalsSemanticallyEqual(
     _ lhs: CKRecord,

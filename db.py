@@ -438,6 +438,8 @@ def _migrate_add_sync_revision_triggers(conn: sqlite3.Connection) -> None:
     owner_clause = " OR\n            NEW.owner IS NOT OLD.owner" if "owner" in todo_cols else ""
     if "brief" in todo_cols:
         owner_clause += " OR\n            NEW.brief IS NOT OLD.brief"
+    if "scheduled_date" in todo_cols:
+        owner_clause += " OR\n            NEW.scheduled_date IS NOT OLD.scheduled_date"
     conn.executescript("""
         DROP TRIGGER IF EXISTS projects_sync_revision_after_update;
         CREATE TRIGGER projects_sync_revision_after_update
@@ -506,7 +508,7 @@ SYNC_TRACKED_TODO_FIELDS = (
     "project_id", "parent_id", "text", "is_blocker", "for_later",
     "in_progress", "flagged", "awaiting_review", "display_order",
     "completed", "completed_at", "notes", "effort", "deadline",
-    "owner", "brief",
+    "owner", "brief", "scheduled_date",
 )
 
 
@@ -828,9 +830,10 @@ def _migrate_add_todo_scheduled_date(conn: sqlite3.Connection) -> None:
 
     Added only if missing, so a board that already has the column keeps its
     values. A new nullable column changes no data, so like the touched
-    columns it needs no SCHEMA_VERSION bump. It isn't a sync field (not in
-    SYNC_TRACKED_TODO_FIELDS), so it stays on this Mac and never bumps
-    sync_revision.
+    columns it needs no SCHEMA_VERSION bump. It's a sync field (in
+    SYNC_TRACKED_TODO_FIELDS): planning a day advances the todo's
+    sync_revision, so the iPhone sees it (the trigger is re-created by
+    _migrate_add_sync_revision_triggers, which runs after this).
     """
     cols = {r[1] for r in conn.execute("PRAGMA table_info(todos)").fetchall()}
     if "scheduled_date" not in cols:

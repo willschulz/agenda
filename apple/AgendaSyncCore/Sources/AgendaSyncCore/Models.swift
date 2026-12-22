@@ -86,6 +86,14 @@ public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
     public let notes: [AgendaNote]
     public let effort: Int?
     public let deadline: String?
+    /// The day it's planned for ("YYYY-MM-DD"), from the calendar (Labs).
+    /// Two levels on purpose: `nil` when the payload doesn't carry the key
+    /// (an older Mac, or a canonical published before it existed), and
+    /// `.some(nil)` when the Mac says "not planned". Callers fall back to the
+    /// board order's `scheduledDates` only in the first case
+    /// (`record.scheduledDate ?? map[id]`). Encoded back as it came, so a
+    /// cached copy keeps the difference.
+    public let scheduledDate: String??
     /// Someone other than the user who is responsible ("" = the user). A
     /// root todo with an owner shows in its project's Others section.
     public let owner: String
@@ -112,6 +120,7 @@ public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
         case completed
         case completedAt = "completed_at"
         case notes, effort, deadline, owner, brief
+        case scheduledDate = "scheduled_date"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
     }
@@ -142,6 +151,18 @@ public struct AgendaTodoRecord: Codable, Hashable, Identifiable, Sendable {
         notes = try values.decode([AgendaNote].self, forKey: .notes)
         effort = try values.decodeIfPresent(Int.self, forKey: .effort)
         deadline = try values.decodeIfPresent(String.self, forKey: .deadline)
+        // A malformed day is treated as absent rather than failing the todo.
+        if values.contains(.scheduledDate) {
+            if try values.decodeNil(forKey: .scheduledDate) {
+                scheduledDate = .some(nil)
+            } else if let day = try? values.decode(String.self, forKey: .scheduledDate) {
+                scheduledDate = .some(day)
+            } else {
+                scheduledDate = nil
+            }
+        } else {
+            scheduledDate = nil
+        }
         owner = try values.decodeIfPresent(String.self, forKey: .owner) ?? ""
         brief = try values.decodeIfPresent(String.self, forKey: .brief) ?? ""
         createdAt = try values.decode(String.self, forKey: .createdAt)
@@ -430,6 +451,12 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     /// `number` in their canonical payload; this covers open todos whose
     /// canonical predates it. Optional: older snapshots omit it.
     public let todoNumbers: [String: Int]?
+    /// Planned days ("YYYY-MM-DD", the calendar, Labs) by stable id, for
+    /// todos whose canonical may predate the payload's `scheduled_date`:
+    /// open todos, and finished ones planned for recent days. Present (even
+    /// empty) means the Mac accepts `scheduled_date` in the phone's scalar
+    /// edits; older Macs omit it and refuse the field.
+    public let scheduledDates: [String: String]?
 
     public init(
         schemaVersion: Int = agendaContractSchemaVersion,
@@ -443,7 +470,8 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         settings: AgendaBoardSettings? = nil,
         touchedTodoIDs: [String]? = nil,
         chainedScalarEdits: Bool? = nil,
-        todoNumbers: [String: Int]? = nil
+        todoNumbers: [String: Int]? = nil,
+        scheduledDates: [String: String]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -457,6 +485,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         self.settings = settings
         self.chainedScalarEdits = chainedScalarEdits
         self.todoNumbers = todoNumbers
+        self.scheduledDates = scheduledDates
     }
 
     /// Whether two snapshots say the same thing (ignoring when each was
@@ -472,6 +501,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
             && settings == other.settings
             && chainedScalarEdits == other.chainedScalarEdits
             && todoNumbers == other.todoNumbers
+            && scheduledDates == other.scheduledDates
     }
 
     enum CodingKeys: String, CodingKey {
@@ -487,6 +517,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         case settings
         case chainedScalarEdits = "chained_scalar_edits"
         case todoNumbers = "todo_numbers"
+        case scheduledDates = "scheduled_dates"
     }
 }
 

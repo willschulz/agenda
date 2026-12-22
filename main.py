@@ -345,6 +345,15 @@ def _sync_snapshot(conn) -> dict[str, Any]:
                 "notes": normalize_notes(row["notes"] or "[]"),
                 "effort": row["effort"],
                 "deadline": row["deadline"],
+                # The day it's planned for (the calendar, Labs): "YYYY-MM-DD"
+                # or null, whether or not the switch is on here, since each
+                # device has its own. Optional and additive: older phones
+                # ignore it; canonicals already in iCloud without it aren't
+                # conflicts (agendaCanonicalAdditivePayloadKeys) and gain it
+                # at their next revision, with the board order's
+                # scheduled_dates covering open todos until then.
+                "scheduled_date": row["scheduled_date"]
+                if "scheduled_date" in row.keys() else None,
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
             }
@@ -1363,6 +1372,24 @@ def _sync_progress_fields(conn) -> dict[str, Any]:
             "AND p.sync_deleted_at IS NULL"
         )
     }
+    # Planned days (the calendar, Labs) of todos whose canonical in iCloud
+    # may predate the payload's scheduled_date, as todo_numbers does for
+    # numbers: open todos, and finished ones planned for the last 45 days
+    # (the phone's calendar lists a day's finished planned todos too). Its
+    # presence, even empty, also tells the phone this Mac accepts
+    # scheduled_date in a phone's edits; older Macs refuse the field.
+    if "scheduled_date" in todo_columns:
+        fields["scheduled_dates"] = {
+            r["stable_uuid"]: r["scheduled_date"]
+            for r in conn.execute(
+                "SELECT t.stable_uuid, t.scheduled_date FROM todos t "
+                "JOIN projects p ON p.id = t.project_id "
+                "WHERE t.scheduled_date IS NOT NULL "
+                "AND t.sync_deleted_at IS NULL AND p.sync_deleted_at IS NULL "
+                "AND (t.completed = 0 OR t.scheduled_date >= ?)",
+                ((datetime.now().date() - timedelta(days=45)).isoformat(),),
+            )
+        }
     # This Mac accepts a phone's sequenced edits that build on the same
     # phone's earlier unconfirmed ones (sync_recovery.stale_gap), so the
     # phone may send another change to a todo without waiting.
