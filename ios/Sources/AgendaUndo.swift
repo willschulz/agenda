@@ -10,6 +10,7 @@ enum AgendaUndo {
     static let undoableFields: Set<String> = [
         "text", "completed", "in_progress", "flagged", "awaiting_review",
         "is_blocker", "for_later", "effort", "deadline", "owner",
+        "scheduled_date",
     ]
 
     /// Completing clears these on the Mac, so undoing a completion sets
@@ -54,6 +55,7 @@ enum AgendaUndo {
         case "for_later": return todo.forLater
         case "effort": return todo.effort.map { $0 as Any } ?? NSNull()
         case "deadline": return todo.deadline.map { $0 as Any } ?? NSNull()
+        case "scheduled_date": return todo.scheduledDate.map { $0 as Any } ?? NSNull()
         case "owner": return todo.owner
         default: return NSNull()
         }
@@ -92,6 +94,9 @@ enum AgendaUndo {
         }
         if keys == ["is_blocker"], let blocker = fields["is_blocker"] as? Bool {
             return blocker ? "Blocker" : "Clear Blocker"
+        }
+        if keys == ["scheduled_date"] {
+            return fields["scheduled_date"] is String ? "Plan" : "Take Off Day"
         }
         return "Edit"
     }

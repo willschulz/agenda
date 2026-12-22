@@ -161,6 +161,7 @@ enum AgendaLocalBoardRecords {
             },
             "effort": value.effort ?? NSNull(), "deadline": value.deadline ?? NSNull(),
             "brief": value.brief, "owner": value.owner, "number": value.number ?? NSNull(),
+            "scheduled_date": value.scheduledDate ?? NSNull(),
             "created_at": "2026-08-09T19:00:00+00:00", "updated_at": "2026-08-09T19:00:00+00:00",
         ]
         return try JSONDecoder().decode(
@@ -231,7 +232,9 @@ enum AgendaSampleBoardContent {
                     dailyGoal: 6,
                     settings: AgendaBoardSettings(velGoal: 1.0, retireHours: 24, boardSort: "manual"),
                     // Several changes in a row to one todo, as a current Mac allows.
-                    chainedScalarEdits: true
+                    chainedScalarEdits: true,
+                    // A current Mac takes planned days (the calendar, Labs).
+                    scheduledDates: [:]
                 )
             )
         } catch {

@@ -41,7 +41,11 @@ enum AgendaPreviewData {
                 // A current Mac: a todo takes several changes in a row.
                 // `-AgendaPreviewOldMac YES` plays one from before that.
                 chainedScalarEdits: UserDefaults.standard.bool(forKey: "AgendaPreviewOldMac")
-                    ? nil : true
+                    ? nil : true,
+                // A current Mac takes planned days (the calendar, Labs); the
+                // todos carry their own, so the map is empty.
+                scheduledDates: UserDefaults.standard.bool(forKey: "AgendaPreviewOldMac")
+                    ? nil : [:]
             ))
             AgendaUsagePreviewData.seed(store)
         } catch {
@@ -177,12 +181,13 @@ enum AgendaPreviewData {
              notes: ["Conflicts resolve on the Mac; the phone shows them as Needs Review."]),
         todo("agenda-3", "agenda", "Conflict and deletion safety", parent: "agenda-2", effort: 5, order: 0),
         todo("agenda-4", "agenda", "Held-deletion review sheet", parent: "agenda-2", effort: 2, order: 10,
-             completedMinutesAgo: min(40, minutesIntoToday)),
+             completedMinutesAgo: min(40, minutesIntoToday), planned: 0),
         todo("agenda-5", "agenda", "Offline queue retry backoff", parent: "agenda-2", effort: 3, order: 20),
-        todo("agenda-6", "agenda", "Write the release notes", effort: 1, order: 20, deadline: deadline(in: 1)),
+        todo("agenda-6", "agenda", "Write the release notes", effort: 1, order: 20, deadline: deadline(in: 1),
+             planned: 0),
         todo("agenda-7", "agenda", "Try a calendar view", forLater: true, effort: 5, order: 0),
         todo("agenda-8", "agenda", "Widgets for the lock screen", forLater: true, effort: 8, order: 10),
-        todo("paper-1", "paper", "Revise theory section", inProgress: true, effort: 5, order: 0),
+        todo("paper-1", "paper", "Revise theory section", inProgress: true, effort: 5, order: 0, planned: 0),
         todo("paper-2", "paper", "Check robustness appendix", flagged: true, effort: 3, order: 10),
         todo("paper-3", "paper", "Rerun models with new weights", effort: 3, order: 20),
         todo("paper-4", "paper", "Respond to co-author comments", effort: 2, order: 30, deadline: deadline(in: 5)),
@@ -191,7 +196,7 @@ enum AgendaPreviewData {
         todo("paper-7", "paper", "Ask about a special issue", forLater: true, order: 0),
         todo("site-1", "site", "Polish publications page", inProgress: true, effort: 5, order: 0),
         todo("site-2", "site", "Parked dark-mode idea", forLater: true, effort: 2, order: 0),
-        todo("site-3", "site", "Fix broken links on teaching page", effort: 1, order: 10),
+        todo("site-3", "site", "Fix broken links on teaching page", effort: 1, order: 10, planned: 1),
         todo("tool-1", "tool", "Review label export", effort: 2, order: 0),
         todo("tool-2", "tool", "Keyboard shortcuts for coders", effort: 3, order: 10),
         todo("tool-3", "tool", "Inter-coder agreement report", flagged: true, effort: 5, order: 20),
@@ -294,7 +299,8 @@ enum AgendaPreviewData {
         deadline: String? = nil,
         notes: [String] = [],
         completedMinutesAgo: Int? = nil,
-        brief: String = ""
+        brief: String = "",
+        planned: Int? = nil
     ) -> TodoViewValue {
         TodoViewValue(
             id: id,
@@ -316,7 +322,8 @@ enum AgendaPreviewData {
             notes: notes.map {
                 AgendaNote(ts: ISO8601DateFormatter().string(from: Date()), author: "you", text: $0)
             },
-            brief: brief
+            brief: brief,
+            scheduledDate: planned.map(deadline(in:))
         )
     }
 }

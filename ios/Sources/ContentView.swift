@@ -32,6 +32,8 @@ struct ContentView: View {
     /// The offline note was shown during this time offline.
     @State private var toldOfflineSave = false
     @ObservedObject private var tutorial = TutorialPresence.shared
+    /// The Calendar lab, this iPhone's own switch.
+    @AppStorage(AgendaCalendarLab.key) private var calendarOn = false
     /// The window's: shaking the phone undoes the last change made here.
     @Environment(\.undoManager) private var undoManager
 
@@ -170,6 +172,12 @@ struct ContentView: View {
         .sheet(isPresented: $showingSettings) {
             AgendaSettingsView()
         }
+        .sheet(item: $board.calendarRoute) { route in
+            AgendaCalendarSheet(day: route.day)
+        }
+        .sheet(item: $board.datePick) { request in
+            AgendaDatePickSheet(request: request)
+        }
         .alert(
             deleteTitle,
             isPresented: deleteAlertShown,
@@ -208,6 +216,8 @@ struct ContentView: View {
         .environmentObject(board)
         .tint(AgendaPalette.accent)
         .environment(\.agendaPointsEnabled, sync.store.pointsEnabled)
+        .environment(\.agendaCalendarOn, calendarOn)
+        .environment(\.agendaPlanningEnabled, calendarOn && sync.store.scheduledDatesSupported)
         .environment(\.tutorialAnchorsActive, tutorial.active)
     }
 
@@ -263,6 +273,8 @@ struct ContentView: View {
             showingUsage = false
             showingSettings = false
             board.editDraft = nil
+            board.calendarRoute = nil
+            board.datePick = nil
             board.projectSheetID = nil
             board.editingTodoID = nil
         }
@@ -381,6 +393,7 @@ extension ContentView {
 struct AgendaTopBar: View {
     @EnvironmentObject private var sync: MobileSyncController
     @EnvironmentObject private var meetings: MeetingLibrary
+    @Environment(\.agendaCalendarOn) private var calendarOn
     /// Finished work by day, for the progress dots that lead the bar (in
     /// place of a title, as the Mac's header has its dots).
     let history: AgendaProgressHistory
@@ -399,7 +412,22 @@ struct AgendaTopBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            AgendaProgressDots(history: history)
+            Group {
+                if calendarOn {
+                    // The calendar (Labs) takes the dots' place: this week.
+                    AgendaCalendarWeek(model: AgendaCalendarModel(
+                        todos: sync.store.todos,
+                        projects: sync.store.projects,
+                        history: history,
+                        pointsEnabled: sync.store.pointsEnabled,
+                        dailyGoal: sync.store.dailyGoal,
+                        dayOverrides: sync.store.dayOverrides,
+                        pendingDayOverrides: sync.store.pendingDayOverrides
+                    ))
+                } else {
+                    AgendaProgressDots(history: history)
+                }
+            }
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .trailing) { tray }
             if offline {
@@ -583,6 +611,7 @@ struct AgendaTodoEditDraft: Identifiable {
 
 struct AgendaTodoEditSheet: View {
     @Environment(\.agendaPointsEnabled) private var pointsEnabled
+    @Environment(\.agendaPlanningEnabled) private var planningEnabled
     @Environment(\.dismiss) private var dismiss
     @State private var values: AgendaTodoEditValues
     @State private var textBuffer: AgendaTodoTextBuffer
@@ -715,6 +744,15 @@ struct AgendaTodoEditSheet: View {
                             }
                         }
                     }
+                    if planningEnabled {
+                        // The calendar (Labs): the day it's planned for,
+                        // as the Mac's context window has it.
+                        Toggle("Plan for a day", isOn: hasPlannedDay)
+                            .accessibilityIdentifier("details-plan-day")
+                        if values.scheduledDate != nil {
+                            DatePicker("Day", selection: plannedDate, displayedComponents: .date)
+                        }
+                    }
                     Toggle("Deadline", isOn: hasDeadline)
                         .tutorialAnchor(TutorialAnchorID.detailsDeadline)
                         .id("details-deadline")
@@ -789,6 +827,23 @@ struct AgendaTodoEditSheet: View {
                     ? Self.dateString(from: Date()) : nil
                 if enabled { Tutorial.emit("deadlineOn", draft.todoID) }
             }
+        )
+    }
+
+    private var hasPlannedDay: Binding<Bool> {
+        Binding(
+            get: { values.scheduledDate != nil },
+            set: { values.scheduledDate = $0 ? Self.dateString(from: Date()) : nil }
+        )
+    }
+
+    private var plannedDate: Binding<Date> {
+        Binding(
+            get: {
+                values.scheduledDate.flatMap(Self.date(from:))
+                    ?? Calendar.current.startOfDay(for: Date())
+            },
+            set: { values.scheduledDate = Self.dateString(from: $0) }
         )
     }
 

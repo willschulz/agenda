@@ -239,6 +239,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     /// Open todos' numbers from the board order, for todos whose own payload
     /// doesn't carry one yet.
     private var todoNumbersByID: [String: Int] = [:]
+    /// Planned days (the calendar, Labs) from the board order, for todos
+    /// whose own payload doesn't carry `scheduled_date` yet.
+    private var scheduledDatesByID: [String: String] = [:]
+    /// Whether the Mac takes `scheduled_date` in this phone's edits: its
+    /// board order carries `scheduled_dates` (even empty). Older Macs
+    /// refuse the field, so the phone offers planning only when this is on.
+    @Published private(set) var scheduledDatesSupported = false
     @Published private(set) var heldDeletionBatch: AgendaHeldDeletionBatch?
     /// The Mac's AI usage (read-only): the dials' readings and the panel.
     @Published private(set) var usageLimits: AgendaUsageLimits?
@@ -313,11 +320,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         upsertMetadata(key: key, value: data)
         let wasChained = chainedEditsSupported
         let numbersBefore = todoNumbersByID
+        let daysBefore = scheduledDatesByID
         publishBoardOrder(snapshot)
         reconcilePendingSettings(snapshot: snapshot)
         reconcilePendingDays(snapshot: snapshot)
         try? context.save()
-        if chainedEditsSupported != wasChained || todoNumbersByID != numbersBefore {
+        if chainedEditsSupported != wasChained || todoNumbersByID != numbersBefore
+            || scheduledDatesByID != daysBefore {
             // Which todos wait for the Mac depends on chaining; numbers show
             // on the todos themselves.
             reloadPublishedValues()
@@ -342,6 +351,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         let chained = snapshot.chainedScalarEdits == true
         if chainedEditsSupported != chained { chainedEditsSupported = chained }
         todoNumbersByID = snapshot.todoNumbers ?? [:]
+        scheduledDatesByID = snapshot.scheduledDates ?? [:]
+        let daysSupported = snapshot.scheduledDates != nil
+        if scheduledDatesSupported != daysSupported { scheduledDatesSupported = daysSupported }
     }
 
     private func reloadBoardOrder() {
@@ -1068,7 +1080,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
 
     /// A scalar edit carrying only the given fields (any subset the Mac
     /// accepts: text, completed, in_progress, flagged, awaiting_review,
-    /// is_blocker, effort, deadline, owner).
+    /// is_blocker, effort, deadline, owner, and scheduled_date when
+    /// `scheduledDatesSupported`).
     func makeScalarPatchMutation(
         todoID: String,
         fields: [String: Any]
@@ -2134,7 +2147,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         )?.compactMap { cached -> TodoViewValue? in
             guard cached.deletedAt == nil || restoring.contains(cached.stableID)
             else { return nil }
-            return Self.viewValue(cached)
+            return Self.viewValue(cached, scheduledDates: scheduledDatesByID)
         } ?? []
 
         let pending = pendingMutations()
@@ -2371,7 +2384,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     }
 
     /// A cached todo as the board shows it (before any pending change).
-    static func viewValue(_ cached: CachedTodo) -> TodoViewValue {
+    /// `scheduledDates` (the board order's map) gives the planned day of a
+    /// todo whose payload predates `scheduled_date`.
+    static func viewValue(
+        _ cached: CachedTodo,
+        scheduledDates: [String: String] = [:]
+    ) -> TodoViewValue {
         if let value = try? JSONDecoder().decode(
             AgendaTodoRecord.self,
             from: cached.payload
@@ -2394,7 +2412,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 notes: value.notes,
                 owner: value.owner,
                 brief: value.brief,
-                number: value.number
+                number: value.number,
+                scheduledDate: value.scheduledDate ?? scheduledDates[value.stableID]
             )
         }
         return TodoViewValue(
@@ -2439,7 +2458,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             notes: current.notes,
             owner: current.owner,
             brief: current.brief,
-            number: current.number
+            number: current.number,
+            scheduledDate: current.scheduledDate
         )
     }
 
@@ -2484,7 +2504,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             notes: current.notes,
             owner: payload["owner"] as? String ?? current.owner,
             brief: current.brief,
-            number: current.number
+            number: current.number,
+            scheduledDate: payload.keys.contains("scheduled_date")
+                ? payload["scheduled_date"] as? String : current.scheduledDate
         )
     }
 
@@ -3419,7 +3441,7 @@ extension MobileAgendaStore {
             predicate: #Predicate { $0.projectStableID == project }
         ))) ?? [])
             .filter { $0.deletedAt == nil }
-            .map(Self.viewValue)
+            .map { Self.viewValue($0, scheduledDates: scheduledDatesByID) }
     }
 
     /// Something not yet confirmed changes this list: a move of it, an add,
@@ -3469,7 +3491,7 @@ extension MobileAgendaStore {
             let raw = payload?.data(using: .utf8),
             let fields = try? JSONSerialization.jsonObject(with: raw) as? [String: Any]
         else { return false }
-        let confirmed = cachedTodo(todoID).map(Self.viewValue)
+        let confirmed = cachedTodo(todoID).map { Self.viewValue($0, scheduledDates: scheduledDatesByID) }
         if let completed = fields["completed"] as? Bool, completed != confirmed?.completed {
             return true
         }

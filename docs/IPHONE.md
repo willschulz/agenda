@@ -57,6 +57,14 @@ so; tap **Open your board**.
 A todo marked "waiting for your Mac" means the change is saved on the phone
 and will show on the Mac the next time Agenda there syncs.
 
+## Labs
+
+Some features are still being tried out. On the iPhone they're in
+**Settings › Labs** (⋯, then the gear), each off until you switch it on, and
+each with a **Show me** tour. They're this iPhone's own choice: the Mac's
+Labs switches don't change them. The first is the
+[calendar](features/calendar.md#on-your-iphone).
+
 ## Privacy
 
 Your board goes only to your own private iCloud database, which only your

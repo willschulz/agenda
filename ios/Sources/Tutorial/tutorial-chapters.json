@@ -44,6 +44,7 @@
         },
         {
           "id": "today-dot",
+          "onlyIfPresent": "header.todayDot",
           "anchor": "header.todayDot",
           "title": "A dot for every day",
           "body": "The dots along the top fill as you finish work. Today's has the ring.",
@@ -53,6 +54,7 @@
         },
         {
           "id": "day-detail",
+          "onlyIfPresent": "header.todayDot",
           "anchor": "header.dayDetail",
           "allowOutsideTouches": true,
           "title": "What got done",
@@ -219,9 +221,17 @@
         },
         {
           "id": "chip",
+          "skipIfVisible": "board.date.{made:todo3}",
           "anchor": "board.row.{made:todo3}",
           "title": "On the card",
           "body": "The clock shows the deadline. It turns red two days ahead."
+        },
+        {
+          "id": "date-button",
+          "onlyIfPresent": "board.date.{made:todo3}",
+          "anchor": "board.date.{made:todo3}",
+          "title": "On the card",
+          "body": "With Calendar on, its date button shows the deadline. It turns red two days ahead. Tap it to change the date."
         }
       ]
     },
@@ -482,6 +492,74 @@
           "body": "Back to the board.",
           "doThis": "Tap Done",
           "completeOn": "meetingsClosed"
+        }
+      ]
+    },
+    {
+      "id": "calendar",
+      "labs": "agenda.labs.calendar",
+      "title": "Calendar",
+      "summary": "Plan todos for a day and see how each day went (Labs).",
+      "wrapUp": "This week at the top, the month a tap away, and one date button per todo for its day and its deadline.",
+      "steps": [
+        {
+          "id": "week",
+          "anchor": "header.calendarToday",
+          "placement": "below",
+          "title": "This week",
+          "body": "With Calendar on, this week takes the place of the dots. Each day turns greener as you finish work; a short bar under a date means todos are planned for it.",
+          "doThis": "Tap today",
+          "completeOn": "calendarOpened",
+          "param": "today"
+        },
+        {
+          "id": "month",
+          "anchor": "calendar.month",
+          "placement": "below",
+          "title": "The month",
+          "body": "Tap any day to see it. ‹ and › change the month; Today comes back. Weekends and days off are greyed."
+        },
+        {
+          "id": "day",
+          "anchor": "calendar.day",
+          "placement": "above",
+          "title": "The day",
+          "body": "The circle is what you finished against your daily goal, and the paler part what's still planned. Below it, the day's planned todos: tick one off, or × takes it off the day."
+        },
+        {
+          "id": "close",
+          "anchor": "calendar.done",
+          "title": "Back to the board",
+          "body": "Now plan a todo.",
+          "doThis": "Tap Done",
+          "completeOn": "calendarClosed"
+        },
+        {
+          "id": "add",
+          "anchor": "board.addTodo.{project}",
+          "title": "A todo to plan",
+          "body": "Add a todo to {projectName}.",
+          "doThis": "Type it, then tap +",
+          "completeOn": "todoCreated",
+          "param": "{project}",
+          "remember": "planned"
+        },
+        {
+          "id": "plan",
+          "onStart": "dismissKeyboard",
+          "anchor": "board.row.{made:planned}",
+          "waitsForMac": "{made:planned}",
+          "title": "Plan it for today",
+          "body": "Every todo's menu has Date: plan it for a day, or set its deadline.",
+          "doThis": "Touch and hold, then Date › Today",
+          "completeOn": "dayPlanned",
+          "param": "{made:planned}"
+        },
+        {
+          "id": "button",
+          "anchor": "board.date.{made:planned}",
+          "title": "One date button",
+          "body": "Its day shows on the card, and its deadline beside it once it has one (“Today · due Fri”). Tap it to change either. A planned day never makes a todo overdue."
         }
       ]
     }
