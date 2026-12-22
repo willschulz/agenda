@@ -142,7 +142,7 @@ extension SharedMeetingPairingStore {
         return kept
     }
 
-    /// Deletes every record (the Labs switch turned off).
+    /// Deletes every record.
     public func deleteAll() {
         for record in (try? all()) ?? [] { try? delete(meetingID: record.meetingID) }
     }

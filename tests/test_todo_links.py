@@ -1,4 +1,4 @@
-"""Open todos from links (Labs switch todo_links). The page's own functions
+"""Open todos from links. The page's own functions
 from static/index.html run in Node against a small stand-in board; the whole
 flow in a real browser is tests/browser/todo_links.mjs, and the Mac app's
 side is mac/Agenda/Tests/AgendaTests/TodoLinkTests.swift."""
@@ -9,8 +9,6 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
-
-import features
 
 ROOT = Path(__file__).resolve().parent.parent
 HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
@@ -24,14 +22,13 @@ def page_function(name):
 
 HARNESS = r"""
 let _boardReady = false, _todoLinkWaiting = null, _todoDialogAsOpened = 'clean';
-let on, dialog, dirty, editingRows, log;
+let dialog, dirty, editingRows, log;
 const modal = { close() { log.push('close'); dialog = null; } };
 const state = { modalTodoId: null };
 const document = { querySelector: () => dialog, body: { classList: { contains: () => editingRows } } };
 const location = { hash: '', pathname: '/', search: '' };
 const history = { replaceState(a, b, url) { log.push('address ' + url); location.hash = ''; } };
 const board = [{ id: 12 }, { id: 13, completed: true }];
-const agendaFeature = key => key === 'todo_links' && on;
 const linkNotice = m => log.push('toast ' + m);
 const _allBoardTodos = () => board, findProjectByTodo = () => ({});
 const _isUserEntering = () => false, reload = async () => { log.push('reload'); };
@@ -40,7 +37,7 @@ const scrollToTodo = t => log.push('scroll ' + t.id);
 const openTodoContextModal = async t => { log.push('open ' + t.id); dialog = modal; state.modalTodoId = t.id; };
 %(functions)s
 function reset(o = {}) {
-  on = o.on ?? true; dialog = o.dialog ? modal : (o.other ? {} : null); dirty = !!o.dirty;
+  dialog = o.dialog ? modal : (o.other ? {} : null); dirty = !!o.dirty;
   editingRows = !!o.rows; state.modalTodoId = o.dialog || null; location.hash = o.hash || ''; log = [];
 }
 const settle = () => new Promise(r => setTimeout(r, 5));
@@ -64,18 +61,9 @@ const settle = () => new Promise(r => setTimeout(r, 5));
   await run('rows', { rows: true }, () => agendaOpenTodo(12));
   await run('hash', { hash: '#todo=12' }, openTodoFromAddress);
   await run('otherHash', { hash: '#todos' }, openTodoFromAddress);
-  await run('offHash', { on: false, hash: '#todo=12' }, openTodoFromAddress);
-  out.offHashKept = location.hash;
-  await run('offLink', { on: false }, () => agendaOpenTodo(12));
   console.log(JSON.stringify(out));
 })();
 """
-
-
-class TodoLinkSwitchTests(unittest.TestCase):
-    def test_registered_off_in_labs(self):
-        feature = features.get_feature("todo_links")
-        self.assertEqual((feature.default, feature.stage, feature.scope), (False, "labs", "board"))
 
 
 @unittest.skipUnless(shutil.which("node"), "needs Node to run the page's functions")
@@ -89,13 +77,6 @@ class TodoLinkPageTests(unittest.TestCase):
         if run.returncode:
             raise AssertionError(run.stderr)
         cls.out = json.loads(run.stdout)
-
-    def test_todo_links_off_unchanged(self):
-        """Switch off: the address is left alone and no todo opens."""
-        self.assertEqual(self.out["offHash"], [])
-        self.assertEqual(self.out["offHashKept"], "#todo=12")
-        self.assertEqual(len(self.out["offLink"]), 1)
-        self.assertIn("turn on", self.out["offLink"][0])
 
     def test_opens_the_todo(self):
         self.assertEqual(self.out["open"], ["scroll 12", "open 12"])

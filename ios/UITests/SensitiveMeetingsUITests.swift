@@ -1,7 +1,7 @@
 import XCTest
 
-/// Sensitive meetings (iPhone Labs): the switch in Meetings › Settings ›
-/// Labs, the Sensitive row in a meeting's details, and the list's label.
+/// Sensitive meetings on the iPhone: the Sensitive row on the New meeting
+/// screen and in a meeting's details, and the list's label.
 final class SensitiveMeetingsUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -17,37 +17,22 @@ final class SensitiveMeetingsUITests: XCTestCase {
         ]
     }
 
-    /// Off (the default): no Sensitive row anywhere.
-    func testOffShowsNothing() {
-        app.launchArguments += ["-agenda.labs.sensitiveMeetings", "NO"]
-        app.launch()
-        XCTAssertTrue(app.buttons["record-meeting"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.switches["meeting-sensitive"].exists)
-        app.swipeUp()
-        let past = app.staticTexts["Weekly sync"]
-        XCTAssertTrue(past.waitForExistence(timeout: 3))
-        XCTAssertFalse(app.descendants(matching: .any)["meeting-sensitive-label"].exists)
-        past.tap()
-        XCTAssertTrue(app.buttons["meeting-participants"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.switches["meeting-sensitive"].exists)
-    }
-
-    /// Turned on in Labs; marking a past meeting labels it in the list, and
-    /// unmarking takes the label away.
+    /// Marking a past meeting labels it in the list, and unmarking takes
+    /// the label away. Meeting settings has no Labs any more.
     func testMarkAndUnmarkAMeeting() {
         app.launch()
         XCTAssertTrue(app.buttons["record-meeting"].waitForExistence(timeout: 10))
         app.buttons["Meeting settings"].tap()
-        let lab = app.switches["labs-sensitive-meetings"]
-        for _ in 0..<6 where !(lab.exists && lab.isHittable) { app.swipeUp() }
-        XCTAssertTrue(lab.exists)
-        lab.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        XCTAssertTrue(app.buttons["labs-sensitive-meetings-show-me"].waitForExistence(timeout: 3))
-        shot("labs")
+        XCTAssertTrue(app.navigationBars["Meeting settings"].waitForExistence(timeout: 3))
+        for _ in 0..<4 { app.swipeUp() }
+        XCTAssertFalse(app.switches["labs-sensitive-meetings"].exists)
+        XCTAssertFalse(app.switches["labs-shared-meetings"].exists)
+        XCTAssertFalse(app.staticTexts["Labs"].exists, "no Labs heading in Meeting settings")
+        shot("settings-bottom")
         app.navigationBars["Meeting settings"].buttons["Done"].tap()
         XCTAssertTrue(waitForAbsence(app.navigationBars["Meeting settings"]))
 
-        // The New meeting details offer it now.
+        // The New meeting details offer it.
         let draftToggle = app.switches["meeting-sensitive"]
         XCTAssertTrue(draftToggle.waitForExistence(timeout: 3))
         shot("new-meeting")
@@ -74,13 +59,6 @@ final class SensitiveMeetingsUITests: XCTestCase {
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(past.waitForExistence(timeout: 3))
         XCTAssertFalse(label.exists)
-
-        // Switch it off again, so the simulator's other tests start as usual.
-        app.buttons["Meeting settings"].tap()
-        for _ in 0..<6 where !(lab.exists && lab.isHittable) { app.swipeUp() }
-        lab.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        XCTAssertTrue(waitForAbsence(app.buttons["labs-sensitive-meetings-show-me"]))
-        app.navigationBars["Meeting settings"].buttons["Done"].tap()
     }
 
     private func waitForAbsence(_ element: XCUIElement) -> Bool {

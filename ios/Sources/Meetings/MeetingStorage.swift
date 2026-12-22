@@ -56,7 +56,7 @@ struct StoredMeeting: Codable, Identifiable, Hashable {
     /// Shared with recordings of this meeting on the user's other devices
     /// (one started recording, the others joined).
     var sessionID: String? = nil
-    /// Marked sensitive on this iPhone (Labs, `SensitiveMeetingsLab`):
+    /// Marked sensitive on this iPhone (Sensitive meetings):
     /// true when marked, false when unmarked after being marked, nil when
     /// never marked. Copied into the transcript, which carries it to the Mac.
     var sensitive: Bool? = nil

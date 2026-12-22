@@ -90,8 +90,8 @@ LATER_COLUMNS = {
     # Set while a meeting is in Agenda's trash: it is hidden everywhere,
     # can be restored, and is removed for good after TRASH_KEEP_DAYS.
     "trashed_at": "TEXT",
-    # Set while the user has marked the meeting sensitive (Labs switch
-    # sensitive_meetings): its review stays on their own board. Cleared,
+    # Set while the user has marked the meeting sensitive
+    # (docs/sensitive_meetings.md): its review stays on their own board. Cleared,
     # never deleted with anything, when they unmark it.
     "sensitive_at": "TEXT",
 }
@@ -181,22 +181,8 @@ def glossary(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# Sensitive meetings (Labs switch, docs/features/sensitive_meetings.md)
+# Sensitive meetings (docs/sensitive_meetings.md)
 # ---------------------------------------------------------------------------
-
-SENSITIVE_FEATURE = "sensitive_meetings"
-
-
-def sensitive_enabled(conn: sqlite3.Connection) -> bool:
-    """Whether the Sensitive meetings switch is on: it offers marking.
-    A mark is the user's decision about that meeting, so it holds whatever
-    the switch says: with the switch off, marked meetings stay sensitive
-    (and can be unmarked one by one) and unmarked ones look as before."""
-    import features  # local: features is a leaf module, keep imports one-way
-    try:
-        return features.effective_value(conn, SENSITIVE_FEATURE) is True
-    except sqlite3.OperationalError:  # a bare test database without feature_flags
-        return False
 
 
 def sensitive_ids(conn: sqlite3.Connection, links: dict[int, list[int]]) -> set[int]:
@@ -381,7 +367,7 @@ def record_review(
 
 # Dropped meeting folders (e.g. Zoom's) have the most reliable speaker
 # labels, so one of them is the meeting's main recording when present.
-SOURCE_LABELS = {"iphone": "iPhone", "mac": "Mac", "files": "a meeting folder"}
+SOURCE_LABELS = {"iphone": "iPhone", "mac": "Mac", "files": "a meeting folder", "android": "Android phone"}
 
 
 def review_prompt(meeting: dict[str, Any], sources: list[str], *, sensitive: bool = False) -> str:
@@ -487,7 +473,6 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
     }
     links = overlaps(conn)
     sensitive = sensitive_ids(conn, links)
-    every = sensitive_enabled(conn)
     out = []
     for members in _recording_groups(rows, links):
         start = members[0]
@@ -518,8 +503,7 @@ def pending_reviews(conn: sqlite3.Connection, limit: int = 20) -> list[dict[str,
             "sources": sources,
         }
         marked = any(m in sensitive for m in members)
-        if every or marked:
-            entry["sensitive"] = marked
+        entry["sensitive"] = marked
         entry["prompt"] = review_prompt(main, sources, sensitive=marked)
         out.append(entry)
         if len(out) >= limit:
@@ -724,8 +708,7 @@ def get(conn: sqlite3.Connection, meeting_id: int, *, full: bool = True) -> Opti
     d["overlaps"] = links.get(d["id"], [])
     _apply_group_review(d, reviewed_with(conn, links))
     marked = d["id"] in sensitive_ids(conn, links)
-    if marked or sensitive_enabled(conn):
-        d["sensitive"] = marked
+    d["sensitive"] = marked
     if full:
         said = "\n".join(row[k] or "" for k in ("transcript", "notes_text", "chat_text"))
         d["known_corrections"] = known_corrections(conn, meeting_id, said)
@@ -823,13 +806,11 @@ def list_meetings(
     rows = conn.execute(sql, params).fetchall()
     tag_map = tags(conn, [int(r["id"]) for r in rows])
     sensitive = sensitive_ids(conn, overlap_map)
-    every = sensitive_enabled(conn)
     out = []
     for r in rows:
         d = _row_to_dict(r, tag_map[int(r["id"])], False)
         d["overlaps"] = overlap_map.get(d["id"], [])
-        if every or d["id"] in sensitive:
-            d["sensitive"] = d["id"] in sensitive
+        d["sensitive"] = d["id"] in sensitive
         out.append(_apply_group_review(d, via))
     return out
 
@@ -922,9 +903,12 @@ def overlaps(conn: sqlite3.Connection) -> dict[int, list[int]]:
 COMBINE_VERSION = 3
 
 # Recordings Agenda made itself, with a meeting.json the helper can read.
-# Dropped files ("files") join them once the Mac has transcribed their
-# audio (see pending_transcriptions), which also writes a meeting.json.
-DEVICE_SOURCES = {"iphone": "iPhone", "mac": "Mac", "files": "Recording"}
+# Dropped files ("files") and Android recordings ("android", audio only,
+# remote_meetings.py) join them once the Mac has transcribed their audio
+# (see pending_transcriptions), which also writes a meeting.json.
+DEVICE_SOURCES = {"iphone": "iPhone", "mac": "Mac", "files": "Recording", "android": "Android"}
+# Recordings that arrive as audio and wait for the Mac's transcript.
+AUDIO_ONLY_SOURCES = ("files", "android")
 # How a transcribed drop names itself in a combined transcript.
 DROP_DEVICES = {"zoom": "Zoom", "imported": "Recording"}
 
@@ -970,7 +954,7 @@ def combine_groups(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     }
     # A drop is a recording here only once it has been transcribed (it has a
     # meeting.json); until then it mustn't link recordings through itself.
-    rows = {m: r for m, r in rows.items() if r["source"] != "files" or _recording_files(r["folder"])}
+    rows = {m: r for m, r in rows.items() if r["source"] not in AUDIO_ONLY_SOURCES or _recording_files(r["folder"])}
     links = overlaps(conn)
     seen: set[int] = set()
     groups = []
@@ -1044,8 +1028,11 @@ def _drop_audio(folder: Path) -> Optional[Path]:
     return best[1] if best else None
 
 
-def _drop_recorded_on(folder: Path, audio: Path) -> str:
-    """"zoom" for a Zoom local recording, else "imported"."""
+def _drop_recorded_on(folder: Path, audio: Path, source: str = "files") -> str:
+    """"android" for a recording sent from Agenda for Android, "zoom" for a
+    Zoom local recording, else "imported"."""
+    if source == "android":
+        return "android"
     if any(folder.rglob("recording.conf")) or re.fullmatch(r"audio\d{6,}", audio.stem):
         return "zoom"
     return "imported"
@@ -1060,11 +1047,12 @@ def _parse_time(value: Any) -> Optional[datetime]:
 
 
 def pending_transcriptions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Dropped meetings with audio but no transcript, oldest first."""
+    """Dropped meetings, and meetings sent from Agenda for Android, with
+    audio but no transcript, oldest first."""
     out = []
     for row in conn.execute(
-        "SELECT * FROM meetings WHERE source = 'files' AND trashed_at IS NULL AND shredded_at IS NULL "
-        "AND COALESCE(transcript, '') = '' ORDER BY started_at, id"
+        "SELECT * FROM meetings WHERE source IN ('files', 'android') AND trashed_at IS NULL "
+        "AND shredded_at IS NULL AND COALESCE(transcript, '') = '' ORDER BY started_at, id"
     ).fetchall():
         folder = Path(row["folder"] or "")
         if not row["folder"] or not folder.is_dir() or (folder / "meeting.json").exists():
@@ -1075,9 +1063,19 @@ def pending_transcriptions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         names = [p.get("name") for p in _loads(row["participants_json"], []) if isinstance(p, dict)]
         projects = [t["name"] for t in tags(conn, [int(row["id"])])[int(row["id"])] if t["status"] == "tagged"]
         stat = audio.stat()
+        expected = None
+        if row["source"] == "android":
+            details = _loads((folder / "android.json").read_text(encoding="utf-8"), {}) \
+                if (folder / "android.json").is_file() else {}
+            expected = details.get("expectedSpeakers") if details.get("expectedSpeakers") in (1, 2) else None
+            if expected == 1:
+                names = []
         out.append({
             "meeting_id": int(row["id"]),
-            "recording_id": row["stable_uuid"],
+            # An Android meeting keeps the phone's id end to end, so the
+            # transcript's Meeting ID matches what the phone and android.json say.
+            "recording_id": (row["external_id"] if row["source"] == "android" and row["external_id"]
+                             else row["stable_uuid"]),
             "title": row["title"],
             "started_at": row["started_at"],
             "audio": str(audio),
@@ -1085,7 +1083,12 @@ def pending_transcriptions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "audio_modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(timespec="seconds"),
             "attendees": [n for n in names if n],
             "project_name": projects[0] if projects else None,
-            "recorded_on": _drop_recorded_on(folder, audio),
+            "recorded_on": _drop_recorded_on(folder, audio, row["source"]),
+            "source": row["source"],
+            # 1 just me, 2 one-on-one, None: let clustering count (Android
+            # sends what was chosen; a drop says nothing).
+            "expected_speakers": expected,
+            "duration_seconds": float(row["duration_seconds"] or 0),
         })
     return out
 
@@ -1107,15 +1110,20 @@ def save_transcription(
     duration = float(transcript.get("durationSeconds") or 0) or max(ends, default=0.0)
     started = _parse_time(row["started_at"])
     dropped = _parse_time(row["created_at"])
-    if started is not None and dropped is not None and duration > 0 \
+    if row["source"] != "android" and started is not None and dropped is not None and duration > 0 \
             and started + timedelta(seconds=duration) > dropped + timedelta(minutes=2):
         # It can't have ended after it was dropped: the date came from the
         # file's modification time, which is when the recording ended.
         started = started - timedelta(seconds=duration)
     meta = dict(transcript)
+    if row["source"] == "android" and float(row["duration_seconds"] or 0) > 0:
+        # The phone measured it; the speech may stop before the end.
+        duration = float(row["duration_seconds"])
     meta.update({
         "durationSeconds": duration,
-        "meetingID": row["stable_uuid"],
+        # An Android recording keeps the phone's id (its external_id), so
+        # a backfill finds the same row; a drop has none until now.
+        "meetingID": row["external_id"] if row["source"] == "android" and row["external_id"] else row["stable_uuid"],
         "title": row["title"],
         "recordedOn": pending["recorded_on"],
         "audioFile": audio.relative_to(folder).as_posix(),

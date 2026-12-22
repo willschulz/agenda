@@ -93,8 +93,12 @@ final class MeetingsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Just me"].isSelected)
         XCTAssertEqual(alex.value as? String, "")
         XCTAssertTrue(app.staticTexts["record-summary"].label.hasPrefix("Note "))
-        XCTAssertTrue(app.staticTexts["meeting-mode-footer"].label.contains("Just you"))
+        // The footer sits under the Sensitive row: scroll to it.
+        let footer = app.staticTexts["meeting-mode-footer"]
+        for _ in 0..<3 where !footer.exists { app.swipeUp() }
+        XCTAssertTrue(footer.label.contains("Just you"))
         shot("just-me")
+        for _ in 0..<3 where !app.staticTexts["record-summary"].isHittable { app.swipeDown() }
 
         // Adding someone makes it a one-on-one again.
         alex.tap()

@@ -261,6 +261,7 @@ struct ContentView: View {
     private func connectTutorial() {
         let center = TutorialCenter.shared
         let store = sync.store
+        center.onSampleBoard = sync.isSample
         // A new todo counts until the Mac has added it: the tour shows that
         // happening, and moving it (Later…) needs it on the Mac.
         center.isPending = { id in

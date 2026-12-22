@@ -1,14 +1,9 @@
 import AgendaMeetingCore
 import SwiftUI
 
-/// Labs: mark a meeting recorded on this iPhone sensitive, so the Mac keeps
-/// its review on the owner's own board (docs/features/sensitive_meetings.md,
-/// "On your iPhone"). Each iPhone chooses for itself; off by default.
-enum SensitiveMeetingsLab {
-    static let key = "agenda.labs.sensitiveMeetings"
-
-    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
-}
+// Mark a meeting recorded on this iPhone sensitive, so the Mac keeps its
+// review on the owner's own board (docs/sensitive_meetings.md,
+// "On your iPhone").
 
 extension StoredMeeting {
     /// Whether the meeting counts as sensitive here: marked on this iPhone,
@@ -17,7 +12,7 @@ extension StoredMeeting {
     var isSensitive: Bool { sensitive == true || sharedSensitive }
 
     /// A shared meeting marked Sensitive: that never goes back
-    /// (docs/features/shared_meetings.md), so it can't be unmarked here.
+    /// (docs/shared_meetings.md), so it can't be unmarked here.
     var sharedSensitive: Bool {
         transcript?.sharedSensitivity == SharedMeetingSensitivity.sensitive.rawValue
     }
@@ -35,9 +30,7 @@ extension StoredMeeting {
 }
 
 /// The Sensitive row for a meeting's details: before recording, while
-/// recording and on the meeting afterwards. Shown while the switch is on,
-/// and for a meeting already marked even when it's off (so it can be
-/// unmarked: turning the switch off never lifts a mark).
+/// recording and on the meeting afterwards.
 struct MeetingSensitiveToggle: View {
     @Binding var isOn: Bool
     /// A shared meeting marked Sensitive: shown on, and locked.

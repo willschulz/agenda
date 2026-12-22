@@ -50,6 +50,7 @@ import meeting_drop
 import meeting_shred
 import meeting_store
 import remote_devices
+import remote_meetings
 import suggest
 import sync_recovery
 import sync_tombstones
@@ -955,6 +956,11 @@ async def lifespan(app: FastAPI):
 
     _spawn_meeting_task(_startup_backfill())
     try:
+        # Android uploads nobody finished in a month (the phone still has them).
+        await asyncio.to_thread(remote_meetings.sweep_stale)
+    except Exception:
+        log.exception("sweeping stale Android meeting uploads failed")
+    try:
         if await asyncio.to_thread(claude_statusline_setup.repair_if_broken):
             log.info("Claude Code status line repointed at this Agenda install")
     except Exception:
@@ -1081,11 +1087,12 @@ async def _refuse_other_sites(request: Request, call_next):
     """Refuse requests another website makes through the visitor's browser
     (see request_refusal). Added last, so it runs before every other check.
 
-    With the Labs switch "Use Agenda on your other devices" on, a request
-    that isn't addressed to this Mac, or that came through a proxy, may
-    instead be a paired device reaching Agenda through tailscale serve:
-    remote_devices.remote_refusal decides it. With the switch off, and for
-    every local request, this is exactly the check above."""
+    Once remote access is open (Settings › Other devices: this Mac's
+    Tailscale name saved and a device paired; remote_devices.enabled), a
+    request that isn't addressed to this Mac, or that came through a proxy,
+    may instead be a paired device reaching Agenda through tailscale serve:
+    remote_devices.remote_refusal decides it. Until then, and for every local
+    request, this is exactly the check above."""
     host = request.headers.get("host")
     reason = request_refusal(request.method, host, request.headers.get("origin"))
     host_is_local = host is None or _host_name(host) in LOCAL_HOSTS
@@ -2622,10 +2629,9 @@ async def patch_settings(payload: SettingsUpdate):
 
 
 # ---------------------------------------------------------------------------
-# API: custom style (Labs switch custom_style; custom_style.py)
-# The board's own CSS, kept in its database with a short history. Writes are
-# accepted while the switch is off (nothing shows until it's on), so an agent
-# can prepare a style; every write is sanitized here before it's stored.
+# API: custom style (Settings › Appearance; custom_style.py)
+# The board's own CSS, kept in its database with a short history. Every
+# write is sanitized here before it's stored; an empty style changes nothing.
 # ---------------------------------------------------------------------------
 
 class StyleUpdate(BaseModel):
@@ -2641,7 +2647,9 @@ class StyleRevert(BaseModel):
 
 
 def _style_payload(result: dict) -> dict:
-    return {**result, "enabled": features.effective_value(db.get_conn(), "custom_style") is True}
+    # "enabled" is always true now that Custom style is no longer a switch;
+    # kept so an older MCP server reading it doesn't report the style as off.
+    return {**result, "enabled": True}
 
 
 @app.get("/api/style")
@@ -2688,17 +2696,11 @@ async def revert_style(body: StyleRevert):
 
 
 # ---------------------------------------------------------------------------
-# API: use Agenda on your other devices (Labs switch remote_devices;
-# remote_devices.py, docs/features/remote_devices.md). Only /api/remote/hello
-# is reachable from a paired device; the rest are for Settings on this Mac.
+# API: use Agenda on your other devices (Settings › Other devices;
+# remote_devices.py, docs/remote_devices.md). Only /api/remote/hello
+# is reachable from a paired device; the rest are for Settings on this Mac,
+# which the request check above keeps to this Mac.
 # ---------------------------------------------------------------------------
-
-def _remote_conn_or_off() -> sqlite3.Connection:
-    conn = db.get_conn()
-    if not remote_devices.enabled(conn):
-        raise HTTPException(status_code=409, detail="Use Agenda on your other devices is off (Settings › Labs).")
-    return conn
-
 
 @app.get("/api/remote/hello")
 async def remote_hello(request: Request):
@@ -2715,14 +2717,14 @@ async def remote_hello(request: Request):
 @app.get("/api/remote")
 async def remote_status(request: Request, detect: bool = True):
     """Settings' view: the configured name, what Tailscale reports, the
-    serve command, and the paired devices. Reads Tailscale only while on."""
+    serve command, the paired devices, and whether remote access is open
+    ("enabled": the name is saved and a device is paired). Settings asks only
+    when the user opens Other devices, so Tailscale isn't read before that."""
     conn = db.get_conn()
-    if not remote_devices.enabled(conn):
-        return {"enabled": False}
     found = await asyncio.to_thread(remote_devices.detect_tailscale) if detect else \
         {"cli": remote_devices.tailscale_cli(), "name": None, "error": None}
     port = request.url.port or int(os.environ.get("AGENDA_PORT", "8552"))
-    return {"enabled": True, "tailscale_name": remote_devices.configured_name(conn),
+    return {"enabled": remote_devices.enabled(conn), "tailscale_name": remote_devices.configured_name(conn),
             "detected": found, "serve_command": remote_devices.serve_command(found.get("cli"), port),
             "devices": remote_devices.list_devices(conn)}
 
@@ -2733,7 +2735,7 @@ class RemoteConfig(BaseModel):
 
 @app.put("/api/remote/config")
 async def remote_config(body: RemoteConfig):
-    conn = _remote_conn_or_off()
+    conn = db.get_conn()
     try:
         name = remote_devices.set_configured_name(conn, body.tailscale_name)
     except ValueError as exc:
@@ -2748,7 +2750,7 @@ class RemoteDeviceCreate(BaseModel):
 @app.post("/api/remote/devices")
 async def remote_add_device(body: RemoteDeviceCreate):
     """Pair a device. The token is in this response and nowhere else."""
-    conn = _remote_conn_or_off()
+    conn = db.get_conn()
     try:
         mac = await asyncio.to_thread(remote_devices.mac_name)
         result = remote_devices.add_device(conn, body.name, mac=mac)
@@ -2759,11 +2761,152 @@ async def remote_add_device(body: RemoteDeviceCreate):
 
 @app.delete("/api/remote/devices/{device_id}")
 async def remote_revoke_device(device_id: int):
-    """Revoke a device at once. Works with the switch off too, so access can
-    always be taken back."""
+    """Revoke a device at once. Revoking the last one closes remote access."""
     if not remote_devices.revoke_device(db.get_conn(), device_id):
         raise HTTPException(status_code=404, detail="No such paired device")
     return {"ok": True, "devices": remote_devices.list_devices(db.get_conn())}
+
+
+# ---------------------------------------------------------------------------
+# API: meetings recorded on a paired Android phone (remote_meetings.py).
+# Reachable from a paired device (REMOTE_ROUTES) and from this Mac; only
+# once remote access is open (remote_devices.enabled: a name saved and a device paired).
+# ---------------------------------------------------------------------------
+
+_remote_meeting_locks: dict[str, asyncio.Lock] = {}
+
+
+def _remote_meetings_conn() -> sqlite3.Connection:
+    conn = db.get_conn()
+    if not remote_devices.enabled(conn):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return conn
+
+
+def _remote_device_name(request: Request) -> Optional[str]:
+    return (request.scope.get("agenda_remote_device") or {}).get("name")
+
+
+def _remote_problem(exc: "remote_meetings.Problem") -> JSONResponse:
+    return JSONResponse(status_code=exc.status, content={"detail": exc.detail, **exc.extra})
+
+
+async def _remote_json(request: Request) -> dict[str, Any]:
+    if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+        raise remote_meetings.Problem(415, "Send this as JSON.")
+    raw = await request.body()
+    if len(raw) > 256_000:
+        raise remote_meetings.Problem(413, "That's too much for a meeting's details.")
+    try:
+        body = json.loads(raw or b"{}")
+    except ValueError:
+        raise remote_meetings.Problem(400, "That isn't JSON.")
+    if not isinstance(body, dict):
+        raise remote_meetings.Problem(400, "Send a JSON object.")
+    return body
+
+
+@app.post("/api/remote/meetings/upload")
+async def remote_meeting_upload(request: Request):
+    """Declare a recording; answers how much of it this Mac already has."""
+    conn = _remote_meetings_conn()
+    try:
+        body = await _remote_json(request)
+        return await asyncio.to_thread(remote_meetings.start, conn, body, device=_remote_device_name(request))
+    except remote_meetings.Problem as exc:
+        return _remote_problem(exc)
+
+
+@app.put("/api/remote/meetings/audio")
+async def remote_meeting_audio(request: Request, meeting_id: str = Query(...), offset: int = Query(..., ge=0)):
+    """Append one chunk of the recording, at exactly where the upload stopped."""
+    _remote_meetings_conn()
+    try:
+        meeting_id = remote_meetings.check_id(meeting_id)
+        kind = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if kind != remote_meetings.CHUNK_CONTENT_TYPE:
+            raise remote_meetings.Problem(415, "Send the audio as application/octet-stream.")
+        declared = request.headers.get("content-length")
+        length = int(declared) if declared and declared.isdigit() else None
+        lock = _remote_meeting_locks.setdefault(meeting_id, asyncio.Lock())
+        if lock.locked():
+            raise remote_meetings.Problem(409, "This recording is already being sent.",
+                                          received=remote_meetings.received(meeting_id))
+        async with lock:
+            part, manifest = remote_meetings.chunk_target(meeting_id, offset, length)
+            room = min(remote_meetings.MAX_CHUNK_BYTES, int(manifest["size"]) - offset)
+            buffer = bytearray()
+            async for piece in request.stream():
+                buffer.extend(piece)
+                if len(buffer) > room:
+                    raise remote_meetings.Problem(413, "That's more audio than this upload can take.",
+                                                  received=remote_meetings.received(meeting_id))
+            if length is not None and len(buffer) != length:
+                raise remote_meetings.Problem(400, "The chunk was cut short.",
+                                              received=remote_meetings.received(meeting_id))
+
+            def append() -> int:
+                with part.open("ab") as handle:
+                    handle.write(buffer)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                return remote_meetings.received(meeting_id)
+            try:
+                have = await asyncio.to_thread(append)
+            except OSError as exc:
+                raise remote_meetings.Problem(507, f"Couldn't store the audio on this Mac: {exc}",
+                                              received=remote_meetings.received(meeting_id))
+            return {"state": "uploading", "received": have}
+    except remote_meetings.Problem as exc:
+        return _remote_problem(exc)
+
+
+@app.post("/api/remote/meetings/finish")
+async def remote_meeting_finish(request: Request):
+    """All the audio is here: check it and file the meeting (idempotent)."""
+    conn = _remote_meetings_conn()
+    try:
+        body = await _remote_json(request)
+        meeting_id = remote_meetings.check_id(body.get("meeting_id"))
+        async with _remote_meeting_locks.setdefault(meeting_id, asyncio.Lock()):
+            result = await asyncio.to_thread(remote_meetings.finish, conn, body, device=_remote_device_name(request))
+        _remote_meeting_locks.pop(meeting_id, None)
+    except remote_meetings.Problem as exc:
+        return _remote_problem(exc)
+    if result.pop("created", False):
+        # Like a drop: the project note now; the summary again once the
+        # Mac's meeting helper has transcribed it.
+        _spawn_meeting_task(_summarize_meeting(result["mac_meeting_id"], note=True))
+        _notify_change()
+    return result
+
+
+@app.get("/api/remote/meetings/status")
+async def remote_meeting_status(ids: str = Query("", max_length=8000)):
+    """Each recording's state here: unknown, uploading, filed, transcribed or removed."""
+    conn = _remote_meetings_conn()
+    wanted = [i for i in ids.split(",") if i.strip()][: remote_meetings.MAX_STATUS_IDS]
+    out: dict[str, Any] = {}
+    for raw in wanted:
+        try:
+            meeting_id = remote_meetings.check_id(raw)
+        except remote_meetings.Problem:
+            continue
+        out[meeting_id] = remote_meetings.state(conn, meeting_id)
+    return {"meetings": out}
+
+
+@app.post("/api/remote/meetings/details")
+async def remote_meeting_details(request: Request):
+    """Title, project, who was there or Sensitive changed on the phone after filing."""
+    conn = _remote_meetings_conn()
+    try:
+        body = await _remote_json(request)
+        result = await asyncio.to_thread(remote_meetings.update_details, conn, body)
+    except remote_meetings.Problem as exc:
+        return _remote_problem(exc)
+    _notify_change()
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -3554,9 +3697,8 @@ async def import_meeting(payload: MeetingImport):
         meeting_id = meeting_store.create(conn, source=payload.source, external_id=payload.meeting_id, **fields)
     else:
         meeting_store.update_content(conn, meeting_id, **fields)
-    # Marked or unmarked on the device (iPhone Labs: Sensitive meetings),
-    # applied as if done here, whatever this Mac's own switch says: the
-    # switch only offers marking, and a mark always holds.
+    # Marked or unmarked on the device (iPhone: Sensitive meetings),
+    # applied as if done here.
     change = meetings.sensitive_change(previous_sensitive, meetings.device_sensitive(payload.transcript))
     if change is not None:
         meeting_store.set_sensitive(conn, meeting_id, change)
@@ -4166,16 +4308,10 @@ class MeetingSensitive(BaseModel):
 
 @app.put("/api/meetings/{meeting_id}/sensitive")
 async def set_meeting_sensitive(meeting_id: int, payload: MeetingSensitive):
-    """Mark a meeting sensitive, or unmark it (Labs switch
-    sensitive_meetings). Applies to every recording of the same meeting.
-    Only the mark changes; nothing is deleted. Unmarking works with the
-    switch off too: a mark is undone meeting by meeting, never by the switch."""
+    """Mark a meeting sensitive, or unmark it (docs/sensitive_meetings.md).
+    Applies to every recording of the same meeting. Only the mark changes;
+    nothing is deleted."""
     conn = db.get_conn()
-    if payload.sensitive and not meeting_store.sensitive_enabled(conn):
-        raise HTTPException(
-            status_code=409,
-            detail="Sensitive meetings is off: turn it on in Settings under Labs first",
-        )
     _meeting_or_404(conn, meeting_id, full=False)
     meeting_store.set_sensitive(conn, meeting_id, payload.sensitive)
     _notify_change()

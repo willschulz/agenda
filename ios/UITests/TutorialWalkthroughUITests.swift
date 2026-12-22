@@ -19,6 +19,8 @@ final class TutorialWalkthroughUITests: XCTestCase {
     /// sample board (Try a sample board) in `testWholeTutorialOnTheSampleBoard`.
     private var pinchText = "Review iOS board on physical iPhone"
     private var firstProjectName = "Agenda"
+    /// Every chapter; the sample board has no Meetings, so one fewer.
+    private var chapterCount = 8
 
     override func setUp() {
         continueAfterFailure = false
@@ -41,23 +43,12 @@ final class TutorialWalkthroughUITests: XCTestCase {
         try playTour(only: only)
     }
 
-    /// Shared meetings (Labs): its chapter is offered only with the switch
-    /// on, and plays on the board and in Meetings.
-    func testSharedMeetingsChapter() throws {
-        app.launchArguments += ["-UITestTutorialReset", "-agenda.labs.sharedMeetings", "YES",
-                                "-UITestTutorialChapter", "shared-meetings"]
+    /// Meetings on its own: marks the New meeting screen's Sensitive row,
+    /// then points at hosting and joining a shared meeting.
+    func testMeetingsChapter() throws {
+        app.launchArguments += ["-UITestTutorialReset", "-UITestTutorialChapter", "meetings"]
         app.launch()
-        try playTour(only: "shared-meetings")
-        XCTAssertFalse(any("tutorial.card").exists, "the chapter ended")
-    }
-
-    /// Sensitive meetings (Labs): offered only with its switch on; marks the
-    /// New meeting screen's Sensitive row.
-    func testSensitiveMeetingsChapter() throws {
-        app.launchArguments += ["-UITestTutorialReset", "-agenda.labs.sensitiveMeetings", "YES",
-                                "-UITestTutorialChapter", "sensitive-meetings"]
-        app.launch()
-        try playTour(only: "sensitive-meetings")
+        try playTour(only: "meetings")
         XCTAssertFalse(any("tutorial.card").exists, "the chapter ended")
     }
 
@@ -80,6 +71,7 @@ final class TutorialWalkthroughUITests: XCTestCase {
         app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES", "-UITestTutorialReset"]
         pinchText = "Tap a todo's circle to start it, and again to finish it"
         firstProjectName = "Getting Started"
+        chapterCount = 7
         app.launch()
         let tryIt = app.buttons["try-sample-board"]
         XCTAssertTrue(tryIt.waitForExistence(timeout: 15), "Try a sample board on the waiting screen")
@@ -146,7 +138,7 @@ final class TutorialWalkthroughUITests: XCTestCase {
         }
         snap("finished")
         if only.isEmpty {
-            XCTAssertEqual(chaptersDone, 7, "every chapter should finish")
+            XCTAssertEqual(chaptersDone, chapterCount, "every chapter should finish")
             XCTAssertGreaterThan(stepsDone, 25)
         }
     }
@@ -185,13 +177,11 @@ final class TutorialWalkthroughUITests: XCTestCase {
         XCTAssertTrue(any("tutorial.map.resume").exists)
         snap("chapter-map")
         // A small phone shows part of the map: scroll down it.
-        for id in ["board", "todos", "menu", "details", "search", "project", "settings"] {
+        for id in ["board", "todos", "menu", "details", "search", "project", "meetings", "settings"] {
             let row = any("tutorial.chapter.\(id)")
             for _ in 0..<3 where !row.exists { app.swipeUp() }
             XCTAssertTrue(row.exists, id)
         }
-        XCTAssertFalse(any("tutorial.chapter.shared-meetings").exists, "a Labs chapter shows only with its switch on")
-        XCTAssertFalse(any("tutorial.chapter.sensitive-meetings").exists, "a Labs chapter shows only with its switch on")
         XCTAssertFalse(any("tutorial.chapter.calendar").exists, "a Labs chapter shows only with its switch on")
         let search = any("tutorial.chapter.search")
         for _ in 0..<3 where !(search.exists && search.isHittable) { app.swipeDown() }
@@ -307,7 +297,7 @@ final class TutorialWalkthroughUITests: XCTestCase {
             let toggle = app.switches["Deadline"].firstMatch
             XCTAssertTrue(toggle.waitForExistence(timeout: 4))
             toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-        case "sensitive-meetings.mark":
+        case "meetings.mark":
             let toggle = app.switches["meeting-sensitive"].firstMatch
             XCTAssertTrue(toggle.waitForExistence(timeout: 4))
             toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()

@@ -5,8 +5,8 @@ an Agenda board kept on the user's Mac. It's an early test version. For what
 it does and how to set it up as a user, see [`docs/ANDROID.md`](../docs/ANDROID.md).
 
 The Mac stays the only authority, as with the iPhone. The phone reaches it
-over Tailscale through the Mac's **Use Agenda on your other devices** Labs
-switch (`remote_devices`, see `docs/features/remote_devices.md`), reads
+over Tailscale through the Mac's **Settings › Other devices** (see
+`docs/remote_devices.md`), reads
 `/api/sync/canonical-v2` and `/api/sync/board-order`, and writes by posting
 wire-schema-2 mutations to `/api/sync/mutations`, the same contract the
 iPhone uses (`apple/AgendaSyncCore`, `sync_contract.py`).
@@ -51,6 +51,10 @@ SDK's debug key; no keystore is kept in this repository (`.gitignore` refuses
   `PairingCodeTest` (including decoding a QR code with ZXing on the JVM).
 - `LiveMacTest` runs create, edit, move and delete against a real Agenda
   server. It's skipped unless `AGENDA_LIVE_URL` is set (see below).
+- `MeetingUploaderTest` runs the upload state machine against
+  `FakeMeetingMac`: filing, a Mac that's away, resuming after a dropped
+  chunk, a lost reply to finish, a damaged chunk, refusals, the Mac
+  removing a meeting, details sent after filing, and when audio is deleted.
 - `SmokeTest` (instrumented, `app/src/androidTest`) pairs the app with a fake
   Mac on the device and checks the board, a project and one status change.
 
@@ -77,8 +81,8 @@ decided by the dev server.
 export ANDROID_HOME=$HOME/Library/Android/sdk
 # 1. A dev server on its own port, never asking the real Tailscale app.
 AGENDA_TAILSCALE_CLI=none AGENDA_DEV_PORT=8586 scripts/dev.sh --fresh --no-open &
-# 2. A stand-in for `tailscale serve`: turns the switch on, sets a made-up
-#    Tailscale name, adds a device and writes its pairing code (pointed at
+# 2. A stand-in for `tailscale serve`: sets a made-up Tailscale name and
+#    adds a device (which opens remote mode) and writes its pairing code (pointed at
 #    http://127.0.0.1:8587 on the phone, which adb reverse carries here).
 python3 android/tools/serve_standin.py --upstream http://127.0.0.1:8586 --port 8587 \
     --code-file /tmp/agenda-pair-code.txt &
@@ -103,11 +107,58 @@ AGENDA_LIVE_URL=http://127.0.0.1:8587 AGENDA_LIVE_TOKEN=<token from the code> \
     ./gradlew testDebugUnitTest --tests '*LiveMacTest*'
 ```
 
-`serve_standin.py --forwarded-for` also sends `X-Forwarded-For`, which real
-`tailscale serve` may add. Today the Mac then refuses every request:
-uvicorn trusts that header from loopback and replaces the peer address with
-it, so remote mode no longer sees a loopback peer. Check this in the first
-run on a real tailnet.
+`serve_standin.py --forwarded-for` also sends `X-Forwarded-For`, as real
+`tailscale serve` does. Agenda's server runs uvicorn with
+`--no-proxy-headers`, so remote mode still sees the loopback peer; use the
+flag in emulator runs so they match a real tailnet.
+
+## Meetings
+
+The phone records; the Mac transcribes. A recording is ADTS AAC-LC (16 kHz
+mono, 48 kbps, about 21 MB an hour) written to app-private storage
+(`files/meetings/<id>/audio.aac`, beside `meeting.json`), flushed every two
+seconds. ADTS has no index to finish, so after a crash the file is cut back
+to its last whole frame and kept (`MeetingRecovery`). A foreground service
+of type `microphone` does the recording, with a notification (elapsed time,
+Pause/Resume/Stop). Phone calls, another app silencing the microphone, and
+a passing loss of audio focus pause it and mark the gap; a lasting loss
+doesn't stop it. It stops itself, keeping what it has, below 30 MB free.
+
+Uploads go over remote mode to the `/api/remote/meetings/*` routes
+(`remote_meetings.py` on the Mac): declare (size, SHA-256, type), send 8 MB
+chunks at offsets the Mac confirms (a dropped connection resumes where the
+Mac says it got to), then finish, which files the meeting in the Mac's
+meetings folder with `source = android` and tags its project. Everything is
+keyed on the phone's meeting id, so a repeat is harmless. `MeetingUploader`
+retries with backoff (15 s up to 15 min) from a JobScheduler job that needs
+a network, and on app start. Agenda for Mac's meeting queue then transcribes
+the file with the same helper it uses for its own recordings, and the phone
+learns that from `/api/remote/meetings/status`. The audio is deleted on the
+phone only once the Mac reports the transcript, unless **Keep audio after
+it's transcribed** is on.
+
+### Recording real speech in the emulator
+
+The emulator's microphone isn't used (`-no-audio`). Debug builds read
+`files/debug-input.wav` instead, if it's there (16 kHz mono 16-bit PCM),
+in real time, then silence (`src/debug/.../DebugAudio.kt`; release builds
+have no such hook):
+
+```bash
+adb push speech.wav /data/local/tmp/speech.wav
+adb shell run-as com.willschulz.agenda.debug cp /data/local/tmp/speech.wav files/debug-input.wav
+```
+
+For speech, `apple/AgendaMeetingPipeline/scripts/make_test_dialogue.py`
+makes a two-voice dialogue with macOS `say` (synthetic; nothing recorded).
+`adb emu gsm call <number>` / `gsm accept` / `gsm cancel` exercise the
+pause for a phone call. To transcribe without Agenda for Mac, build
+`agenda-meeting-helper` (`swift build -c release --product
+agenda-meeting-helper` in `apple/AgendaMeetingPipeline`), take the item
+from `GET /api/meeting-transcriptions/pending`, write the job the way
+`MeetingCombineQueue.swift` does, run `agenda-meeting-helper process
+<job.json>` and `PUT` its transcript to
+`/api/meeting-transcriptions/<meeting_id>`.
 
 ## Where things are
 
@@ -118,10 +169,14 @@ run on a real tailnet.
 | `data/` | `BoardRepository` (what the UI uses), `MacBoardRepository` (pull, outbox, conflicts), `BoardStore` and its Room version |
 | `model/` | Board records, `StructurePlanner` (moves, as the iPhone plans them), `BoardPresentation` (rows, cards, sections) |
 | `pairing/` | Pairing codes, and the token kept with an Android Keystore key |
+| `meetings/` | Recording (`RecorderService`, `AudioCapture`, `Adts`, `Recovery`), the meeting store and the upload state machine (`MeetingUploader`, `MeetingUploads`) |
 | `ui/` | Compose screens: pairing, board, project, todo details and menu, search, settings, "Needs a decision" |
 | `AppContainer.kt` | Wires it together (one per app process) |
 
 ## Dependencies and licences
+
+Meetings added no dependencies: recording uses the platform's AudioRecord
+and MediaCodec, and retries use JobScheduler.
 
 All pinned in `gradle/libs.versions.toml`. Everything shipped in the app is
 Apache-2.0, which is compatible with Agenda's GPL-3.0.

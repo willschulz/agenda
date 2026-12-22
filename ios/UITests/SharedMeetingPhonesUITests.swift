@@ -1,6 +1,6 @@
 import XCTest
 
-/// Shared meetings (Labs) across three simulators: run `testPhones` on
+/// Shared meetings across three simulators: run `testPhones` on
 /// simulators whose names contain "Host", "Guest" and "Guest2" at once (one
 /// xcodebuild, a `-destination` each), with
 /// `TEST_RUNNER_AGENDA_SHARED_RENDEZVOUS=<empty folder>` (the host writes its
@@ -20,8 +20,7 @@ import XCTest
 /// for Sensitive) only from now, stops, and waits until everyone has
 /// everyone's transcript. When several UI-test runners won't run at once (a
 /// busy Mac), run only the host here and launch each guest app directly on
-/// its simulator with DEBUG arguments: `-agenda.labs.sharedMeetings YES
-/// -AgendaOpenMeetings YES -AgendaMeetingEnrollFixture <enroll_B.wav>
+/// its simulator with DEBUG arguments: `-AgendaOpenMeetings YES -AgendaMeetingEnrollFixture <enroll_B.wav>
 /// -AgendaMeetingOwner Blake -AgendaSharedJoinCodeFile <folder>/code.txt
 /// -AgendaSharedJoinName Blake -AgendaStopRecordingAfter 60
 /// -AgendaRecordingFixtureAudio <guest.wav>` (Casey: `enroll_C.wav`,
@@ -53,7 +52,6 @@ final class SharedMeetingPhonesUITests: XCTestCase {
         app.launchArguments += [
             "-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES",
             "-AgendaOpenMeetings", "YES", "-AgendaResetMeetings", "YES",
-            "-agenda.labs.sharedMeetings", "YES",
             "-AgendaMeetingEnrollFixture", "\(audio)/enroll_\(voice).wav", "-AgendaMeetingOwner", owner,
             "-AgendaRecordingFixtureAudio", "\(audio)/\(role.rawValue).wav",
         ]

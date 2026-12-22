@@ -18,30 +18,13 @@ Agenda says so.
 Your browser may ask before it opens Agenda from a web page. That's the
 browser checking with you, and Chrome can remember your answer for a site.
 
-## How to turn it on
-
-Open **Settings**, then **Labs**, and switch on **Open todos from links**.
-The choice applies to your board on this Mac.
-
 Links work on the Mac your board is on. Todo numbers belong to one board, so
 a link you send to someone else would open whatever has that number on
 theirs, or nothing. The iPhone app doesn't open these links yet.
 
-## Turning it off
-
-Switch it off in the same place. The board ignores `#todo=` addresses again.
-macOS still brings Agenda forward when you click an `agenda://` link, because
-the app stays registered for them, but Agenda only tells you the switch is
-off.
-
 ## Agent appendix
 
-- **Setting key:** `todo_links` (in `FEATURES`, `features.py`)
-- **Kind and default:** `bool`, default `False`
-- **Scope:** `board` (stored in the `feature_flags` table)
-- **Stage:** `labs`
-- **Reading it:** `agendaFeature('todo_links')` in `static/index.html`. The
-  server and the Swift code don't read it.
+- **No switch:** a maintainer feature, on for everyone.
 - **The scheme:** `agenda://todo/<number>`, registered in the Mac app's
   `Info.plist` (`CFBundleURLTypes`). `TodoLink.todoNumber` accepts exactly
   that (no query, fragment, user, port or further path) and passes only the
@@ -52,15 +35,15 @@ off.
   never takes a click meant for the installed app.
 - **The hash:** `#todo=<number>` on load or on `hashchange`; it's removed from
   the address once followed.
-- **Files touched:** `features.py`, `static/index.html`,
+- **Files touched:** `static/index.html`,
   `static/tutorial/tutorial.json`, `mac/Agenda/Sources/Agenda/TodoLink.swift`,
   `WebView.swift`, `AgendaApp.swift`, `AgendaRuntime.swift`, `Info.plist`,
   `mac/Agenda/scripts/try-first-run.sh`, `tests/test_todo_links.py`,
-  `tests/browser/todo_links.mjs`, `tests/browser/tutorial_walkthrough.mjs`,
+  `tests/browser/todo_links.mjs`,
   `mac/Agenda/Tests/AgendaTests/TodoLinkTests.swift`, this page
 - **Data it stores:** nothing
 - **Invariants:** following a link sends no writes. It never replaces a
   dialog that holds unsaved edits, nor the rows editor.
-- **Off test:** `test_todo_links_off_unchanged` in `tests/test_todo_links.py`;
-  `tests/browser/todo_links.mjs` checks the same in Chrome
-- **Tutorial:** `web:todo-links`
+- **Tests:** `tests/test_todo_links.py`, `tests/browser/todo_links.mjs`
+  (Chrome, not run in CI) and `TodoLinkTests.swift`
+- **Tutorial:** the task-number step, `web:agents.task-number`

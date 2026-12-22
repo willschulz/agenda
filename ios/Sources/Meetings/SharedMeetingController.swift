@@ -3,14 +3,6 @@ import AgendaMeetingPipeline
 import Foundation
 import Network
 
-/// Labs switch for shared meetings (docs/features/shared_meetings.md). Off
-/// by default; off, none of the shared-meeting screens or network code is
-/// ever started.
-enum SharedMeetingsLab {
-    static let key = "agenda.labs.sharedMeetings"
-    static var enabled: Bool { UserDefaults.standard.bool(forKey: key) }
-}
-
 /// Runs one shared meeting on this iPhone (up to six people), as its host
 /// (showing the code, letting people in) or as a guest (after scanning it).
 /// The host's iPhone is the hub: guests link only to it, and it passes each
@@ -555,7 +547,7 @@ final class SharedMeetingController: ObservableObject {
 
     /// Whether "Stop waiting" applies: a guest whose meeting is stored and
     /// isn't linked right now.
-    var canStopWaiting: Bool { SharedMeetingsLab.enabled && phase == .waitingToSwap && member != nil }
+    var canStopWaiting: Bool { phase == .waitingToSwap && member != nil }
 
     func stopWaiting() { stopSharing() }
 
@@ -565,7 +557,7 @@ final class SharedMeetingController: ObservableObject {
     /// still within its 24 hours whose recording is still here). Off: does
     /// nothing.
     func resumePending(now: Date = Date()) {
-        guard SharedMeetingsLab.enabled, phase == .idle, let library else { return }
+        guard phase == .idle, let library else { return }
         for record in pairingStore.purgeExpired(now: now) {
             guard let local = library.meeting(record.localRef), local.shreddedAt == nil,
                   let identity = try? identityStore.identity() else {
@@ -771,7 +763,7 @@ final class SharedMeetingController: ObservableObject {
         }
     }
 
-    /// Stops sharing (the meeting was discarded, or the switch turned off):
+    /// Stops sharing (the meeting was discarded):
     /// a host ends it for everyone, a guest leaves.
     func end() {
         if hub != nil {
@@ -785,16 +777,9 @@ final class SharedMeetingController: ObservableObject {
         reset()
     }
 
-    /// The Labs switch turned off: stop, and wipe every stored pairing.
-    func turnedOff() {
-        end()
-        pairingStore.deleteAll()
-    }
-
     /// The meeting `id` was deleted or shredded on this iPhone: stop
     /// sharing it and wipe its pairing.
     func forget(localMeetingID id: String) {
-        guard SharedMeetingsLab.enabled || isActive else { return }
         if localMeetingID == id { end() }
         for record in (try? pairingStore.all()) ?? [] where record.localRef == id {
             try? pairingStore.delete(meetingID: record.meetingID)

@@ -1,11 +1,10 @@
-// Open todos from links (Labs switch todo_links), end to end in headless Chrome.
+// Open todos from links end to end in headless Chrome.
 //
 //   node tests/browser/todo_links.mjs [shots-dir]
 //
 // Starts a dev server on a throwaway starter board and a second little web
 // site on another port, then clicks that site's links to #todo=<number>:
-//   - switch off: the board opens and nothing else happens;
-//   - switch on: the todo's window opens, on a fresh page and on one already
+//   - the todo's window opens, on a fresh page and on one already
 //     open, for an open, a nested, a parked and a completed todo;
 //   - a number that isn't on the board, or isn't a number, only says so;
 //   - an unsaved edit in the dialog survives a link, a clean one is replaced;
@@ -221,14 +220,7 @@ async function main() {
   const boardData = async () => JSON.stringify(await (await fetch(base + '/api/projects')).json(), (k, v) => (k === 'activity' ? undefined : v));
   const before = await boardData();
 
-  console.log('Switch off (as shipped)');
-  await follow('open');
-  await sleep(800);
-  check(await shown() === null && await toastText() === '', 'the board opens and nothing else happens');
-  check(await hash() === `#todo=${open}`, 'the address is left alone');
-
-  console.log('Switch on, from another site');
-  await post('/api/features', { todo_links: true }, 'PATCH');
+  console.log('From another site');
   for (const name of ['open', 'nested', 'parked', 'done']) {
     await follow(name);
     await opened(links[name], `the ${name} todo's window`);

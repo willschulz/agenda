@@ -496,7 +496,7 @@
   .feature-doc-body p, .feature-doc-body ul, .feature-doc-body ol { margin: 0 0 8px; }
   .feature-doc-body ul, .feature-doc-body ol { padding-left: 20px; }
   .feature-doc-body code { font-size: 12px; }
-  /* Use Agenda on your other devices (Labs switch remote_devices; static/remote_devices.js) */
+  /* Other devices (Settings; static/remote_devices.js) */
   .remote-panel { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 2px;
     padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 12px; color: var(--text); }
   .remote-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
@@ -516,8 +516,7 @@
   .remote-device-name { font-weight: 500; }
   .remote-devices li .settings-hint { flex: 1 1 auto; }
   .remote-error { color: var(--blocker-bar); }
-  /* Custom style (Labs switch custom_style; static/custom_style.js) */
-  #setting-custom-style[hidden] { display: none; }
+  /* Custom style (Settings › Appearance; static/custom_style.js) */
   #setting-custom-style { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
   #setting-custom-style .custom-style-title { font-size: 12px; font-weight: 600; color: var(--text-muted); }
   #custom-style-css {
@@ -1249,7 +1248,7 @@
   .meeting-hint { color: var(--text-faint); font-size: 12px; margin-top: 6px; }
   .meeting-review-hint { margin-top: 16px; font-size: 12px; color: var(--text-muted); background: var(--bg-row); border: 1px solid var(--border-soft); border-radius: 6px; padding: 8px 10px; line-height: 1.5; }
   .meeting-review-hint code { font-size: 11px; }
-  /* Sensitive meetings (Labs): neutral, quiet, and unlike the other marks. */
+  /* Sensitive meetings: neutral, quiet, and unlike the other marks. */
   .meeting-sensitive {
     font-size: 11px; font-weight: 600; color: var(--text-muted); background: var(--bg-row);
     border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; letter-spacing: .02em;
@@ -3539,7 +3538,7 @@
   #project-modal .calendar-only[hidden] { display: none; }
 </style>
 <link rel="stylesheet" href="/static/alternate.css">
-<!-- Custom style (Labs): adds the board's own CSS only while its switch is on. -->
+<!-- Custom style (Settings › Appearance): adds the board's own CSS only while there is one. -->
 <script src="/static/custom_style.js"></script>
 <script src="/static/remote_devices.js"></script>
 </head>
@@ -3769,10 +3768,10 @@
       <button type="button" data-look-btn="alternate">Alternate</button>
     </div>
     <p class="settings-hint">Alternate uses neutral grey surfaces, one sans-serif typeface and a blue accent. Saved on this device only, like the theme.</p>
-    <!-- Custom style (Labs switch custom_style): shown while it's on; renderCustomStyle(). -->
-    <div id="setting-custom-style" hidden>
+    <!-- Custom style (custom_style.py, static/custom_style.js); renderCustomStyle(). -->
+    <div id="setting-custom-style">
       <span class="custom-style-title">Custom style</span>
-      <p class="custom-style-ask" id="custom-style-ask">Ask your agent, for example <i>“make my Agenda board calmer, with smaller titles”</i>. With Agenda’s MCP tools it writes this style for you, and <b>Undo</b> takes back any change.</p>
+      <p class="custom-style-ask" id="custom-style-ask">Start from Classic or Alternate, then make it your own. Ask your agent, for example <i>“make my Agenda board calmer, with smaller titles”</i>. With Agenda’s MCP tools it writes this style for you, and <b>Undo</b> takes back any change.</p>
       <textarea id="custom-style-css" spellcheck="false" aria-label="Custom style CSS"
         placeholder="/* Or write CSS yourself, for example */&#10;:root[data-custom-style][data-scheme] {&#10;  --radius: 4px;&#10;  --accent: #2d6a4f;&#10;}"></textarea>
       <div class="custom-style-actions">
@@ -3784,6 +3783,17 @@
       <p class="settings-hint" id="custom-style-status" role="status"></p>
       <p class="settings-hint" id="custom-style-rescue">For the whole board on this Mac, light and dark. If a style ever hides Settings, press <kbd>Esc</kbd> three times quickly: it’s paused until the style changes.</p>
     </div>
+  </div>
+  <!-- Other devices (remote_devices.py, static/remote_devices.js): a short
+       line until the user sets it up; the steps and devices show once they
+       press Set up, or once a name is saved or a device paired. -->
+  <div class="settings-group" style="margin-top:20px" id="setting-other-devices">
+    <label>Other devices</label>
+    <p class="settings-hint">Use Agenda for Android on your phone: it reaches this Mac’s board
+      privately over Tailscale. Nothing can reach this Mac from another device until you pair one
+      here, and removing the last one closes it again.</p>
+    <div><button id="setting-open-other-devices" class="rows-btn small" type="button">Set up…</button></div>
+    <div id="setting-other-devices-panel"></div>
   </div>
   <!-- Labs: one line here; the experiments themselves are in #labs-modal,
        so Settings stays the same length however many there are. -->
@@ -4281,17 +4291,7 @@ function renderFeatureRow(f) {
     el('p', { class: 'settings-hint' }, [f.summary]),
     ...(f.key === 'suggest_instructions' && value === true ? [suggestModelPicker()] : []),
     el('p', { class: 'settings-hint feature-meta' }, meta),
-    // Below Learn more and Show me, so they stay next to the switch.
-    ...(f.key === 'remote_devices' ? remoteDevicesPanelFor(value) : []),
   ]);
-}
-
-// Use Agenda on your other devices (Labs): setup and pairing under its switch
-// (static/remote_devices.js). Off, it shows nothing and forgets what it showed.
-function remoteDevicesPanelFor(value) {
-  if (!window.RemoteDevices) return [];
-  if (value !== true) { window.RemoteDevices.forget(); return []; }
-  return [window.RemoteDevices.panel()];
 }
 
 const SUGGEST_MODEL = 'agenda.suggestModel';
@@ -4939,9 +4939,9 @@ function renderMeetingModal(m) {
     '. You answer its questions first; then it records decisions, lab notes and todos.',
     m.sensitive ? el('div', {}, ['Marked sensitive: Agenda tells the agent to keep the review on your board (no summary page, nothing shared). The agent still reads the transcript, so it reaches that agent\'s AI provider like any conversation.']) : null,
   ]);
-  // Sensitive meetings (Labs switch): mark or unmark; nothing is deleted.
-  // A marked meeting keeps its mark and its Unmark button with the switch off.
-  const sensitiveOn = m.sensitive === true || (agendaFeature('sensitive_meetings') && 'sensitive' in m);
+  // Sensitive meetings (docs/sensitive_meetings.md): mark or unmark;
+  // nothing is deleted.
+  const sensitiveOn = 'sensitive' in m;
   const sensitiveToggle = sensitiveOn ? el('button', {
     type: 'button', class: 'meeting-link meeting-sensitive-toggle',
     title: m.sensitive ? 'Let agents treat this meeting like any other' : 'Keep reviews of this meeting on your own board',
@@ -10447,7 +10447,7 @@ function scrollToTodo(todo, project) {
 }
 
 // ---------------------------------------------------------------------------
-// Links to todos (Labs switch todo_links): agenda://todo/<number>, which the
+// Links to todos: agenda://todo/<number>, which the
 // Mac app passes to agendaOpenTodo(), and #todo=<number> on the board's own
 // address in a browser. A link can come from any web page, so all it may do is
 // show a todo: no writes, and never over something the user is in the middle of.
@@ -10485,10 +10485,6 @@ async function agendaOpenTodo(value) {
   const id = todoNumberFrom(value);
   if (id === null) { linkNotice("That link doesn't name a todo"); return; }
   if (!_boardReady) { _todoLinkWaiting = id; return; }
-  if (!agendaFeature('todo_links')) {
-    linkNotice('To open todos from links, turn on "Open todos from links" in Settings › Labs');
-    return;
-  }
   const open = document.querySelector('dialog[open]');
   if (open === modal && state.modalTodoId === id) return;
   const replaceable = open === modal && state.modalTodoId != null && todoDialogState() === _todoDialogAsOpened;
@@ -10512,7 +10508,7 @@ window.agendaOpenTodo = agendaOpenTodo;
  *  page doesn't open the todo again and the same link works twice. */
 function openTodoFromAddress() {
   const match = /^#todo=(.*)$/.exec(location.hash);
-  if (!match || !agendaFeature('todo_links')) return;
+  if (!match) return;
   history.replaceState(null, '', location.pathname + location.search);
   agendaOpenTodo(match[1]);
 }
@@ -10766,7 +10762,7 @@ function scrollToCompletedTodo(todo, project) {
     render();  // note meta labels depend on the look
   }));
 
-  // Custom style (Labs switch custom_style; static/custom_style.js applies it,
+  // Custom style (Settings › Appearance; static/custom_style.js applies it,
   // custom_style.py stores it). The style lives in the board's database, so
   // the user's agent can change it too (MCP set_style): every live reload
   // fetches it again and puts any new version on the page.
@@ -10779,7 +10775,6 @@ function scrollToCompletedTodo(todo, project) {
   let csDirty = false;   // the box holds edits not applied yet
   let csNote = '';       // what the last action did (removed rules, an error)
   let csFetchSeq = 0;
-  function customStyleOn() { return !!CS && agendaFeature(CS.FEATURE_KEY) === true; }
   function csAgo(iso) {
     const t = Date.parse(iso || '');
     if (!t) return '';
@@ -10812,7 +10807,7 @@ function scrollToCompletedTodo(todo, project) {
   function csTake(st, fromAction) {
     const changed = !csServer || st.version !== csServer.version;
     csServer = st;
-    CS.apply(true, st);
+    CS.apply(st);
     if (fromAction || !csDirty) {
       csArea.value = st.css || '';
       csDirty = false;
@@ -10822,18 +10817,11 @@ function scrollToCompletedTodo(todo, project) {
     csShowStatus();
   }
   async function renderCustomStyle() {
-    if (!csBox) return;
-    const on = customStyleOn();
-    csBox.hidden = !on;
-    if (!on) {
-      if (CS) CS.apply(false);
-      csServer = null;
-      return;
-    }
+    if (!csBox || !CS) return;
     const seq = ++csFetchSeq;
     let st;
     try { st = await api('GET', '/api/style'); } catch { return; }
-    if (seq !== csFetchSeq || !customStyleOn()) return;
+    if (seq !== csFetchSeq) return;
     csTake(st, false);
   }
   async function csWrite(method, path, body, note) {
@@ -10893,10 +10881,13 @@ function scrollToCompletedTodo(todo, project) {
     pane.classList.remove('hidden');
     backdrop.classList.remove('hidden');
     refreshThisMac().catch(() => {});
+    if (window.RemoteDevices) window.RemoteDevices.mount();
   }
   function closeSettings() {
     pane.classList.add('hidden');
     backdrop.classList.add('hidden');
+    // A pairing code is shown once: closing Settings drops it.
+    if (window.RemoteDevices) window.RemoteDevices.forget();
   }
 
   btn.addEventListener('click', () =>

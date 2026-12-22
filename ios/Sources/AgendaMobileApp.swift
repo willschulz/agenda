@@ -8,6 +8,10 @@ struct AgendaMobileApp: App {
     /// Light, dark, or "auto" (the phone's own setting), from Settings.
     @AppStorage("AgendaAppearance") private var appearance = "auto"
 
+    init() {
+        RetiredLabs.forget()
+    }
+
     var body: some Scene {
         WindowGroup {
             AgendaRootView(live: appDelegate.sync)

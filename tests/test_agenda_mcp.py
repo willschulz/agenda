@@ -140,7 +140,7 @@ class AgendaMcpTests(unittest.TestCase):
 
     def test_style_tools_read_write_undo(self):
         start = self.ok("get_style")
-        self.assertIn("switched_off", start)  # the Labs switch is off by default
+        self.assertNotIn("switched_off", start)  # always on: no switch to turn on
         self.assertEqual(start["reference"]["style_root"], ":root[data-custom-style][data-scheme]")
         self.assertTrue(any(t["name"] == "--accent" for t in start["reference"]["tokens"]))
         self.assertIn("Prefer tokens", start["how_to"])
@@ -157,11 +157,7 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertTrue(done["changed"])
         self.assertIn("revert_style", done["undo"])
         self.assertEqual(done["last_change"]["by"], "an agent")
-        asyncio.run(main.patch_features(_JsonRequest({"custom_style": True})))
-        try:
-            self.assertTrue(self.ok("get_style")["enabled"])
-        finally:
-            asyncio.run(main.patch_features(_JsonRequest({"custom_style": False})))
+        self.assertEqual(self.ok("get_style")["css"], css)
 
         hist = self.ok("style_history", limit=3)["versions"]
         self.assertEqual(hist[0]["summary"], "Square corners")

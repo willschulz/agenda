@@ -1,4 +1,4 @@
-"""Custom style (Labs switch custom_style): custom_style.py, /api/style,
+"""Custom style (Settings › Appearance): custom_style.py, /api/style,
 static/custom_style.js, and the styling API (tokens and hooks).
 
 - The server sanitizer and storage run here directly.
@@ -30,7 +30,7 @@ import main
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "static"
-DOC = ROOT / "docs" / "features" / "custom_style.md"
+DOC = ROOT / "docs" / "custom_style.md"
 NODE = shutil.which("node")
 
 HOSTILE = """@import url("https://example.invalid/import.css");
@@ -127,7 +127,7 @@ class StyleApiTests(unittest.TestCase):
 
     def test_store_sanitize_history_and_undo(self):
         empty = asyncio.run(main.get_style())
-        self.assertEqual((empty["version"], empty["css"], empty["enabled"]), (0, "", False))
+        self.assertEqual((empty["version"], empty["css"]), (0, ""))
         one = self.put(":root[data-custom-style][data-scheme] { --radius: 4px; }", summary="Square", source="agent")
         self.assertTrue(one["changed"])
         two = self.put(HOSTILE, summary="Hostile")
@@ -277,28 +277,32 @@ class CustomStyleStaticTests(unittest.TestCase):
         self.assertIn("sanitizeCustomCSS(current.css)", self.js)
         self.assertEqual(self.js.count("setStyle(clean.css)"), 1)
 
-    def test_the_section_starts_hidden_and_is_registered_off(self):
-        self.assertIn('<div id="setting-custom-style" hidden>', self.html)
-        f = features.get_feature("custom_style")
-        self.assertEqual((f.default, f.scope, f.stage), (False, "board", "labs"))
+    def test_the_section_is_always_in_appearance_and_not_a_switch(self):
+        self.assertIn('<div id="setting-custom-style">', self.html)
+        self.assertIsNone(features.get_feature("custom_style"))
+        self.assertIn("custom_style", features.RETIRED_KEYS)
 
 
 @unittest.skipUnless(NODE, "needs Node.js")
 class CustomStyleNodeTests(unittest.TestCase):
-    def test_custom_style_off_unchanged(self):
-        """Switch off: no <style>, no hooks on <html>, no cached copy, whatever
-        is stored. So the board renders exactly as it does without the feature
-        (the browser test compares computed styles too)."""
+    def test_empty_custom_style_changes_nothing(self):
+        """Someone who never writes a style: no <style>, no hooks on <html>,
+        no cached copy. So the board renders exactly as it does without the
+        feature (the browser test compares computed styles too). The same
+        once a style is cleared."""
         r = run_node({
-            "on": "CS.apply(true, {css: 'a { color: red }', version: 3}); "
-                  "[head.children.length, 'data-custom-style' in html.attrs, html.attrs['data-scheme'], "
-                  "!!localStorage.getItem(CS.CACHE_KEY)]",
-            "off": "CS.apply(false); [head.children.length, Object.keys(html.attrs).length, "
-                   "localStorage.getItem(CS.CACHE_KEY)]",
+            "empty": "CS.apply({css: '', version: 0}); [head.children.length, Object.keys(html.attrs).length, "
+                     "localStorage.getItem(CS.CACHE_KEY)]",
+            "refused": "CS.apply({css: 'a { color: red }', version: 3}); "
+                       "[head.children.length, Object.keys(html.attrs).length, !!localStorage.getItem(CS.CACHE_KEY)]",
+            "cleared": "CS.apply({css: '', version: 4}); [head.children.length, Object.keys(html.attrs).length, "
+                       "localStorage.getItem(CS.CACHE_KEY)]",
         })
-        # No CSSOM in this stand-in, so the browser check refuses the CSS: nothing applied.
-        self.assertEqual(r["on"], [0, True, "light", True])
-        self.assertEqual(r["off"], [0, 0, None])
+        self.assertEqual(r["empty"], [0, 0, None])
+        # No CSSOM in this stand-in, so the browser check refuses the CSS:
+        # nothing reaches the page, not even the hooks (the style is cached).
+        self.assertEqual(r["refused"], [0, 0, True])
+        self.assertEqual(r["cleared"], [0, 0, None])
 
     def test_python_and_browser_agree_on_what_fetches(self):
         r = run_node({f"r{i}": f"CS.valueLoadsRemote({json.dumps(v)})" for i, v in enumerate(REMOTE)}

@@ -3,7 +3,7 @@ import Foundation
 /// A link to a todo: `agenda://todo/<number>`, registered in Info.plist
 /// (CFBundleURLTypes). Any web page can hold one, so the app takes nothing
 /// from it but the number, and only ever shows that todo
-/// (`agendaOpenTodo` in static/index.html, behind the `todo_links` switch).
+/// (`agendaOpenTodo` in static/index.html).
 enum TodoLink {
     /// The todo's number, or nil when the link isn't exactly that.
     static func todoNumber(in url: URL, scheme: String = AgendaRuntime.linkScheme) -> Int? {

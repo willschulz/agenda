@@ -54,7 +54,7 @@ fun bannerText(status: SyncStatus, mac: String): Triple<ImageVector, String, Str
         status.connection == Connection.REFUSED -> Triple(
             Icons.Outlined.Lock,
             "$mac didn’t accept this phone",
-            "It may have been removed in Agenda’s Settings on your Mac, or “Use Agenda on your other devices” is off. " +
+            "It may have been removed under Other devices in Agenda’s Settings on your Mac. " +
                 "Pair again from Settings here.",
         )
         status.newerMac -> Triple(

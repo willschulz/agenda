@@ -1,4 +1,4 @@
-"""Use Agenda on your other devices (Labs switch remote_devices): remote
+"""Use Agenda on your other devices (Settings › Other devices): remote
 requests through tailscale serve, pairing, and hello.
 
 Every request is played through the whole ASGI app (main.app) with the
@@ -100,25 +100,15 @@ class RemoteDevicesBase(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def switch(self, on: bool):
-        status, _ = call("PATCH", "/api/features", {**LOCAL, "origin": "http://127.0.0.1:8552"},
-                         body={"remote_devices": on})
-        self.assertEqual(status, 200)
-
     def pair(self, name="Pixel"):
-        """Switch on, set the name, pair one device; its token."""
-        self.switch(True)
+        """Set the name and pair one device (which opens remote access); its token."""
         remote_devices.set_configured_name(self.conn, TS)
         return remote_devices.add_device(self.conn, name)["pairing"]["token"]
 
-
-class OffTests(RemoteDevicesBase):
-    def test_remote_devices_off_unchanged(self):
-        """Switch off: every request gets exactly what request_refusal gave
-        before the feature (same status, same words), the remote check never
-        runs, and the new routes say nothing."""
-        token = self.pair()           # a real paired device, then switch off
-        self.switch(False)
+    def assertClosed(self, token="A" * 43):
+        """Remote access closed: every request gets exactly what
+        request_refusal gave before the feature (same status, same words),
+        the remote check never runs, and hello says nothing."""
         cases = [
             ("GET", "/api/remote/hello", {"host": TS, "authorization": f"Bearer {token}"}),
             ("GET", "/api/sync/canonical-v2", {"host": TS, "authorization": f"Bearer {token}",
@@ -128,7 +118,8 @@ class OffTests(RemoteDevicesBase):
             ("GET", "/api/projects", {**LOCAL, "x-forwarded-for": "203.0.113.7"}),
             ("DELETE", "/api/todos/1", {**LOCAL, "origin": "https://example.com"}),
         ]
-        with mock.patch.object(remote_devices, "remote_refusal", side_effect=AssertionError("ran while off")):
+        self.assertFalse(remote_devices.enabled(self.conn))
+        with mock.patch.object(remote_devices, "remote_refusal", side_effect=AssertionError("ran while closed")):
             for method, path, headers in cases:
                 status, body = call(method, path, headers, peer="127.0.0.1")
                 reason = main.request_refusal(method, headers.get("host"), headers.get("origin"))
@@ -137,20 +128,55 @@ class OffTests(RemoteDevicesBase):
                 else:
                     self.assertNotEqual(status, 403, (method, path, headers))
             self.assertEqual(call("GET", "/api/projects", LOCAL)[0], 200)
-            self.assertEqual(call("GET", "/api/remote", LOCAL), (200, {"enabled": False}))
             self.assertEqual(call("GET", "/api/remote/hello", LOCAL)[0], 404)
-            self.assertEqual(call("POST", "/api/remote/devices", LOCAL, body={"name": "X"})[0], 409)
-            self.assertEqual(call("PUT", "/api/remote/config", LOCAL, body={"tailscale_name": TS})[0], 409)
-        # The device and the name are kept for when it's switched back on.
-        self.assertEqual(len(remote_devices.list_devices(self.conn)), 1)
-        self.assertEqual(remote_devices.configured_name(self.conn), TS)
+            status, body = call("GET", "/api/remote?detect=false", LOCAL)
+            self.assertEqual((status, body["enabled"]), (200, False))
 
-    def test_revoke_works_while_off(self):
-        self.pair()
-        device = remote_devices.list_devices(self.conn)[0]
-        self.switch(False)
-        self.assertEqual(call("DELETE", f"/api/remote/devices/{device['id']}", LOCAL)[0], 200)
+
+class ClosedTests(RemoteDevicesBase):
+    """Nothing remote is accepted until the user has both saved this Mac's
+    Tailscale name and paired a device; revoking the last device closes it."""
+
+    def test_fresh_board_refuses_everything_remote(self):
+        self.assertIsNone(remote_devices.configured_name(self.conn))
         self.assertEqual(remote_devices.list_devices(self.conn), [])
+        self.assertClosed()
+
+    def test_the_old_labs_switch_opens_nothing(self):
+        # A board that had the retired switch on, and an older script still sending it.
+        with self.conn:
+            self.conn.execute("INSERT INTO feature_flags (key, value) VALUES ('remote_devices', 'true')")
+        status, _ = call("PATCH", "/api/features", {**LOCAL, "origin": "http://127.0.0.1:8552"},
+                         body={"remote_devices": True})
+        self.assertEqual(status, 200)
+        self.assertClosed()
+
+    def test_name_without_a_device_stays_closed(self):
+        self.assertEqual(call("PUT", "/api/remote/config", LOCAL, body={"tailscale_name": TS})[0], 200)
+        self.assertClosed()
+        self.assertEqual(remote(token="x")[0], 403)
+
+    def test_device_without_a_name_stays_closed(self):
+        token = self.pair()
+        with self.conn:
+            self.conn.execute("DELETE FROM remote_settings")
+        self.assertClosed(token)
+
+    def test_revoking_the_last_device_closes_it(self):
+        token = self.pair()
+        second = remote_devices.add_device(self.conn, "Tablet")
+        self.assertEqual(remote(token=token)[0], 200)
+        remote_devices.revoke_device(self.conn, second["device"]["id"])
+        self.assertEqual(remote(token=token)[0], 200)  # one device left: still open
+        device = remote_devices.list_devices(self.conn)[0]
+        self.assertEqual(call("DELETE", f"/api/remote/devices/{device['id']}", LOCAL)[0], 200)
+        self.assertClosed(token)
+        # The name and the revoked rows are kept; pairing again reopens it.
+        self.assertEqual(remote_devices.configured_name(self.conn), TS)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM remote_devices").fetchone()[0], 2)
+        fresh = remote_devices.add_device(self.conn, "Pixel again")["pairing"]["token"]
+        self.assertEqual(remote(token=fresh)[0], 200)
+        self.assertEqual(remote(token=token)[0], 403)
 
 
 class RemoteRequestTests(RemoteDevicesBase):
@@ -201,11 +227,7 @@ class RemoteRequestTests(RemoteDevicesBase):
             self.assertTrue(body["detail"], name)
         # Nothing refused got through to change anything.
         self.assertEqual(len(remote_devices.list_devices(self.conn)), 1)
-        self.assertIs(main.features.effective_value(self.conn, "remote_devices"), True)
-
-    def test_no_name_configured(self):
-        self.switch(True)
-        self.assertEqual(remote(token="x")[0], 403)
+        self.assertTrue(remote_devices.enabled(self.conn))
 
     def test_proxied_request_with_a_local_host_is_remote(self):
         """If a proxy rewrote Host to look local, its headers still give it
@@ -216,7 +238,7 @@ class RemoteRequestTests(RemoteDevicesBase):
         status, _ = call("GET", "/api/projects", {**LOCAL, "tailscale-user-login": "someone@example.com"})
         self.assertEqual(status, 403)
 
-    def test_local_requests_unchanged_while_on(self):
+    def test_local_requests_unchanged_while_open(self):
         self.pair()
         self.assertEqual(call("GET", "/api/projects", LOCAL)[0], 200)
         self.assertEqual(call("GET", "/api/projects", {})[0], 200)  # programs without a Host
@@ -247,7 +269,6 @@ class RemoteRequestTests(RemoteDevicesBase):
 
 class PairingTests(RemoteDevicesBase):
     def test_config_validation(self):
-        self.switch(True)
         for good in (TS, f"https://{TS}/", TS.upper() + ".", f"{TS}:443"):
             status, body = call("PUT", "/api/remote/config", LOCAL, body={"tailscale_name": good})
             self.assertEqual((status, body), (200, {"tailscale_name": TS}), good)
@@ -256,7 +277,6 @@ class PairingTests(RemoteDevicesBase):
             self.assertEqual(status, 400, bad)
 
     def test_create_list_revoke(self):
-        self.switch(True)
         self.assertEqual(call("POST", "/api/remote/devices", LOCAL, body={"name": "Pixel"})[0], 400)  # no name yet
         call("PUT", "/api/remote/config", LOCAL, body={"tailscale_name": TS})
         self.assertEqual(call("POST", "/api/remote/devices", LOCAL, body={"name": "  "})[0], 400)

@@ -3,8 +3,8 @@
   "mapTitle": "Learn Agenda",
   "mapIntro": "Short hands-on chapters on your own board. They only touch the todos you add along the way, and those are yours to keep.",
   "offerTitle": "New to Agenda on iPhone?",
-  "offerBody": "A hands-on tour of your own board, in seven short chapters.",
-  "finale": "That's the iPhone app: the board, todos and their menu, details, search, projects and settings. Replay any chapter from Settings › Learn Agenda.",
+  "offerBody": "A hands-on tour of your own board, in short chapters.",
+  "finale": "That's the iPhone app: the board, todos and their menu, details, search, projects, meetings and settings. Replay any chapter from Settings › Learn Agenda.",
   "chapters": [
     {
       "id": "board",
@@ -332,6 +332,74 @@
       ]
     },
     {
+      "id": "meetings",
+      "title": "Meetings",
+      "summary": "Record a meeting, mark it sensitive, or record it together with the room.",
+      "wrapUp": "Record on your own or with the room; mark a meeting Sensitive and your Mac keeps its review on your board. Audio stays on each iPhone.",
+      "needsMac": true,
+      "steps": [
+        {
+          "id": "more",
+          "anchor": "header.more",
+          "skipIfVisible": "header.meetings",
+          "title": "Meetings",
+          "body": "Meetings is where you record, on your own or with people in the room.",
+          "doThis": "Tap ⋯",
+          "completeOn": "headerExpanded"
+        },
+        {
+          "id": "open",
+          "anchor": "header.meetings",
+          "title": "Meetings",
+          "body": "Your recordings, the details you give each one, and meetings shared with people in the room.",
+          "doThis": "Tap the microphone",
+          "completeOn": "meetingsOpened"
+        },
+        {
+          "id": "mark",
+          "anchor": "meetings.sensitive",
+          "title": "Mark it sensitive",
+          "body": "Turn on Sensitive before you record, or later from the meeting itself or its details while recording. Turn it off again the same way.",
+          "doThis": "Turn on Sensitive",
+          "completeOn": "meetingMarkedSensitive"
+        },
+        {
+          "id": "on-mac",
+          "placement": "bottom",
+          "title": "On your Mac",
+          "body": "The mark goes to your Mac with the transcript. An agent reviewing the meeting there is told to keep the review on your own board: no summary page, no sharing. It's an instruction, not a lock, and the agent's AI still reads the transcript."
+        },
+        {
+          "id": "host",
+          "anchor": "meetings.record",
+          "placement": "below",
+          "title": "Hosting",
+          "body": "Tap Record, then Invite people in the room. Each person scans your code, and you let them in one at a time: Share the whole meeting, or Only from now. You can remove anyone later."
+        },
+        {
+          "id": "join",
+          "anchor": "meetings.join",
+          "placement": "below",
+          "title": "Joining",
+          "body": "When someone else hosts, tap Join someone’s meeting and scan their code. Read what's shared, then agree. They check your code before letting you in."
+        },
+        {
+          "id": "shared-after",
+          "placement": "bottom",
+          "title": "After a shared meeting",
+          "body": "When you each stop, every transcript goes to everyone: words and timings, never audio. Each arrives beside yours as “Blake’s recording”, and your Mac combines them. You need a voice sample (Meetings › Settings) so your words carry your name."
+        },
+        {
+          "id": "close",
+          "anchor": "meetings.done",
+          "title": "Close Meetings",
+          "body": "Back to the board.",
+          "doThis": "Tap Done",
+          "completeOn": "meetingsClosed"
+        }
+      ]
+    },
+    {
       "id": "settings",
       "title": "Settings and sync",
       "summary": "Your Mac's settings, this phone's, and how syncing works.",
@@ -390,108 +458,6 @@
           "body": "Changes from your Mac arrive on their own. To look for them right away, pull the board down.",
           "doThis": "Pull down on the board",
           "completeOn": "boardRefreshed"
-        }
-      ]
-    },
-    {
-      "id": "shared-meetings",
-      "labs": "agenda.labs.sharedMeetings",
-      "title": "Shared meetings",
-      "summary": "Record one meeting on several iPhones in the room (Labs).",
-      "wrapUp": "One code, everyone you let in, and everyone's transcript for everyone. Audio stays on each iPhone.",
-      "steps": [
-        {
-          "id": "more",
-          "anchor": "header.more",
-          "skipIfVisible": "header.meetings",
-          "title": "Meetings",
-          "body": "Shared meetings start where you record.",
-          "doThis": "Tap ⋯",
-          "completeOn": "headerExpanded"
-        },
-        {
-          "id": "open",
-          "anchor": "header.meetings",
-          "title": "Meetings",
-          "body": "Your recordings, and shared meetings with people in the room.",
-          "doThis": "Tap the microphone",
-          "completeOn": "meetingsOpened"
-        },
-        {
-          "id": "host",
-          "anchor": "meetings.record",
-          "placement": "below",
-          "title": "Hosting",
-          "body": "Tap Record, then Invite people in the room. Each person scans your code, and you let them in one at a time: Share the whole meeting, or Only from now. You can remove anyone later."
-        },
-        {
-          "id": "join",
-          "anchor": "meetings.join",
-          "placement": "below",
-          "title": "Joining",
-          "body": "When someone else hosts, tap Join someone’s meeting and scan their code. Read what's shared, then agree. They check your code before letting you in."
-        },
-        {
-          "id": "after",
-          "placement": "bottom",
-          "title": "Afterwards",
-          "body": "When you each stop, every transcript goes to everyone: words and timings, never audio. Each arrives beside yours as “Blake’s recording”, and your Mac combines them. You need a voice sample (Meetings › Settings) so your words carry your name."
-        },
-        {
-          "id": "close",
-          "anchor": "meetings.done",
-          "title": "Close Meetings",
-          "body": "Back to the board.",
-          "doThis": "Tap Done",
-          "completeOn": "meetingsClosed"
-        }
-      ]
-    },
-    {
-      "id": "sensitive-meetings",
-      "labs": "agenda.labs.sensitiveMeetings",
-      "title": "Sensitive meetings",
-      "summary": "Mark a meeting sensitive so its review stays on your board (Labs).",
-      "wrapUp": "One switch per meeting: marked here, it's marked on your Mac too.",
-      "steps": [
-        {
-          "id": "more",
-          "anchor": "header.more",
-          "skipIfVisible": "header.meetings",
-          "title": "Meetings",
-          "body": "Sensitive meetings are marked where you record.",
-          "doThis": "Tap ⋯",
-          "completeOn": "headerExpanded"
-        },
-        {
-          "id": "open",
-          "anchor": "header.meetings",
-          "title": "Meetings",
-          "body": "Your recordings, and the details you give each one.",
-          "doThis": "Tap the microphone",
-          "completeOn": "meetingsOpened"
-        },
-        {
-          "id": "mark",
-          "anchor": "meetings.sensitive",
-          "title": "Mark it sensitive",
-          "body": "Turn on Sensitive before you record, or later from the meeting itself or its details while recording. Turn it off again the same way.",
-          "doThis": "Turn on Sensitive",
-          "completeOn": "meetingMarkedSensitive"
-        },
-        {
-          "id": "after",
-          "placement": "bottom",
-          "title": "On your Mac",
-          "body": "The mark goes to your Mac with the transcript. An agent reviewing the meeting there is told to keep the review on your own board: no summary page, no sharing. It's an instruction, not a lock, and the agent's AI still reads the transcript."
-        },
-        {
-          "id": "close",
-          "anchor": "meetings.done",
-          "title": "Close Meetings",
-          "body": "Back to the board.",
-          "doThis": "Tap Done",
-          "completeOn": "meetingsClosed"
         }
       ]
     },

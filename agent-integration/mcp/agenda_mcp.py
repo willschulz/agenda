@@ -81,11 +81,6 @@ Agenda is the user's local project tracker. Workflow:
   Settings > Appearance).
 """
 
-STYLE_OFF = (
-    "Custom style is switched off on this board, so nothing shows yet. Ask the user to "
-    "turn on Settings > Labs > Custom style (a style you save now appears as soon as it's on)."
-)
-
 STYLE_GUIDE = """\
 How to change how Agenda looks:
 1. Work from the current css below: keep the user's existing rules and change
@@ -266,7 +261,7 @@ non-standard phrase that has no good plain substitute.
    anything else, to attendees on the user's behalf.
 """
 
-# A meeting the user marked sensitive (Labs switch sensitive_meetings):
+# A meeting the user marked sensitive (docs/sensitive_meetings.md):
 # the review stays on their own board. Replaces step 7 above and is put in
 # front of the steps, so it is read first.
 SENSITIVE_REVIEW_RULES = """This meeting is marked SENSITIVE. Keep the whole review on the user's own
@@ -871,7 +866,7 @@ class Agenda:
             if m.get(key):
                 out[key] = m[key]
         if m.get("sensitive"):
-            # Only present while the Labs switch is on and the user marked it.
+            # Only present when the user marked it.
             out["sensitive"] = (
                 "marked sensitive by the user: keep everything from this meeting on their "
                 "own Agenda board; no summary pages, publishing, share links or other tools"
@@ -1046,12 +1041,11 @@ class Agenda:
         self.client.request("PATCH", f"/api/meetings/{meeting_id}", body)
         return f"Review recorded on meeting {meeting_id}" + (" (marked reviewed)." if reviewed else ".")
 
-    # -- custom style (Labs switch custom_style) --------------------------
+    # -- custom style (Settings > Appearance; custom_style.py) -------------
 
     @staticmethod
     def _style_state(st: Dict[str, Any]) -> Dict[str, Any]:
         out: Dict[str, Any] = {
-            "enabled": bool(st.get("enabled")),
             "version": st.get("version", 0),
             "css": st.get("css", ""),
         }
@@ -1061,8 +1055,6 @@ class Agenda:
                 "by": "an agent" if st.get("source") == "agent" else "the user, in Settings",
                 "at": st.get("created_at"),
             }
-        if not out["enabled"]:
-            out["switched_off"] = STYLE_OFF
         return out
 
     def get_style(self) -> Any:
@@ -1519,7 +1511,7 @@ TOOLS: List[Dict[str, Any]] = [
         "name": "get_style",
         "description": (
             "Read the board's custom style before changing how Agenda looks: the current CSS, "
-            "whether the Custom style switch is on, the last change, and the styling API "
+            "the last change, and the styling API "
             "(tokens = CSS custom properties, hooks = stable selectors, the style root every "
             "selector starts with, an example) plus how to write a good change."
         ),

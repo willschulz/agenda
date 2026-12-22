@@ -23,9 +23,16 @@ struct TutorialChapter: Codable, Identifiable, Equatable {
     /// An iPhone Labs switch (its UserDefaults key): the chapter teaches
     /// that feature and appears only while the switch is on.
     var labs: String? = nil
+    /// The chapter needs Agenda for Mac (Meetings does), so Try a sample
+    /// board, which stays on this phone, doesn't offer it.
+    var needsMac: Bool? = nil
     let steps: [TutorialStep]
 
     var isAvailable: Bool { labs.map { UserDefaults.standard.bool(forKey: $0) } ?? true }
+
+    func isAvailable(onSampleBoard: Bool) -> Bool {
+        isAvailable && !(onSampleBoard && needsMac == true)
+    }
 }
 
 struct TutorialStep: Codable, Identifiable, Equatable {

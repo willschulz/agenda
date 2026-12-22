@@ -79,14 +79,14 @@ The server also offers one MCP prompt, `meeting_review` (in Claude Code:
 6. Offer to start sub-agents on the user's action items: first those that
    need no questions, then the rest once the user answers.
 
-With the Labs switch **Sensitive meetings** on, a meeting the user marked
+A meeting the user marked
 sensitive comes with stricter steps: everything stays on the user's board,
 with no summary page, publishing, share links or other tools, and the agent
-says so up front ([sensitive_meetings](../../docs/features/sensitive_meetings.md)).
+says so up front ([sensitive_meetings](../../docs/sensitive_meetings.md)).
 
 ## Changing how Agenda looks
 
-With the Labs switch **Custom style** on, users can ask their agent to
+Users can ask their agent to
 restyle the board ("calmer colours", "smaller titles", "make it look like
 a terminal"). The agent calls `get_style`, which returns the current CSS
 and the styling API: CSS custom properties (tokens) such as `--accent` or
@@ -101,7 +101,7 @@ last 50 versions are kept.
 A style can't load anything from the network: `set_style` removes web
 fonts, `@import`, remote `url()`s and backslash escapes, and lists what it
 removed. A style that hides Settings is paused by pressing Esc three times.
-Details: [custom_style](../../docs/features/custom_style.md).
+Details: [custom_style](../../docs/custom_style.md).
 
 ## Setup
 
