@@ -73,11 +73,29 @@ class WalkthroughTest {
         compose.waitForText("Details…")
     }
     private fun menu(item: String) = text(item).performScrollTo().performClick()
+    /** Save in the details sheet, with the keyboard out of the way (at 1.5× it can cover the button). */
+    private fun save() {
+        Espresso.closeSoftKeyboard()
+        compose.waitForIdle()
+        tag("details-save").performScrollTo().performClick()
+        compose.waitGone(hasTestTag("details-save"), 10_000)
+    }
     private fun sync() = runBlocking { context.container.repository.sync() }
 
     @Test fun everyScreenAndMainAction() {
         val code = HarnessArgs.requirePaired()
         ActivityScenario.launch(MainActivity::class.java).use {
+            try {
+                walk(code)
+            } catch (error: Throwable) {
+                runCatching { shot("FAILED") } // what the screen showed when it stopped
+                throw error
+            }
+        }
+    }
+
+    private fun walk(code: String) {
+        run {
             // ---- Pairing ------------------------------------------------------------------
             compose.waitFor(hasTestTag("pairing-paste"))
             shot("pairing-welcome")
@@ -121,7 +139,7 @@ class WalkthroughTest {
             compose.waitForText("Set")
             shot("deadline-picker")
             text("Set").performClick()
-            tag("details-save").performScrollTo().performClick()
+            save()
             compose.waitFor(hasTestTag("todo-Call the caterer about numbers"))
             mac.eventually("the edit, effort and deadline") {
                 val t = it.todo("Call the caterer about numbers") ?: return@eventually false
@@ -183,24 +201,9 @@ class WalkthroughTest {
             inProject("Ask two people for comments")
             shot("mac-edit-on-phone")
 
-            // ---- Offline: airplane mode and the Mac out of reach, then back ----------------
-            airplane(true)
-            mac.offline(true)
-            longPress("Reply to the venue about dates")
-            menu("Flag")
-            compose.waitFor(hasText("waiting for your Mac", substring = true), 30_000)
-            compose.onNodeWithTag("project").performScrollToNode(hasTestTag("sync-banner"))
-            shot("offline-waiting")
-            assertTrue(mac.todo("Reply to the venue about dates")!!.optBoolean("flagged").not())
-            mac.offline(false)
-            airplane(false)
-            mac.eventually("the change made offline, replayed", 45_000) {
-                it.todo("Reply to the venue about dates")?.optBoolean("flagged") == true
-            }
-            compose.waitGone(hasTestTag("sync-banner"), 20_000)
-            shot("back-online")
-
             // ---- A conflict: the Mac and the phone edit the same text --------------------
+            // (Before the offline step: the network coming back sets off refreshes that could
+            // pick up the Mac's edit first.)
             // The phone opens the todo and types; meanwhile the Mac changes it; then the
             // phone saves an edit based on the old text. (Mac edit last, just before Save,
             // so the phone's own refresh can't pick it up first.)
@@ -211,8 +214,9 @@ class WalkthroughTest {
             compose.waitFor(hasTestTag("details-text"))
             tag("details-text").performTextReplacement("Wait for the form from Alex")
             mac.edit("Wait for the signed form", JSONObject().put("text", "Wait for the countersigned form"))
-            tag("details-save").performScrollTo().performClick()
-            compose.waitFor(hasText("changed on your Mac first", substring = true), 20_000)
+            save()
+            // The issue row sits at the top of the list, maybe scrolled out of view (and out of the tree).
+            compose.waitUntil(20_000) { context.container.repository.board.value.issues.isNotEmpty() }
             compose.onNodeWithTag("project").performScrollToNode(hasText("changed on your Mac first", substring = true))
             shot("conflict")
             compose.onNode(hasText("changed on your Mac first", substring = true)).performClick()
@@ -222,6 +226,27 @@ class WalkthroughTest {
             mac.eventually("the phone's version, retried") { it.todo("Wait for the form from Alex") != null }
             compose.waitGone(hasText("changed on your Mac first", substring = true), 20_000)
             shot("conflict-resolved")
+
+            // ---- Offline: airplane mode and the Mac out of reach, then back ----------------
+            airplane(true)
+            mac.offline(true)
+            longPress("Reply to the venue about dates")
+            menu("Flag")
+            compose.waitUntil(30_000) {
+                context.container.repository.status.value.let { it.pendingCount == 1 && it.connection == com.willschulz.agenda.data.Connection.UNREACHABLE }
+            }
+            compose.onNodeWithTag("project").performScrollToNode(hasTestTag("sync-banner"))
+            shot("offline-waiting")
+            assertTrue(mac.todo("Reply to the venue about dates")!!.optBoolean("flagged").not())
+            mac.offline(false)
+            airplane(false)
+            mac.eventually("the change made offline, replayed", 45_000) {
+                it.todo("Reply to the venue about dates")?.optBoolean("flagged") == true
+            }
+            compose.waitUntil(20_000) { context.container.repository.status.value.pendingCount == 0 }
+            compose.onNodeWithTag("project").performScrollToNode(hasTestTag("todo-Reply to the venue about dates"))
+            compose.waitGone(hasTestTag("sync-banner"), 20_000)
+            shot("back-online")
 
             // ---- Search -------------------------------------------------------------------
             compose.onNode(hasContentDescription("Back")).performClick()
