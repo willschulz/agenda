@@ -75,7 +75,8 @@ class WalkthroughTest {
     private fun menu(item: String) = text(item).performScrollTo().performClick()
     /** Save in the details sheet, with the keyboard out of the way (at 1.5× it can cover the button). */
     private fun save() {
-        Espresso.closeSoftKeyboard()
+        // Espresso gives up when the sheet's window, not the activity's, has focus; that's fine.
+        runCatching { Espresso.closeSoftKeyboard() }
         compose.waitForIdle()
         tag("details-save").performScrollTo().performClick()
         compose.waitGone(hasTestTag("details-save"), 10_000)

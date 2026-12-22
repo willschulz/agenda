@@ -198,6 +198,8 @@ harness_install() {
 # harness_instrument <test class> <variant> — prints the runner's output, fails if a test did.
 harness_instrument() {
     local klass="$1" variant="$2" out
+    # adb sometimes reports the emulator offline for a moment; wait it out.
+    timeout 60 "$ADB_BIN" -s "$SERIAL" wait-for-device 2>/dev/null || adb_ wait-for-device
     adb_ shell pm clear "$APP_ID" >/dev/null
     out="$(adb_ shell am instrument -w -r -e class "$klass" -e pairingCode "$PAIRING_CODE" \
         -e macApi "http://127.0.0.1:$DEV_PORT" -e standin "http://127.0.0.1:$PROXY_PORT" \

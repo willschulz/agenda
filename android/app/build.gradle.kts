@@ -72,6 +72,8 @@ android {
             matchingFallbacks += listOf("release")
             // The instrumented tests reach into the app (its container, repository).
             proguardFiles("proguard-harness.pro")
+            // The test APK is shrunk too; its libraries refer to classes it never loads.
+            testProguardFiles("proguard-harness-test.pro")
         }
     }
 

@@ -63,7 +63,11 @@ harness_appearance light 1.0
 # A contact sheet: one row per step, one column per look.
 "$(harness_python)" -I - "$OUT" "$LOOKS" <<'PY'
 import html, pathlib, sys
-out, looks = pathlib.Path(sys.argv[1]), sys.argv[2].split(",")
+out, ran = pathlib.Path(sys.argv[1]), sys.argv[2].split(",")
+# Every look in the folder, this run's and earlier ones, in the usual order.
+order = ["light-1.0x", "dark-1.0x", "light-1.5x", "dark-1.5x"]
+present = {p.name for p in out.iterdir() if p.is_dir() and any(p.glob("*.png"))} | set(ran)
+looks = [l for l in order if l in present] + sorted(present - set(order))
 steps = sorted({p.name for look in looks for p in (out / look).glob("*.png")})
 rows = []
 for step in steps:
