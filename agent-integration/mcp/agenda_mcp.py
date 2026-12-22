@@ -542,7 +542,8 @@ class Agenda:
         while node.get("parent_id") is not None and node["parent_id"] in by_id:
             node = by_id[node["parent_id"]]
             ancestors.insert(0, {"id": node["id"], "title": node["text"]})
-        notes = self._todo_notes([todo_id]).get(todo_id, [])
+        fresh = (self.client.get("/api/todo-notes", ids=str(todo_id)) or {}).get("todos", {}).get(str(todo_id), {})
+        notes = fresh.get("notes", [])
         children = [
             _brief(t) for t in project.get("todos", [])
             if t.get("parent_id") == todo_id and not t.get("completed")
@@ -550,6 +551,8 @@ class Agenda:
         detail = _brief(todo)
         if todo.get("brief"):
             detail["brief"] = todo["brief"]
+        if fresh.get("links"):  # pages other tools attached (docs/links_from_tools.md)
+            detail["links"] = [{"title": l["title"], "url": l["url"]} for l in fresh["links"]]
         detail.update({
             "paths": todo.get("paths", []),
             "notes": _notes(notes, notes_limit),

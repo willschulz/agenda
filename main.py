@@ -55,6 +55,7 @@ import remote_meetings
 import suggest
 import sync_recovery
 import sync_tombstones
+import todo_links
 import todo_structure
 import usage_collect
 import usage_ledger
@@ -1298,7 +1299,40 @@ async def list_todo_notes(ids: str = Query(default="")):
         if not wanted and not notes:
             continue
         result[str(r["id"])] = {"rev": _notes_rev(notes), "notes": notes}
+    # Pages other tools attached (todo_links.py). The key is there only for a
+    # todo that has some, so without such a tool this answer never changes.
+    for todo_id, links in todo_links.for_todos(conn, wanted).items():
+        if str(todo_id) in result:
+            result[str(todo_id)]["links"] = links
     return {"todos": result}
+
+
+class TodoLinkItem(BaseModel):
+    todo: int
+    url: str = Field(max_length=todo_links.MAX_URL)
+    title: str
+
+
+class TodoLinksUpdate(BaseModel):
+    links: list[TodoLinkItem] = Field(max_length=todo_links.MAX_LINKS)
+
+
+@app.get("/api/todo-links")
+async def list_todo_link_sources():
+    """The tools that attached links to todos, and how many each has."""
+    return {"sources": todo_links.sources(db.get_conn())}
+
+
+@app.put("/api/todo-links/{source}")
+async def put_todo_links(source: str, body: TodoLinksUpdate):
+    """Replace one tool's whole list of links to todos (docs/links_from_tools.md).
+    Todos themselves aren't changed, so nothing reloads or syncs: a todo's
+    window asks for its links when it opens."""
+    try:
+        with db.transaction() as txn:
+            return todo_links.replace(txn, source, [link.model_dump() for link in body.links])
+    except todo_links.LinkError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/sync/snapshot")

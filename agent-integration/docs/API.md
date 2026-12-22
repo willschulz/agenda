@@ -73,6 +73,15 @@ Todo placement fields:
   to a document or folder, and images show as links. Set it on
   `POST /api/todos` or `PATCH /api/todos/<id>`; `PATCH` with `""` removes it.
 
+A tool on this Mac can attach the pages it keeps to todos, without touching
+the todos: `PUT /api/todo-links/<source>` with
+`{"links": [{"todo": 12, "url": "https://example.com/report", "title": "June report"}]}`
+replaces that tool's whole list (an empty list removes it; one bad link
+refuses the list with 400). They show as buttons atop the todo's dialog, after
+the brief's own, and `GET /api/todo-notes?ids=12` returns them as `links`.
+`GET /api/todo-links` lists the sources. For one link on one todo, use the
+`brief` instead.
+
 Rows are user-defined. A project's `category` is a row `key` from
 `GET /api/rows` (or the `rows` list in `GET /api/projects`). Show users the
 row's `label`, never the key. Agents shouldn't rename, add, or delete rows;

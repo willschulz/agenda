@@ -400,6 +400,14 @@ class AgendaMcpTests(unittest.TestCase):
         self.assertEqual(ctx["project"]["northstars"], ["Goal"])
         self.assertEqual(ctx["project"]["recent_notes"][0]["text"], "Project note")
 
+    def test_get_todo_lists_links_from_tools(self):
+        todo = self.make("Read it")
+        self.assertNotIn("links", self.ok("get_todo", todo_id=todo)["todo"])
+        asyncio.run(main.put_todo_links("reports", main.TodoLinksUpdate(
+            links=[{"todo": todo, "url": "https://example.com/r", "title": "Report"}])))
+        self.assertEqual(self.ok("get_todo", todo_id=todo)["todo"]["links"],
+                         [{"title": "Report", "url": "https://example.com/r"}])
+
     def test_get_project_outline_hides_later_and_completed(self):
         keep = self.make("Keep")
         self.make("Sub", parent_id=keep)

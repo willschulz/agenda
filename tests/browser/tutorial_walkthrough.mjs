@@ -433,6 +433,7 @@ const ACT = {
     await hover(t);
     await click(`${t} .todo-context-btn`);
   },
+  'context.todo-links': () => tut('next'),  // only with such a tool; tests/browser/links_from_tools.mjs shows it
   'context.close-todo': () => click('#f-cancel'),
 
   'find.type-to-search': async () => { const [w, h] = await evaluate('[innerWidth, innerHeight]'); await clickAt(w - 40, h - 40); await typeKeys('sam'); },

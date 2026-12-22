@@ -2349,6 +2349,7 @@
     border-radius: var(--radius-sm);
     background: var(--accent-soft);
     padding: 10px 12px;
+    min-width: 0;
   }
   .todo-brief[hidden], .todo-brief-add[hidden] { display: none !important; }
   .todo-brief-head {
@@ -2359,6 +2360,11 @@
     margin-bottom: 4px;
   }
   .todo-brief-head label { margin: 0; }
+  .todo-brief-links { min-width: 0; }
+  .todo-brief-links .md-buttons { align-items: center; }
+  .todo-brief-links .md-buttons li { min-width: 0; max-width: 100%; }
+  .todo-brief-links a.md-button { display: block; max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .todo-brief-links[hidden], .todo-brief-toggle[hidden] { display: none; }
   .todo-brief-toggle, .todo-brief-add {
     background: none;
     border: none;
@@ -3945,6 +3951,7 @@
           <button type="button" id="f-brief-toggle" class="todo-brief-toggle">Edit</button>
         </div>
         <div id="f-brief-view" class="todo-brief-body md-safe" aria-labelledby="f-brief-label"></div>
+        <div id="f-brief-links" class="todo-brief-body todo-brief-links md-safe" hidden></div>
         <div id="f-brief-editor" class="todo-brief-body" hidden>
           <textarea id="f-brief-input" maxlength="4000" aria-labelledby="f-brief-label" placeholder="What to open and what to decide. Put each link on its own list line to show it as a button:&#10;- [Open the draft](https://example.com/draft)"></textarea>
         </div>
@@ -8748,9 +8755,53 @@ const fBriefAdd = document.getElementById('f-brief-add');
 // agent's update while the dialog is open isn't overwritten.
 let _briefOriginal = '';
 
+// Pages other tools attached to the todo (docs/links_from_tools.md), as the
+// same buttons a brief's links are. One the brief already links to isn't
+// repeated. Almost always none, and then the dialog is as it was.
+const TODO_LINKS_SHOWN = 3;
+let _todoLinks = [], _todoLinksAll = false;
+
+function _linkKey(href) {
+  try {
+    const u = new URL(href);
+    let hash = u.hash;
+    try { hash = decodeURIComponent(hash); } catch { /* compare it as written */ }
+    return u.origin + u.pathname + u.search + hash;
+  } catch { return String(href); }
+}
+
+function _renderTodoLinks(brief) {
+  const box = document.getElementById('f-brief-links');
+  let links = _todoLinks.filter(l => safeMarkdownHref(l.url));
+  if (links.length) {
+    const drawn = document.createElement('div');
+    renderSafeMarkdown(drawn, brief);
+    const inBrief = new Set([...drawn.querySelectorAll('a')].map(a => _linkKey(a.href)));
+    const seen = new Set();
+    links = links.filter(l => { const k = _linkKey(l.url); return !inBrief.has(k) && !seen.has(k) && seen.add(k); });
+  }
+  // A lone hidden page is shown instead of a "1 more".
+  const shown = _todoLinksAll || links.length <= TODO_LINKS_SHOWN + 1 ? links : links.slice(0, TODO_LINKS_SHOWN);
+  const items = shown.map(l => {
+    const app = linkAppName(l.url);
+    return el('li', {}, [el('a', { class: 'md-button', href: safeMarkdownHref(l.url), target: '_blank',
+      rel: 'noopener noreferrer', title: app ? `${l.title}\nOpens in ${app}` : l.title }, [l.title])]);
+  });
+  if (shown.length < links.length) {
+    items.push(el('li', {}, [el('button', { type: 'button', class: 'todo-brief-toggle', id: 'f-brief-links-more',
+      onclick: () => { _todoLinksAll = true; _renderTodoLinks(brief); } }, [`${links.length - shown.length} more`])]));
+  }
+  box.replaceChildren(...(items.length ? [el('ul', { class: 'md-buttons' }, items)] : []));
+  box.hidden = !items.length;
+  return items.length > 0;
+}
+
 function _showBrief(text, editing) {
   const has = !!text.trim();
-  fBrief.hidden = !has && !editing;
+  const linked = _renderTodoLinks(text);
+  fBrief.hidden = !has && !editing && !linked;
+  document.getElementById('f-brief-label').textContent = has || editing || !linked ? 'Brief' : 'Links';
+  fBriefToggle.hidden = !has && !editing;
   fBriefAdd.hidden = has || editing;
   fBriefEditor.hidden = !editing;
   fBriefView.hidden = editing;
@@ -8758,7 +8809,9 @@ function _showBrief(text, editing) {
   if (!editing) renderSafeMarkdown(fBriefView, text, { buttons: true });
 }
 
-function loadBrief(text) {
+function loadBrief(text, links = []) {
+  _todoLinks = links;
+  _todoLinksAll = false;
   _briefOriginal = text || '';
   fBriefInput.value = _briefOriginal;
   _showBrief(_briefOriginal, false);
@@ -8840,7 +8893,7 @@ async function openTodoContextModal(todo) {
   fTodoDay.value = todo.scheduled_date || '';
   fTodoDay.closest('.calendar-only').hidden = !agendaFeature('calendar');
   fTodoOwner.value = todo.owner || '';
-  loadBrief(todo.brief || '');
+  loadBrief(todo.brief || '', notes.links);
   {
     // Suggest names already used in this project, most recent first.
     const ownerProject = findProjectByTodo(todo.id);
@@ -10283,7 +10336,10 @@ async function fetchTodoNotesFresh(todoId) {
   const payload = await api('GET', `/api/todo-notes?ids=${Number(todoId)}`);
   _storeTodoNotes(payload);
   const entry = payload && payload.todos && payload.todos[String(todoId)];
-  return entry && Array.isArray(entry.notes) ? entry.notes : [];
+  // A copy, so the links other tools attached can ride along with it.
+  const notes = entry && Array.isArray(entry.notes) ? [...entry.notes] : [];
+  notes.links = (entry && entry.links) || [];
+  return notes;
 }
 
 async function reload() {

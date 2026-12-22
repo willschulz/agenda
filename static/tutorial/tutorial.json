@@ -433,6 +433,14 @@
           "padding": 2
         },
         {
+          "id": "todo-links",
+          "anchor": "#f-brief",
+          "title": "Pages about this todo",
+          "body": "A tool on your Mac attached these pages to the todo. Click one to open it.",
+          "when": "!!$('#f-brief-links a')",
+          "padding": 3
+        },
+        {
           "id": "close-todo",
           "anchor": "#f-cancel",
           "title": "A todo's own history",

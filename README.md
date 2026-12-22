@@ -107,6 +107,9 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
 - **Links in their own app**: links in briefs and notes open in your browser;
   **Settings → This Mac → Open links in** sends one site's links to its Mac app
   instead ([docs/link_apps.md](docs/link_apps.md)).
+- **Links from other tools**: a tool on this Mac can attach the pages it keeps
+  to your todos, and they show as buttons in the todo's window
+  ([docs/links_from_tools.md](docs/links_from_tools.md)).
 
 ## Getting started (development)
 
