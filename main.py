@@ -38,6 +38,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 import agent_start
+import android_feedback
 import board_order
 import claude_statusline_setup
 import custom_style
@@ -2764,6 +2765,69 @@ async def remote_revoke_device(device_id: int):
     if not remote_devices.revoke_device(db.get_conn(), device_id):
         raise HTTPException(status_code=404, detail="No such paired device")
     return {"ok": True, "devices": remote_devices.list_devices(db.get_conn())}
+
+
+# Feedback from a paired Android phone (android_feedback.py). Only the POST is
+# on REMOTE_ROUTES; reading it back is for programs on this Mac.
+
+def _feedback_root():
+    return android_feedback.feedback_dir(db.DB_PATH)
+
+
+@app.post("/api/remote/feedback")
+async def remote_feedback(request: Request):
+    """A tester's note and screenshot from a paired phone, saved beside the
+    board. Capped at android_feedback.MAX_BODY_BYTES, refused unread past it."""
+    device = request.scope.get("agenda_remote_device")
+    if not device:
+        raise HTTPException(status_code=403, detail="Only a paired device sends feedback.")
+    cap = android_feedback.MAX_BODY_BYTES
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > cap:
+        raise HTTPException(status_code=413, detail="That feedback is too large for this Mac.")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > cap:
+            raise HTTPException(status_code=413, detail="That feedback is too large for this Mac.")
+    try:
+        payload = json.loads(bytes(body) or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Feedback must be JSON.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Feedback must be a JSON object.")
+    try:
+        result = await asyncio.to_thread(android_feedback.save, payload, device, _feedback_root())
+    except android_feedback.FeedbackError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    log.info("feedback received from a paired device: %s", result["id"])
+    return result
+
+
+@app.get("/api/feedback")
+async def feedback_list():
+    """Feedback from paired phones, newest first (local only)."""
+    return {"folder": str(_feedback_root()), "items": android_feedback.list_items(_feedback_root())}
+
+
+@app.get("/api/feedback/{item_id}")
+async def feedback_item(item_id: str):
+    item = android_feedback.get_item(item_id, _feedback_root())
+    if item is None:
+        raise HTTPException(status_code=404, detail="No such feedback")
+    return item
+
+
+@app.get("/api/feedback/{item_id}/screenshot")
+async def feedback_screenshot(item_id: str):
+    item = android_feedback.get_item(item_id, _feedback_root())
+    if item is None or not item.get("screenshot_path"):
+        raise HTTPException(status_code=404, detail="No screenshot")
+    media = "image/png" if item["screenshot_path"].endswith(".png") else "image/jpeg"
+    return FileResponse(item["screenshot_path"], media_type=media)
 
 
 # ---------------------------------------------------------------------------

@@ -60,6 +60,8 @@ REMOTE_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/sync/mutations"),
     ("GET", "/api/sync/results"),
     ("GET", "/api/sync/conflicts"),
+    # A tester's note and screenshot (android_feedback.py), size-capped.
+    ("POST", "/api/remote/feedback"),
 })
 
 LOOPBACK_PEERS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}

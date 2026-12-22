@@ -16,6 +16,16 @@ the dev server itself.
 With --setup (the default) it first turns the switch on in that dev server,
 sets a made-up Tailscale name, adds a device called "Emulator", and writes the
 device's pairing code (pointed at http://127.0.0.1:<port>) to --code-file.
+--like-tailscale adds every header real `tailscale serve` sends
+(X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto and the
+Tailscale-User-* identity headers); a past bug (#195) hid behind those.
+
+For tests, two paths on the stand-in itself are never passed on:
+`POST /__standin/offline` makes it drop every connection without an answer
+(the phone sees an unreachable Mac, as when it's asleep), and
+`POST /__standin/online` undoes it. `adb reverse` carries loopback traffic
+over USB, so airplane mode alone doesn't cut the emulator off from it.
+
 Standard library only. Refuses the installed Agenda's ports (8552, 8562).
 """
 from __future__ import annotations
@@ -52,7 +62,11 @@ def setup(upstream: str, name: str, device: str, emulator_url: str, mac: str) ->
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def make_handler(upstream: str, host: str, mac: str, forwarded_for: bool):
+class State:
+    offline = False
+
+
+def make_handler(upstream: str, host: str, mac: str, forwarded_for: bool, like_tailscale: bool = False):
     target = urllib.parse.urlsplit(upstream)
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -61,17 +75,45 @@ def make_handler(upstream: str, host: str, mac: str, forwarded_for: bool):
         def log_message(self, fmt, *args):  # never log headers (the token)
             sys.stderr.write("serve %s %s\n" % (self.command, self.path))
 
+        def _control(self) -> bool:
+            if not self.path.startswith("/__standin/"):
+                return False
+            if self.command == "POST" and self.path in ("/__standin/offline", "/__standin/online"):
+                State.offline = self.path.endswith("offline")
+                sys.stderr.write("serve now %s\n" % ("offline" if State.offline else "online"))
+            data = json.dumps({"offline": State.offline}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return True
+
         def _forward(self):
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else None
+            if self._control():
+                return
+            if State.offline:
+                # No answer at all: the connection just closes, like a Mac that's away.
+                self.close_connection = True
+                try:
+                    self.connection.shutdown(2)
+                except OSError:
+                    pass
+                return
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_HEADERS}
             headers["Host"] = host  # what tailscale serve keeps
             headers["Tailscale-User-Login"] = "tester@example.com"
-            if forwarded_for:
-                # Real tailscale serve may send this too. uvicorn trusts it from
-                # loopback and replaces the peer address with it, so the Mac then
-                # refuses the request as not loopback: see android/README.md.
+            if forwarded_for or like_tailscale:
+                # Real tailscale serve sends this. Agenda's launchers pass
+                # --no-proxy-headers so uvicorn keeps the loopback peer (#195).
                 headers["X-Forwarded-For"] = "203.0.113.7"  # a documentation address
+            if like_tailscale:
+                headers["X-Forwarded-Host"] = host
+                headers["X-Forwarded-Proto"] = "https"
+                headers["Tailscale-User-Name"] = "Tester"
+                headers["Tailscale-Headers-Info"] = "https://tailscale.com/s/serve-headers"
             connection = http.client.HTTPConnection(target.hostname, target.port, timeout=30)
             try:
                 connection.request(self.command, self.path, body=body, headers=headers)
@@ -108,7 +150,9 @@ def main() -> int:
     parser.add_argument("--device", default="Emulator")
     parser.add_argument("--mac", default="Example Mac", help="the Mac name the app is shown")
     parser.add_argument("--forwarded-for", action="store_true",
-                        help="also send X-Forwarded-For, as tailscale serve may")
+                        help="also send X-Forwarded-For, as tailscale serve does")
+    parser.add_argument("--like-tailscale", action="store_true",
+                        help="send every header tailscale serve adds (forwarding and identity)")
     parser.add_argument("--no-setup", action="store_true", help="only proxy; pair a device yourself")
     parser.add_argument("--code-file", help="write the pairing code here instead of printing it")
     args = parser.parse_args()
@@ -126,7 +170,7 @@ def main() -> int:
             print(f"pairing code written to {args.code_file}")
         else:
             print(code)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(upstream, args.name, args.mac, args.forwarded_for))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(upstream, args.name, args.mac, args.forwarded_for, args.like_tailscale))
     print(f"standing in for tailscale serve: http://127.0.0.1:{args.port} → {upstream} as Host {args.name}", flush=True)
     server.serve_forever()
     return 0

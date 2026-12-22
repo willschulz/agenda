@@ -6,6 +6,8 @@ import com.willschulz.agenda.data.BoardRepository
 import com.willschulz.agenda.data.MacBoardRepository
 import com.willschulz.agenda.data.room.AgendaDatabase
 import com.willschulz.agenda.data.room.RoomBoardStore
+import com.willschulz.agenda.feedback.FeedbackOutbox
+import com.willschulz.agenda.feedback.HttpFeedbackSender
 import com.willschulz.agenda.pairing.KeystorePairingStore
 import com.willschulz.agenda.pairing.Pairing
 import com.willschulz.agenda.pairing.PairingCode
@@ -50,6 +52,12 @@ class AppContainer(
         scope = scope,
     )
 
+    /** Tester feedback waiting for the paired Mac (Settings › Send feedback). */
+    val feedback = FeedbackOutbox(
+        dir = java.io.File(context.filesDir, "feedback"),
+        sender = { _pairing.value?.let { HttpFeedbackSender(it.url, it.token) } },
+    )
+
     private val _appearance = MutableStateFlow(
         runCatching { Appearance.valueOf(prefs.getString("appearance", null) ?: "AUTO") }.getOrDefault(Appearance.AUTO),
     )
@@ -81,6 +89,7 @@ class AppContainer(
         _pairing.value = null
         transport = null
         repository.forget()
+        feedback.clear()
     }
 }
 

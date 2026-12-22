@@ -28,6 +28,15 @@ import com.willschulz.agenda.ui.search.SearchScreen
 import com.willschulz.agenda.ui.settings.SettingsScreen
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import com.willschulz.agenda.feedback.FeedbackOfferBar
+import com.willschulz.agenda.feedback.FeedbackScreen
+import com.willschulz.agenda.feedback.FeedbackViewModel
+import com.willschulz.agenda.feedback.captureWindow
+import com.willschulz.agenda.feedback.screenName
 import com.willschulz.agenda.ui.theme.AgendaTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -37,13 +46,37 @@ private const val FOREGROUND_REFRESH_MILLIS = 30_000L
 
 class MainActivity : ComponentActivity() {
     private val vm: AgendaViewModel by viewModels()
+    private val feedback: FeedbackViewModel by viewModels()
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = vm.syncQuietly()
+        override fun onAvailable(network: Network) {
+            vm.syncQuietly()
+            feedback.flush()
+        }
     }
+
+    private fun currentScreenName() = screenName(vm.stack.value.lastOrNull(), vm.board.value)
+
+    /** Android 14+: the tester took a screenshot; offer to send this screen as feedback. */
+    private val screenCaptureCallback: Any? =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            android.app.Activity.ScreenCaptureCallback {
+                if (vm.pairing.value != null && feedback.draft.value == null) {
+                    val name = currentScreenName()
+                    lifecycleScope.launch { feedback.offer(name, captureWindow(this@MainActivity)) }
+                }
+            }
+        } else null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Settings › Send feedback attaches the screen Settings was opened from, captured as it's left.
+        vm.onOpen = { screen ->
+            if (screen == Screen.Settings) {
+                val name = currentScreenName()
+                lifecycleScope.launch { feedback.rememberScreenBeforeSettings(name, captureWindow(this@MainActivity)) }
+            }
+        }
         setContent {
             val appearance by vm.appearance.collectAsState()
             val dark = when (appearance) {
@@ -59,14 +92,38 @@ class MainActivity : ComponentActivity() {
             AgendaTheme(dark = dark) {
                 // A Surface gives every screen the theme's text colour (the
                 // pairing screen has no Scaffold of its own).
-                Surface(color = MaterialTheme.colorScheme.background) { AgendaRoot(vm) }
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    val draft by feedback.draft.collectAsState()
+                    val offer by feedback.offer.collectAsState()
+                    val pairing by vm.pairing.collectAsState()
+                    val mac = pairing?.mac ?: "your Mac"
+                    Box(Modifier.fillMaxSize()) {
+                        val open = draft
+                        if (open != null && pairing != null) {
+                            FeedbackScreen(open, mac, onCancel = feedback::cancel, onSend = { note, shot ->
+                                feedback.send(note, shot) { result ->
+                                    vm.notice(if (result == "sent") "Feedback sent to $mac" else "Feedback saved; it goes to $mac when it can")
+                                }
+                            })
+                        } else {
+                            AgendaRoot(vm, feedback)
+                        }
+                        if (offer != null && open == null) {
+                            FeedbackOfferBar(mac, onSend = feedback::acceptOffer, onDismiss = feedback::dismissOffer,
+                                modifier = Modifier.align(Alignment.BottomCenter))
+                        }
+                    }
+                }
             }
         }
         // Fresh on open, and every so often while on screen (Agenda never syncs in the background).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    if (vm.pairing.value != null) vm.syncQuietly()
+                    if (vm.pairing.value != null) {
+                        vm.syncQuietly()
+                        feedback.flush()
+                    }
                     delay(FOREGROUND_REFRESH_MILLIS)
                 }
             }
@@ -76,16 +133,22 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(networkCallback)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            registerScreenCaptureCallback(mainExecutor, screenCaptureCallback as android.app.Activity.ScreenCaptureCallback)
+        }
     }
 
     override fun onStop() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            runCatching { unregisterScreenCaptureCallback(screenCaptureCallback as android.app.Activity.ScreenCaptureCallback) }
+        }
         runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkCallback) }
         super.onStop()
     }
 }
 
 @Composable
-fun AgendaRoot(vm: AgendaViewModel) {
+fun AgendaRoot(vm: AgendaViewModel, feedback: FeedbackViewModel? = null) {
     val pairing by vm.pairing.collectAsState()
     val stack by vm.stack.collectAsState()
     val snackbar = remember { SnackbarHostState() }
@@ -100,7 +163,7 @@ fun AgendaRoot(vm: AgendaViewModel) {
         Screen.Board -> BoardScreen(vm, snackbar)
         is Screen.Project -> ProjectScreen(vm, screen.projectId, snackbar)
         Screen.Search -> SearchScreen(vm)
-        Screen.Settings -> SettingsScreen(vm)
+        Screen.Settings -> SettingsScreen(vm, feedback)
         Screen.Issues -> IssuesScreen(vm)
     }
 }
