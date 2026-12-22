@@ -1308,9 +1308,9 @@ async def list_todo_notes(ids: str = Query(default="")):
 
 
 class TodoLinkItem(BaseModel):
-    todo: int
+    todo: int = Field(ge=1, le=2**63 - 1)
     url: str = Field(max_length=todo_links.MAX_URL)
-    title: str
+    title: str = Field(max_length=todo_links.MAX_URL)  # stored cut to MAX_TITLE
 
 
 class TodoLinksUpdate(BaseModel):

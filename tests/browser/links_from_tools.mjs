@@ -173,7 +173,7 @@ async function main() {
   const project = (await todos())[0].project_id;
   const add = async (text, brief = '') => (await send('POST', '/api/todos', { project_id: project, text, brief })).id;
   const bare = await add('Pick a printer');
-  const brief = await add('Read the June report', 'Say which figure to keep.\n\n- [Open the report](https://reports.example.com/#/p/2026%2Fjune)');
+  const brief = await add('Read the June report', 'Say which figure to keep.\n\n- [Open the report](https://reports.example.com/#/r/2026%2Fjune)');
 
   cdp = new CDP(await startChrome());
   await cdp.open();
@@ -216,7 +216,7 @@ async function main() {
   check(outside.length === 0, 'and contacts no other site');
 
   console.log('A tool sends its links');
-  const page = (n, title) => ({ url: `https://reports.example.com/#/p/2026%2F${n}`, title });
+  const page = (n, title) => ({ url: `https://reports.example.com/#/r/2026%2F${n}`, title });
   await send('PUT', '/api/todo-links/reports', { links: [
     { todo: brief, ...page('june', 'June report') }, { todo: brief, ...page('may', 'May report, for comparison') },
     { todo: bare, ...page('printers', '<img src=x onerror=alert(1)> Printers compared, with a title that goes on for much longer than the window is wide') },

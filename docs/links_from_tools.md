@@ -28,13 +28,16 @@ do show there.
   "title"}]}` replaces that source's whole list, in display order. Send the
   full list each time; sending the same one again changes nothing. `[]` removes
   it. One bad link refuses the whole list (400) and keeps the old one. At most
-  5,000 links; `http` and `https` only. `GET /api/todo-links` lists sources.
+  5,000 links; `http` and `https` only, with no user name or password in the
+  address. `GET /api/todo-links` lists sources.
 - **Reading:** `GET /api/todo-notes?ids=...`, which a todo's window already
   asks for when it opens, adds `links` to todos that have some. MCP `get_todo`
   returns them too.
 - **Data it stores:** table `todo_links` (additive; not synced; not part of the
   board, search or usage). Links to a number that isn't on the board are kept
-  and unused.
+  and unused; deleting a todo or project leaves its links until the tool's
+  next list (todo numbers are never reused). Completed and Later todos keep
+  theirs.
 - **Invariants:** no request leaves the Mac and none is added to the page.
   Titles are drawn as text. Paired devices can't reach the API.
 - **Files touched:** `todo_links.py`, `main.py`, `db.py`, `static/index.html`,

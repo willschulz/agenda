@@ -44,12 +44,12 @@ class LinksFromToolsTests(unittest.TestCase):
             self.assertEqual(set(entry), {"rev", "notes"})
 
     def test_each_tool_replaces_only_its_own_list(self):
-        self.assertTrue(put("reports", (self.a, "https://example.com/#/p/a%2Fb", "June  report\n"), (self.a, "https://example.com/2", "Two"))["changed"])
+        self.assertTrue(put("reports", (self.a, "https://example.com/#/r/a%2Fb", "June  report\n"), (self.a, "https://example.com/2", "Two"))["changed"])
         put("papers", (self.a, "https://papers.example/9", "Nine"), (self.b, "http://localhost:3000/x", "X"))
         got = notes_of(self.a, self.b)["todos"]
         self.assertEqual([(l["source"], l["title"], l["url"]) for l in got[str(self.a)]["links"]],
                          [("papers", "Nine", "https://papers.example/9"),
-                          ("reports", "June report", "https://example.com/#/p/a%2Fb"), ("reports", "Two", "https://example.com/2")])
+                          ("reports", "June report", "https://example.com/#/r/a%2Fb"), ("reports", "Two", "https://example.com/2")])
         put("reports", (self.a, "https://example.com/2", "Two"))
         self.assertEqual([l["title"] for l in notes_of(self.a)["todos"][str(self.a)]["links"]], ["Nine", "Two"])
         put("reports")
@@ -70,10 +70,14 @@ class LinksFromToolsTests(unittest.TestCase):
         put("reports", (self.a, "https://example.com/1", "One"))
         good = (self.b, "https://example.com/2", "Two")
         for url, title in [("javascript:alert(1)", "x"), ("file:///etc/passwd", "x"), ("agenda://todo/1", "x"), ("https://", "x"),
-                           ("https://exa mple.com", "x"), ("https://[bad", "x"), ("example.com", "x"), ("https://example.com", "  ")]:
+                           ("https://exa mple.com", "x"), ("https://me:secret@example.com/r", "x"), ("https://token@example.com/r", "x"), ("https://[bad", "x"), ("example.com", "x"), ("https://example.com", "  ")]:
             with self.subTest(url=url), self.assertRaises(HTTPException) as caught:
                 put("reports", good, (self.a, url, title))
             self.assertEqual(caught.exception.status_code, 400)
+        for bad in [dict(todo=0, url="https://example.com/3", title="x"), dict(todo=2**63, url="https://example.com/3", title="x"),
+                    dict(todo=self.a, url="https://example.com/3", title="x" * 2001)]:
+            with self.subTest(bad=str(bad)[:60]), self.assertRaises(ValueError):
+                main.TodoLinksUpdate(links=[bad])
         for source in ("", "Reports", "a/b", "-a", "a" * 41, "a\n"):
             with self.subTest(source=source), self.assertRaises(HTTPException):
                 put(source, good)

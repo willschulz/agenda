@@ -48,10 +48,15 @@ def _clean(link: dict[str, Any]) -> tuple[int, str, str]:
     try:
         parts = urlsplit(url)
         ok = parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+        signed_in = parts.username is not None or parts.password is not None
     except ValueError:
-        ok = False
+        ok, signed_in = False, False
     if not ok:
         raise LinkError(f"links must be http or https addresses: {url[:80]!r}")
+    if signed_in:
+        # A name or password in the address would be shown in the tooltip and
+        # kept in the table; refuse it without echoing it back.
+        raise LinkError("a link can't carry a user name or password")
     title = " ".join(str(link["title"]).split())[:MAX_TITLE]
     if not title:
         raise LinkError(f"a link needs a title: {url[:80]!r}")
