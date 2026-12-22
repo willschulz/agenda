@@ -189,6 +189,20 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
   when it means what you need; add a new one only when it means something
   different, and say why in the PR (CONTRIBUTING.md, "Build into what's
   there"). Tell the user, in the plan, what you'll build on.
+- **Ask whether it belongs on the iPhone too.** For every feature or fix,
+  ask: would this have a natural counterpart in the iPhone app (`ios/`)?
+  Usually yes for anything about todos, projects, progress or meetings;
+  usually no for things that only make sense on a Mac (opening Mac apps,
+  styling the web board). If yes, building and testing the iPhone side is
+  part of the job, in the same PR or a second one: its switch goes in the
+  iPhone's own Labs (Meetings › Settings › Labs), it gets an iPhone
+  tutorial chapter, and you run the iPhone tests in a simulator
+  (`docs/IPHONE.md`). If the iPhone side needs new synced data, that sync
+  change is maintainer-only: build the rest and say in the PR exactly
+  what needs to sync. If the user doesn't use an iPhone or can't build the
+  iPhone app, don't build it; say in the PR what the counterpart would be,
+  and the maintainer builds it. If there's no natural counterpart, say why
+  in the PR.
 - With the switch off, the app behaves exactly as before. Test that.
   Turning a feature off hides it and never deletes its data.
 - Fixes are not features: a bug fix, or a change the maintainer decides on
@@ -250,7 +264,9 @@ Details are in CONTRIBUTING.md under "Every feature is a switch".
    only the thing to use should pulse, and the words must match the screen.
    Fix what you see before calling it done. If you can't finish a tutorial,
    say so in the PR: the maintainer's agent writes it before merging.
-4. Run `scripts/check.sh` (the same checks as CI) and fix what fails. Never
+4. **The iPhone side** (see "Ask whether it belongs on the iPhone too"):
+   built and tested in a simulator, or the PR says why not.
+5. Run `scripts/check.sh` (the same checks as CI) and fix what fails. Never
    weaken a test or the privacy gate to get it passing. It includes
    `tests/test_tutorial_sync.py`, which fails when a tutorial step points at
    an element, anchor or request that's gone, or a switch names no tutorial.

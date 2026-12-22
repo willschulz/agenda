@@ -105,6 +105,20 @@ of Agenda that already does something close, and build on that.
   controls and data your change uses or extends, and why anything new was
   needed. The maintainer checks this in review.
 
+### Does it belong on the iPhone too?
+
+Agenda is one app on a Mac and an iPhone. For every feature or fix, ask
+whether it has a natural counterpart on the iPhone: usually yes for
+anything about todos, projects, progress or meetings, usually no for
+things that only make sense on a Mac. If it does, build and test the
+iPhone side as part of the same job (a second PR is fine): a switch in the
+iPhone's own Labs, an iPhone tutorial chapter, and the iPhone tests run in
+a simulator. Data the iPhone needs that doesn't sync yet is the
+maintainer's part: say in the PR what needs to sync. If you don't use an
+iPhone or can't build the iPhone app, say in the PR what the counterpart
+would be, and the maintainer builds it. If there's no natural counterpart,
+say why.
+
 ### Where switches live
 
 Every switch is one entry in `features.py`, plus a short page about it in
@@ -188,6 +202,16 @@ editing the files inside `Agenda.app`, or keep a fork with several changes:
 4. Open one PR per feature. Once they're merged, reinstall the official
    release so you get iCloud sync and automatic updates back, with your
    features included.
+
+### Before it reaches Labs: the maintainer's pass
+
+Every contribution gets a refinement pass from the maintainer (with their
+agent) before it's released, even in Labs. The pass checks correctness and
+security, fits the feature into what's already there, builds or finishes
+its iPhone counterpart and its tutorials, and tries it on a copy of a real
+board. Small, clear fixes are made by the maintainer in a follow-up PR
+rather than sent back to you. So a merged PR may look a little different
+by the time it ships.
 
 ### The maintainer may tidy a PR before merging
 

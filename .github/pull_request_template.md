@@ -15,6 +15,15 @@
      say why an existing one couldn't do the job. See CONTRIBUTING.md,
      "Build into what's there". -->
 
+## On the iPhone
+
+<!-- Does this have a natural counterpart in the iPhone app? If yes: what you
+     built and how you tested it in a simulator (or the PR that does), and any
+     data that would need to sync (the maintainer's part). If you can't build
+     the iPhone app, describe the counterpart and the maintainer builds it.
+     If there's no natural counterpart, say why. See CONTRIBUTING.md, "Does it
+     belong on the iPhone too?" -->
+
 ## Tutorial
 
 <!-- Every change someone can see is taught in Learn Agenda, in this PR. Name the
