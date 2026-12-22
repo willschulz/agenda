@@ -330,8 +330,10 @@ def pause_notes(pauses: Any) -> str:
         "silenced": "another app used the microphone",
         "focus": "another app took the audio",
         "user": "paused on the phone",
-        "interrupted": "the recording stopped unexpectedly (the phone kept what it had)",
-        "storage": "the phone ran low on storage",
+    }
+    stops = {
+        "interrupted": "Recording stopped unexpectedly; the phone kept what it had.",
+        "storage": "Recording stopped: the phone ran low on storage.",
     }
     lines = []
     for p in pauses if isinstance(pauses, list) else []:
@@ -342,7 +344,12 @@ def pause_notes(pauses: Any) -> str:
             gap = float(p.get("gap_seconds") or 0)
         except (TypeError, ValueError):
             continue
-        why = reasons.get(str(p.get("reason") or ""), "paused")
+        reason = str(p.get("reason") or "")
+        if reason in stops:
+            # These end the recording rather than pause it.
+            lines.append(f"[{_clock(at)}] {stops[reason]}")
+            continue
+        why = reasons.get(reason, "paused")
         gap_text = f", for {_clock(gap)}" if gap >= 1 else ""
         lines.append(f"[{_clock(at)}] Recording paused: {why}{gap_text}.")
     return "\n".join(lines[:200])

@@ -257,6 +257,7 @@ class UploadTests(Base):
         pending = meeting_store.pending_transcriptions(self.conn)
         self.assertEqual([p["meeting_id"] for p in pending], [row["id"]])
         self.assertEqual(pending[0]["recorded_on"], "android")
+        self.assertEqual(pending[0]["recording_id"], MEETING)
         self.assertEqual(pending[0]["audio"], str(folder / "audio.aac"))
         self.assertEqual(pending[0]["attendees"], ["Sam", "Robin"])
         self.assertEqual(pending[0]["project_name"], self.project["name"])
@@ -410,6 +411,17 @@ class UploadTests(Base):
         self.assertIsNotNone(row["sensitive_at"])
         pending = meeting_store.pending_transcriptions(self.conn)[0]
         self.assertEqual((pending["expected_speakers"], pending["attendees"]), (1, []))
+
+    def test_pause_notes_read_plainly(self):
+        notes = remote_meetings.pause_notes([
+            {"at_seconds": 95, "gap_seconds": 61, "reason": "call"},
+            {"at_seconds": 300, "gap_seconds": 0, "reason": "interrupted"},
+            "junk",
+        ])
+        self.assertEqual(notes.splitlines(), [
+            "[0:01:35] Recording paused: a phone call, for 0:01:01.",
+            "[0:05:00] Recording stopped unexpectedly; the phone kept what it had.",
+        ])
 
     def test_stale_uploads_are_swept(self):
         self.declare()

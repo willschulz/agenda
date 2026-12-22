@@ -1091,7 +1091,10 @@ def pending_transcriptions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 names = []
         out.append({
             "meeting_id": int(row["id"]),
-            "recording_id": row["stable_uuid"],
+            # An Android meeting keeps the phone's id end to end, so the
+            # transcript's Meeting ID matches what the phone and android.json say.
+            "recording_id": (row["external_id"] if row["source"] == "android" and row["external_id"]
+                             else row["stable_uuid"]),
             "title": row["title"],
             "started_at": row["started_at"],
             "audio": str(audio),
