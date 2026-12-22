@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A stand-in for `tailscale serve`, for trying the Android app in the emulator
-against a dev server's real remote mode (the `remote_devices` Labs switch).
+against a dev server's real remote mode (Settings › Other devices: remote
+requests are accepted once a Tailscale name is saved and a device paired).
 
 On a real Mac, `tailscale serve` takes HTTPS for the Mac's Tailscale name and
 passes it to Agenda on 127.0.0.1, keeping the Tailscale Host. This does the
@@ -13,8 +14,8 @@ the dev server itself.
     python3 android/tools/serve_standin.py --upstream http://127.0.0.1:8586 --port 8587 \\
         --code-file /tmp/pair-code.txt
 
-With --setup (the default) it first turns the switch on in that dev server,
-sets a made-up Tailscale name, adds a device called "Emulator", and writes the
+With --setup (the default) it first sets a made-up Tailscale name in that dev
+server and adds a device called "Emulator" (which opens remote mode), and writes the
 device's pairing code (pointed at http://127.0.0.1:<port>) to --code-file.
 --like-tailscale adds every header real `tailscale serve` sends
 (X-Forwarded-For, X-Forwarded-Host, X-Forwarded-Proto and the
@@ -54,7 +55,6 @@ def call(base: str, method: str, path: str, body: dict | None = None) -> dict:
 
 
 def setup(upstream: str, name: str, device: str, emulator_url: str, mac: str) -> str:
-    call(upstream, "PATCH", "/api/features", {"remote_devices": True})
     call(upstream, "PUT", "/api/remote/config", {"tailscale_name": name})
     made = call(upstream, "POST", "/api/remote/devices", {"name": device})
     pairing = dict(made["pairing"], url=emulator_url, mac=mac)

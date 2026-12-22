@@ -984,10 +984,9 @@ def _migrate_add_feature_flags(conn: sqlite3.Connection) -> None:
 
 def _migrate_add_remote_devices(conn: sqlite3.Connection) -> None:
     """Idempotent: devices paired with this Mac and remote-mode settings, for
-    the Labs switch remote_devices (remote_devices.py,
-    docs/features/remote_devices.md). Only token hashes are stored. Rows are
-    never deleted: revoking sets revoked_at, and turning the switch off
-    leaves both tables alone. Neither table is part of iCloud sync."""
+    Settings › Other devices (remote_devices.py, docs/remote_devices.md).
+    Only token hashes are stored. Rows are never deleted: revoking sets
+    revoked_at. Neither table is part of iCloud sync."""
     conn.execute("""
         CREATE TABLE IF NOT EXISTS remote_devices (
           id            INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -192,14 +192,14 @@ def bookmarks(folder: str | None) -> list[dict[str, Any]]:
 
 def shared_sensitive(transcript: Any) -> bool:
     """A recording from a shared meeting marked Sensitive (by its host, or
-    by someone who joined asking for it; docs/features/shared_meetings.md).
+    by someone who joined asking for it; docs/shared_meetings.md).
     Filing it marks the meeting sensitive; nothing here ever unmarks one."""
     return isinstance(transcript, dict) and transcript.get("sharedSensitivity") == "sensitive"
 
 
 def device_sensitive(transcript: Any) -> bool | None:
-    """The mark the recording device put on a meeting (iPhone Labs switch
-    Sensitive meetings, docs/features/sensitive_meetings.md): True marked,
+    """The mark the recording device put on a meeting (iPhone
+    Sensitive meetings, docs/sensitive_meetings.md): True marked,
     False unmarked there after marking, None never marked (and every
     payload from before the field)."""
     if not isinstance(transcript, dict):

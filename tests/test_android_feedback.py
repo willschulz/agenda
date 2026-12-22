@@ -103,10 +103,17 @@ class FeedbackRouteTests(RemoteDevicesBase):
         self.assertEqual(remote(FEEDBACK, "POST", token=token, body=item())[0], 403)
         self.assertEqual(list(self.root.iterdir()), [])
 
-    def test_switch_off_refuses_it(self):
+    def test_closed_remote_access_refuses_it(self):
+        # A name saved but no device paired: remote access is closed, as for every remote route.
+        remote_devices.set_configured_name(self.conn, TS)
+        self.assertFalse(remote_devices.enabled(self.conn))
+        self.assertEqual(remote(FEEDBACK, "POST", token="A" * 43, body=item())[0], 403)
+        # Revoking the last device closes it again.
         token = self.pair()
-        self.switch(False)
+        remote_devices.revoke_device(self.conn, remote_devices.list_devices(self.conn)[0]["id"])
+        self.assertFalse(remote_devices.enabled(self.conn))
         self.assertEqual(remote(FEEDBACK, "POST", token=token, body=item())[0], 403)
+        self.assertEqual(list(self.root.iterdir()), [])
 
     def test_too_large_is_refused_by_its_declared_length_and_by_what_arrives(self):
         token = self.pair()

@@ -20,8 +20,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.willschulz.agenda.Appearance
+import com.willschulz.agenda.container
 import com.willschulz.agenda.ui.board.BoardScreen
 import com.willschulz.agenda.ui.issues.IssuesScreen
+import com.willschulz.agenda.ui.meetings.MeetingScreen
+import com.willschulz.agenda.ui.meetings.MeetingsScreen
 import com.willschulz.agenda.ui.pairing.PairingScreen
 import com.willschulz.agenda.ui.project.ProjectScreen
 import com.willschulz.agenda.ui.search.SearchScreen
@@ -45,6 +48,10 @@ import kotlinx.coroutines.launch
 private const val FOREGROUND_REFRESH_MILLIS = 30_000L
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_OPEN_MEETING = "open_meeting"
+    }
+
     private val vm: AgendaViewModel by viewModels()
     private val feedback: FeedbackViewModel by viewModels()
 
@@ -52,6 +59,7 @@ class MainActivity : ComponentActivity() {
         override fun onAvailable(network: Network) {
             vm.syncQuietly()
             feedback.flush()
+            container.meetingUploads.kick()
         }
     }
 
@@ -77,6 +85,7 @@ class MainActivity : ComponentActivity() {
                 lifecycleScope.launch { feedback.rememberScreenBeforeSettings(name, captureWindow(this@MainActivity)) }
             }
         }
+        if (savedInstanceState == null) openMeetingFrom(intent)
         setContent {
             val appearance by vm.appearance.collectAsState()
             val dark = when (appearance) {
@@ -133,8 +142,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        openMeetingFrom(intent)
+    }
+
+    /** The recording notification opens its meeting. */
+    private fun openMeetingFrom(intent: android.content.Intent?) {
+        val id = intent?.getStringExtra(EXTRA_OPEN_MEETING) ?: return
+        intent.removeExtra(EXTRA_OPEN_MEETING)
+        vm.home()
+        vm.open(Screen.Meetings)
+        vm.open(Screen.Meeting(id))
+    }
+
     override fun onStart() {
         super.onStart()
+        container.meetingUploads.kick()
         getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(networkCallback)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             registerScreenCaptureCallback(mainExecutor, screenCaptureCallback as android.app.Activity.ScreenCaptureCallback)
@@ -168,5 +192,7 @@ fun AgendaRoot(vm: AgendaViewModel, feedback: FeedbackViewModel? = null) {
         Screen.Search -> SearchScreen(vm)
         Screen.Settings -> SettingsScreen(vm, feedback)
         Screen.Issues -> IssuesScreen(vm)
+        Screen.Meetings -> MeetingsScreen(vm)
+        is Screen.Meeting -> MeetingScreen(vm, screen.meetingId)
     }
 }

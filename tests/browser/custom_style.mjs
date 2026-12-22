@@ -1,12 +1,11 @@
-// Custom style (Labs switch custom_style), end to end in headless Chrome.
+// Custom style (Settings › Appearance), end to end in headless Chrome.
 //
 //   node tests/browser/custom_style.mjs [shots-dir]
 //
 // Starts a dev server on a throwaway starter board (a free port, a temp
 // database), then, as a person and as their agent would:
-//   - with the switch off: no style, no hooks, no /api/style request, and the
-//     board's computed styles are the plain Classic/Alternate ones;
-//   - on with no style: still exactly Classic;
+//   - a fresh board (no style): no style element, no hooks, and the board's
+//     computed styles are the plain Classic/Alternate ones;
 //   - an agent's PUT /api/style shows on the open page without a reload, and
 //     tokens written under the style root win in Classic and Alternate, light
 //     and dark (explicit and following the system);
@@ -16,7 +15,8 @@
 //   - Undo, Clear and Revert; unapplied edits survive an agent's change;
 //   - Esc x3 pauses a style that hides Settings, across a reload, until the
 //     style changes;
-//   - switched off again: exactly Classic, the style kept on the server.
+//   - cleared again: exactly Classic and Alternate, nothing cached, and Undo
+//     brings the style back.
 // Screenshots go to shots-dir. No dependencies: Node 22's WebSocket speaks the
 // Chrome DevTools Protocol. Set CHROME to the browser binary if it isn't found.
 import { spawn } from 'node:child_process';
@@ -66,7 +66,8 @@ process.on('exit', cleanup);
 process.on('SIGINT', () => { cleanup(); process.exit(130); });
 
 async function startServer() {
-  const port = await freePort();
+  // AGENDA_TEST_PORT picks the dev server's port (say, to stay in a range you own).
+  const port = Number(process.env.AGENDA_TEST_PORT) || await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agenda-custom-style-board-'));
   const child = spawn(path.join(ROOT, 'scripts', 'dev.sh'), ['--fresh', '--no-open'], {
     cwd: ROOT, env: { ...process.env, AGENDA_DEV_PORT: String(port), AGENDA_DEV_DB: path.join(dir, 'board.db'),
@@ -254,7 +255,7 @@ async function main() {
   await scheme('light');
   const load = async (q = '') => {
     await S('Page.navigate', { url: base + '/' + q });
-    await waitFor(() => evaluate(`!!document.querySelector('.card .todo') && !!document.querySelector('[data-feature="custom_style"]')`), 20000, 'board + features');
+    await waitFor(() => evaluate(`!!document.querySelector('.card .todo') && !!document.querySelector('#setting-custom-style')`), 20000, 'board + settings');
     await sleep(500);
   };
   const remote = () => requests.filter(u => !u.startsWith(base) && !u.startsWith('data:') && !u.startsWith('about:'));
@@ -265,28 +266,20 @@ async function main() {
   const look = async (name) => { await openSettings(); await click(`[data-look-btn="${name}"]`); };
 
   await load();
-  console.log('Switch off (as shipped)');
+  console.log('Fresh board (as shipped): no style');
   const classic = await styles();
   check(JSON.stringify(await hooks()) === '[false,false,null]', 'no style element, no hooks on <html>');
+  check(styleRequests() >= 1, 'the style was fetched');
   await openSettings();
-  check(await evaluate(`document.getElementById('setting-custom-style').hidden`), 'Settings section hidden');
+  check(await evaluate(`!document.getElementById('setting-custom-style').hidden`), 'Settings › Appearance shows Custom style');
   await click('[data-look-btn="alternate"]');
   const alternate = await styles();
   check(alternate !== classic, 'Alternate still works');
   await click('[data-look-btn="classic"]');
   check(await styles() === classic, 'back to Classic exactly');
-  await put('.card { outline: 5px solid red; }', 'stored while off');
-  await sleep(800);
-  check(JSON.stringify(await hooks()) === '[false,false,null]' && await styles() === classic, 'a style stored while off does not show');
-  check(styleRequests() === 0, 'no /api/style request while off');
-
-  console.log('Switch on');
   await put('', 'empty');
-  await click('#feature-custom_style');
-  await waitFor(async () => (await hooks())[1], 5000, 'hooks on');
-  check(await evaluate(`!document.getElementById('setting-custom-style').hidden`), 'Settings section shown');
-  check(await styles() === classic, 'on, no style: still Classic exactly');
-  check((await hooks())[2] === 'light', 'data-scheme="light"');
+  await sleep(800);
+  check(JSON.stringify(await hooks()) === '[false,false,null]' && await styles() === classic, 'an empty style changes nothing');
   await shot('settings-empty-light', true);
 
   console.log('An agent changes the style (live, no reload)');
@@ -376,20 +369,19 @@ async function main() {
   await load();
   check(await tokenState() === lightClassic, 'style applies on reload');
 
-  console.log('Switch off again');
+  console.log('Cleared again');
   await openSettings();
-  await click('#feature-custom_style');
+  await click('#custom-style-clear');
   await waitFor(async () => !(await hooks())[1], 5000, 'hooks off');
   check(JSON.stringify(await hooks()) === '[false,false,null]', 'no style, no hooks');
-  check(await styles() === classic, 'switch off = Classic exactly');
-  check(await evaluate(`document.getElementById('setting-custom-style').hidden`), 'section hidden');
+  check(await styles() === classic, 'cleared = Classic exactly');
   await click('[data-look-btn="alternate"]');
   check(await styles() === alternate, 'and Alternate exactly');
   await click('[data-look-btn="classic"]');
   await load();
-  check(JSON.stringify(await hooks()) === '[false,false,null]' && await styles() === classic, 'off after reload: Classic exactly');
-  check(await evaluate(`localStorage.getItem('agenda.customStyle')`) === null, 'no cached copy while off');
-  check((await evaluate(`fetch('/api/style').then(r => r.json()).then(d => d.css)`)).includes('--card-gap'), 'the style is kept on the server');
+  check(JSON.stringify(await hooks()) === '[false,false,null]' && await styles() === classic, 'cleared after reload: Classic exactly');
+  check(await evaluate(`localStorage.getItem('agenda.customStyle')`) === null, 'no cached copy without a style');
+  check((await evaluate(`fetch('/api/style/history').then(r => r.json()).then(d => d.versions[1].css)`)).includes('--card-gap'), 'the style is kept in its history');
 
   console.log('Control: the monitor does see a CSS fetch');
   await evaluate(`(() => { const s = document.createElement('style'); s.textContent = 'body { background-image: url("https://example.invalid/control.png"); }'; document.head.appendChild(s); })()`);

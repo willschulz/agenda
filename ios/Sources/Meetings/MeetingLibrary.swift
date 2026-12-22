@@ -71,8 +71,8 @@ final class MeetingLibrary: ObservableObject {
     /// Recording together with the user's other devices, and their shared
     /// voice profile.
     let link = MeetingDeviceLink()
-    /// Labs: a meeting shared with someone else's iPhone in the room
-    /// (`SharedMeetingController`). Idle unless that switch is on and used.
+    /// A meeting shared with someone else's iPhone in the room
+    /// (`SharedMeetingController`). Idle until someone hosts or joins one.
     let shared = SharedMeetingController()
 
     init() {

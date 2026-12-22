@@ -28,6 +28,10 @@ sealed class Screen {
     object Search : Screen()
     object Settings : Screen()
     object Issues : Screen()
+    /** Recordings on this phone, and Record. */
+    object Meetings : Screen()
+    /** One meeting: details, recorder while recording, where it is on the way to the Mac. null: a new one. */
+    data class Meeting(val meetingId: String?) : Screen()
 }
 
 sealed class PairingState {

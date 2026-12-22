@@ -10,8 +10,6 @@ struct MeetingSettingsView: View {
     @State private var downloading = false
     @State private var downloadError: String?
     @State private var confirmingReset = false
-    @AppStorage(SharedMeetingsLab.key) private var sharedMeetingsLab = false
-    @AppStorage(SensitiveMeetingsLab.key) private var sensitiveMeetingsLab = false
 
     static let locales: [(String, String)] = [
         ("en_US", "English (US)"), ("en_GB", "English (UK)"), ("en_AU", "English (Australia)"),
@@ -104,36 +102,6 @@ struct MeetingSettingsView: View {
                     Text("Filing on your Mac")
                 } footer: {
                     Text("Transcripts travel to Agenda on your Mac through your own private iCloud, and land in the project's meetings folder with a note on the project. Audio is about 14 MB an hour; the Mac removes it from iCloud once it's copied.")
-                }
-
-                Section {
-                    Toggle("Shared meetings", isOn: $sharedMeetingsLab)
-                        .accessibilityIdentifier("labs-shared-meetings")
-                        .onChange(of: sharedMeetingsLab) { _, on in
-                            if !on { library.shared.turnedOff() }
-                        }
-                    Text("Record a meeting together with up to five other iPhones in the same room: one of you shows a code, the others scan it, and afterwards everyone gets everyone's transcript (never audio) over the local network, encrypted. Each of you keeps your own copy; nothing from your board is shared.")
-                        .font(.footnote)
-                        .foregroundStyle(AgendaPalette.muted)
-                    if sharedMeetingsLab {
-                        // Learn Agenda's chapter for it; starting it closes
-                        // Meetings and begins on the board.
-                        Button("Show me") { TutorialCenter.shared.start(chapterId: "shared-meetings") }
-                            .accessibilityIdentifier("labs-shared-meetings-show-me")
-                    }
-                    Toggle("Sensitive meetings", isOn: $sensitiveMeetingsLab)
-                        .accessibilityIdentifier("labs-sensitive-meetings")
-                    Text("Mark a meeting Sensitive, before, during or after recording. The mark goes to your Mac with the transcript, and an agent reviewing the meeting there is told to keep the review on your own board.")
-                        .font(.footnote)
-                        .foregroundStyle(AgendaPalette.muted)
-                    if sensitiveMeetingsLab {
-                        Button("Show me") { TutorialCenter.shared.start(chapterId: "sensitive-meetings") }
-                            .accessibilityIdentifier("labs-sensitive-meetings-show-me")
-                    }
-                } header: {
-                    Text("Labs")
-                } footer: {
-                    Text("Experimental. Each iPhone chooses for itself.")
                 }
             }
             .navigationTitle("Meeting settings")

@@ -100,6 +100,8 @@ android {
         getByName("androidTest").assets.srcDir("src/test/resources")
         // The harness build talks to a dev server like debug does.
         getByName("harness").res.srcDir("src/debug/res")
+        // ...but its code is release's (no debug audio input: it records like a release build).
+        getByName("harness").java.srcDir("src/release/java")
     }
 
     testOptions {

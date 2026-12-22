@@ -2,24 +2,26 @@
 
 ## What it does
 
-Agenda has two looks, Classic and Alternate. With **Custom style** on, you
-can change anything else about how your board looks: colours, fonts, text
-sizes, corners, spacing. A style is a short piece of CSS, the language web
-pages use for their looks.
+Agenda has two looks, Classic and Alternate. Start from either one, then
+make it your own: **Custom style** changes anything else about how your
+board looks, such as colours, fonts, text sizes, corners and spacing. A
+style is a short piece of CSS, the language web pages use for their looks.
 
 You don't have to write it yourself. If you use an AI agent with Agenda's
 agent tools (MCP), ask it, for example: *"make my Agenda board calmer, with
 smaller titles"* or *"give flagged todos a bold orange"*. The agent reads
 your current style, changes what you asked for, and the board updates
-straight away. You can also edit the style in **Settings › Appearance**:
-change the text and press **Apply**.
+straight away. You can also edit the style yourself in **Settings ›
+Appearance**, under Classic and Alternate: change the text and press
+**Apply**.
 
 Every change can be taken back:
 
 - **Undo** (in Settings, or ask your agent to "undo that") goes back to the
   style before the last change. Agenda keeps the last 50 versions.
 - **Revert** throws away edits in the box you haven't applied yet.
-- **Clear** removes the custom style (and **Undo** brings it back).
+- **Clear** removes the custom style (and **Undo** brings it back). With no
+  custom style, the board looks exactly like plain Classic or Alternate.
 - If a style ever makes Settings hard to reach, press **Esc three times**
   quickly. The style is paused until it changes or you press **Apply**. In a
   web browser, adding `?safe` to the end of the address does the same for
@@ -30,66 +32,48 @@ load something from another server (a web font, a picture from a website)
 is removed before it's saved, and Agenda tells you (or your agent) what was
 removed. Use fonts already on your Mac.
 
-## How to turn it on
-
-Open **Settings** and switch on **Custom style** under **Labs**. The style
-box appears under **Appearance**, below Classic and Alternate. The style is
-part of this board, so every window on this Mac shows it, in light and dark
-mode, on top of whichever look (Classic or Alternate) each window uses.
-
-## Turning it off
-
-Switch it off in the same place. The board goes back to exactly how it
-looked before. Your style and its history are kept, and come back when you
-turn it on again.
+The style is part of this board, so every window on this Mac shows it, in
+light and dark mode, on top of whichever look (Classic or Alternate) each
+window uses.
 
 ## Agent appendix
 
-- **Setting key:** `custom_style` (in `FEATURES`, `features.py`). It replaced
-  the unreleased `appearance_panel` draft of the same PR.
-- **Kind and default:** `bool`, default `False`
-- **Scope:** `board` (stored in `feature_flags`). The style itself is board
-  data, so its switch is too: the server (and an agent through MCP) can see
-  whether it shows. Classic/Alternate and Light/Dark stay per device, as
-  before.
-- **Stage:** `labs`
-- **Reading it:** `agendaFeature('custom_style')` in `static/index.html`;
-  `features.effective_value(conn, 'custom_style')` on the server
+- **History:** a Labs switch (`custom_style`) until the maintainer made it
+  part of Settings › Appearance for everyone. The key is in
+  `features.RETIRED_KEYS`: a stored value is ignored, and a PATCH that sends
+  it changes nothing. It's the general-purpose successor to the
+  Classic/Alternate choice, which stays as it was (per device).
 - **API:** `GET /api/style` (`?reference=true` adds the styling API below),
   `PUT /api/style {css, summary, source: "app"|"agent", dry_run}` (returns
   the cleaned CSS and `dropped: [{removed, why}]`; 400 for CSS too malformed
   to check or over 20000 characters), `GET /api/style/history?limit=`,
   `POST /api/style/revert {version?}` (default: the version before the
-  current one; saved as a new version, so reverts can be undone). Writes are
-  accepted while the switch is off; nothing shows until it's on.
+  current one; saved as a new version, so reverts can be undone). Responses
+  still carry `enabled: true` for older MCP servers.
 - **MCP tools:** `get_style`, `set_style`, `style_history`, `revert_style`
   (`agent-integration/docs/MCP.md`).
-- **Files touched:** `custom_style.py` (new: sanitizer, storage, token and
-  hook lists), `db.py` (calls `custom_style.migrate`), `main.py`
-  (`/api/style*`), `static/custom_style.js` (new: applies the style,
-  browser-side check, safe mode, cache), `static/index.html` (script tag,
-  the Settings section and `renderCustomStyle()`, four token fallbacks),
-  `static/alternate.css` (three token fallbacks),
-  `mac/Agenda/scripts/assemble-app.sh` (bundles `custom_style.py`),
-  `agent-integration/` (MCP tools, docs, rules), `features.py`,
-  `static/tutorial/tutorial.json`, `tests/test_custom_style.py`,
-  `tests/test_agenda_mcp.py`, `tests/browser/custom_style.mjs`,
-  `tests/browser/tutorial_walkthrough.mjs`.
+- **Files:** `custom_style.py` (sanitizer, storage, token and hook lists),
+  `db.py` (calls `custom_style.migrate`), `main.py` (`/api/style*`),
+  `static/custom_style.js` (applies the style, browser-side check, safe
+  mode, cache), `static/index.html` (script tag, the Appearance section and
+  `renderCustomStyle()`, four token fallbacks), `static/alternate.css`
+  (three token fallbacks), `mac/Agenda/scripts/assemble-app.sh` (bundles
+  `custom_style.py`), `agent-integration/` (MCP tools, docs, rules).
 - **Data it stores:** table `custom_style_versions` (`id`, `css`, `summary`,
   `source`, `dropped`, `created_at`), added by `custom_style.migrate`; the
   newest row is the current style, the newest 50 are kept. In
   the browser, `localStorage["agenda.customStyle"]` caches the last applied
-  style so it shows without a flash on load (removed when the switch is
-  off), and `sessionStorage["agenda.customStyle.safe"]` holds Esc ×3 safe
-  mode (the version it paused). Not synced to the iPhone, which has its own
-  native UI. Nothing is deleted when the switch is turned off.
+  style so it shows without a flash on load (only while there is one), and
+  `sessionStorage["agenda.customStyle.safe"]` holds Esc ×3 safe mode (the
+  version it paused). Not synced to the iPhone, which has its own native UI.
 - **How it applies:** `<style id="custom-style">`, last in `<head>`, plus
   `data-custom-style` and `data-scheme="light|dark"` (the scheme in use) on
-  `<html>`. Every live reload (the board's server-sent events, which every
-  write triggers) refetches `/api/style`, so an agent's change shows within
-  a second without a reload. While the box holds unapplied edits, a new
-  version is applied to the page but not written over the edits; the status
-  line says so.
+  `<html>`, all three only while a non-empty style is on the page. Every
+  live reload (the board's server-sent events, which every write triggers)
+  refetches `/api/style`, so an agent's change shows within a second
+  without a reload. While the box holds unapplied edits, a new version is
+  applied to the page but not written over the edits; the status line says
+  so.
 - **Keeping it local:** CSS can't run code, but `@import`, `url()`,
   `image-set()`, `@font-face src` and similar can make the page fetch from
   the internet. Two independent checks: `custom_style.sanitize` (server,
@@ -104,21 +88,22 @@ turn it on again.
   and requires a second parse to come back unchanged before anything
   reaches the page. A Content-Security-Policy would be a stronger backstop
   but would cover the whole app, so it's left for a separate decision.
-- **Invariants:** with the switch off, no `#custom-style` element and no
-  `data-custom-style`/`data-scheme` attribute exist, the Settings section is
-  hidden, and no `/api/style` request is made; the board's computed styles
-  equal those without the feature in Classic and Alternate. The four new
-  tokens fall back to today's values, so they change nothing unless set.
-- **Off test:** `test_custom_style_off_unchanged` in
-  `tests/test_custom_style.py`. `node tests/browser/custom_style.mjs
-  [shots-dir]` (Node 22 + Chrome, not run in CI) drives the real page:
-  computed styles identical with the switch off and on-but-empty, tokens
-  written under the style root win in Classic and Alternate, light and
-  dark, an API write (as an agent's) shows live, Undo/Clear/Revert work,
-  hostile CSS makes no request leave 127.0.0.1 (with a control proving the
-  monitor sees one from unsanitized CSS), and Esc ×3 recovers.
-- **Tutorial:** `web:custom-style`, a four-step Learn Agenda chapter (the
-  box, asking your agent, Undo, Esc ×3).
+- **Invariants:** with no style (never written, or cleared) there is no
+  `#custom-style` element, no `data-custom-style`/`data-scheme` attribute
+  and no cached copy, and the board's computed styles equal those without
+  the feature in Classic and Alternate. The four new tokens fall back to
+  today's values, so they change nothing unless set.
+- **Tests:** `tests/test_custom_style.py` (`test_empty_custom_style_changes_nothing`
+  among them). `node tests/browser/custom_style.mjs [shots-dir]` (Node 22 +
+  Chrome, not run in CI) drives the real page: a fresh board's computed
+  styles equal plain Classic and Alternate, tokens written under the style
+  root win in Classic and Alternate, light and dark, an API write (as an
+  agent's) shows live, Undo/Clear/Revert work, hostile CSS makes no request
+  leave 127.0.0.1 (with a control proving the monitor sees one from
+  unsanitized CSS), and Esc ×3 recovers.
+- **Tutorial:** `web:settings.look` and `web:settings.custom-style`, in the
+  main "Make it yours" chapter (Classic or Alternate, then asking your agent,
+  the box, Undo, Esc ×3).
 
 ### Styling API (for agents writing a style)
 

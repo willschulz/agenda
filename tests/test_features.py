@@ -247,6 +247,30 @@ class FeatureApiTests(FixtureCase):
         self.assertEqual(stored["retired_switch"], "true")
         self.assertNotIn("retired_switch", self.get())
 
+    def test_retired_keys_are_ignored_when_stored_and_when_sent(self):
+        # Boards that had a graduated Labs switch on keep the row; nothing reads it.
+        for key in sorted(features.RETIRED_KEYS):
+            self.conn.execute("INSERT INTO feature_flags (key, value) VALUES (?, 'true')", (key,))
+            self.assertNotIn(key, self.get())
+            self.assertIs(features.effective_value(self.conn, key), False)
+        # An older page or script still sending one gets no error, and nothing changes.
+        before = self.stored()
+        out = self.patch({key: False for key in features.RETIRED_KEYS})
+        self.assertEqual([f["key"] for f in out["features"]], [f.key for f in FIXTURE])
+        self.assertEqual(self.stored(), before)
+        # Mixed with a real switch, the real one is written.
+        self.patch({"remote_devices": True, "fixture_compact_cards": True})
+        self.assertEqual(self.stored()["fixture_compact_cards"], "true")
+        self.assertEqual(self.stored()["remote_devices"], "true")
+
+    def test_a_retired_key_cannot_come_back_as_a_new_switch(self):
+        reused = features.Feature(
+            key="custom_style", label="Something else", summary="A different feature.",
+            kind="bool", default=False, scope="board", stage="labs",
+            doc="fixture_compact_cards.md", contributors=("someone",), no_tutorial="a fixture")
+        problems = features.validate_registry((reused,), self.docs)
+        self.assertTrue(any("retired switch" in p for p in problems), problems)
+
     def test_stored_value_no_longer_valid_reads_as_default(self):
         self.conn.execute("INSERT INTO feature_flags (key, value) VALUES "
                           "('fixture_card_order', ?)", (json.dumps("gone_mode"),))

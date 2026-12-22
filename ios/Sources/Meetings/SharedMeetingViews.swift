@@ -3,7 +3,7 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import VisionKit
 
-// Screens for shared meetings (Labs): the host's code, approvals and people,
+// Screens for shared meetings: the host's code, approvals and people,
 // the guest's scan and consent, and the banner everyone sees while the
 // meeting is shared.
 
@@ -341,7 +341,7 @@ struct SharedMeetingHostSheet: View {
         }
     }
 
-    /// Marked sensitive on this iPhone (Labs: Sensitive meetings): shared
+    /// Marked sensitive on this iPhone (Sensitive meetings): shared
     /// as Sensitive, so the others' Agendas keep it on their boards too.
     private var markedHere: Bool { library.meeting(meetingID)?.sensitive == true }
 
@@ -411,7 +411,7 @@ struct SharedMeetingJoinSheet: View {
     @State private var scanning = false
 
     /// `askSensitive`: the meeting is marked Sensitive on the New meeting
-    /// screen (Labs: Sensitive meetings), so joining asks for it.
+    /// screen (Sensitive meetings), so joining asks for it.
     init(askSensitive: Bool = false,
          onAgree: @escaping (SharedMeetingInvite, String, SharedMeetingSensitivity) -> Void) {
         self.onAgree = onAgree

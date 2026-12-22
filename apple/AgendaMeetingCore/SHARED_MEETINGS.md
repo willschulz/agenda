@@ -1,8 +1,8 @@
 # Shared meetings: identities and meeting keys
 
 Status: stage 2. Two people in the same room can share a meeting from
-their iPhones (Labs switch, off by default; see
-`docs/features/shared_meetings.md`), and finish swapping transcripts later
+their iPhones (always available since it left Labs; see
+`docs/shared_meetings.md`), and finish swapping transcripts later
 if the phones lose each other. Identities and key envelopes below are the
 stage 0 groundwork; "Stage 1" describes the QR code, the local link and the
 sealed transcripts; "Stage 2" at the end describes swapping later. Nothing changes how a meeting that
@@ -354,7 +354,7 @@ the pairing's (`staleEpoch` otherwise).
   the old partial one.
 - When both `received` and `delivered`: the guest sends a signed `leave`
   and wipes; the host wipes on that leave (or at expiry). Either side
-  leaving early (`end`, delete, shred, switch off) sends a leave if linked
+  leaving early (`end`, delete, shred) sends a leave if linked
   and wipes; the other refuses everything after it (`left`).
 - The receiving app files a transcript once: it skips filing if a meeting
   with transcript id `shared-<session>-<sender>` already exists.
@@ -366,10 +366,9 @@ the pairing's (`staleEpoch` otherwise).
 - No chunk is opened after a leave, for another epoch, after the
   transcript is complete, or with an expired pairing.
 - The pairing is the only stored secret; it never leaves the device and is
-  wiped at the end of the swap, on leave, delete, shred, switch-off or
-  expiry.
+  wiped at the end of the swap, on leave, delete, shred or expiry.
 - Wire compatibility: a stage-1 app can't decode `resume` and drops the
-  link; both people need this version (Labs, so acceptable).
+  link; both people need this version (it was in Labs then, so acceptable).
 
 ### Limits of this stage (reviewed 2026-12-17)
 
@@ -379,10 +378,10 @@ the pairing's (`staleEpoch` otherwise).
   while the phones are apart is learned at the next meeting or at expiry.
 - More than one unfinished swap at a time: the iPhone resumes the oldest
   after a relaunch; others wait until the next launch (or expire).
-- Both people need this version (Labs).
-- There is no "stop waiting" button on a waiting meeting yet; deleting the
-  meeting or turning the switch off stops it. Planned: a **Stop waiting**
-  button that wipes the pairing and keeps the own transcript.
+- Both people need this version (it was in Labs then).
+- There was no "stop waiting" button on a waiting meeting at this stage;
+  deleting the meeting stopped it. Planned then (and since built): a
+  **Stop waiting** button that wipes the pairing and keeps the own transcript.
 
 ## Stage 3: up to six people (Agenda todo 2765)
 

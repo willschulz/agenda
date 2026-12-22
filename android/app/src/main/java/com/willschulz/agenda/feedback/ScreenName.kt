@@ -10,5 +10,7 @@ fun screenName(screen: Screen?, board: BoardData): String = when (screen) {
     Screen.Search -> "Search"
     Screen.Settings -> "Settings"
     Screen.Issues -> "Needs a decision"
+    Screen.Meetings -> "Meetings"
+    is Screen.Meeting -> if (screen.meetingId == null) "Meeting: recording" else "Meeting"
     else -> screen::class.simpleName ?: "Screen"
 }

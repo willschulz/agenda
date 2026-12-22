@@ -63,7 +63,7 @@ Each phone waits for at most 24 hours. After that, or as soon as it has
 everything, it forgets how to reach the others. To give up sooner, a guest
 opens the meeting and taps **Stop waiting** (or **Stop sharing** from the
 banner); their own recording and transcript stay. Deleting the meeting on
-your phone, or turning the switch off, also stops it for good.
+your phone also stops it for good.
 
 The host can, at any time:
 
@@ -79,10 +79,9 @@ them in, it becomes Sensitive for everyone). It never goes back. Every
 copy is marked, and each person's Mac marks the meeting sensitive when it's
 filed, which keeps its review on their own board. It's an agreement, not a
 lock: it can't stop someone ignoring it, and the consent screen says so.
-With the iPhone's **Sensitive meetings** Labs switch, it's the same mark as
-marking a meeting sensitive on the phone: a meeting you marked is shared as
+It's the same mark as marking a meeting sensitive on the phone: a meeting you marked is shared as
 Sensitive, and joining with your meeting marked asks for it
-(docs/features/sensitive_meetings.md).
+(docs/sensitive_meetings.md).
 
 Things to know before you share:
 
@@ -118,44 +117,30 @@ works as described above.
   sensitive on each Mac when it's filed; the mark will also be locked there
   so it can't be removed by mistake.
 
-## How to turn it on
+## Where to find it
 
-On your iPhone: **Meetings › Settings (gear) › Labs › Shared meetings**.
-Each iPhone chooses for itself; everyone taking part needs it on. **Show
-me** under the switch plays its Learn Agenda chapter.
-
-## Turning it off
-
-Switch it off in the same place. Meetings work exactly as before, and the
-join buttons and the chapter disappear. Turning it off during a shared
-meeting stops the sharing (a host ends it for everyone), and the phone
-forgets anything still waiting; recordings already shared stay where they
-are.
+On the iPhone: **Invite people in the room** while you record, and
+**Join someone's meeting…** on the Meetings screen. Nothing is shared
+unless someone invites and the others join. The **Meetings** chapter of
+Learn Agenda walks through it.
 
 ## Agent appendix
 
-- **Setting key:** `shared_meetings`. iPhone-only, so it isn't in
-  `FEATURES` (`features.py` switches live in the Mac board's database and
-  don't reach the iPhone). On the iPhone it's `UserDefaults` key
-  `agenda.labs.sharedMeetings` (`SharedMeetingsLab` in
-  `ios/Sources/Meetings/SharedMeetingController.swift`).
-- **Kind and default:** `bool`, default `false`. **Scope:** device (each
-  iPhone). **Stage:** labs.
-- **Off test:** `test_shared_meetings_off_unchanged` in
-  `ios/Tests/SharedMeetingsTests.swift`: off by default, the controller
-  stays idle, a meeting transcribed as usual adds no recording and stores
-  no consent file, relay folder or sensitive mark, and a stored pairing is
-  neither resumed nor touched. The chapter map hides the chapter
-  (`testOfferDismissedAndChapterMap`).
-- **Tutorial:** `ios:shared-meetings`. A Labs chapter
-  (`"labs": "agenda.labs.sharedMeetings"` in
-  `ios/Sources/Tutorial/tutorial-chapters.json`), offered only while the
-  switch is on; **Show me** under the switch starts it. It points at
-  Meetings, Record and Join someone's meeting… and explains hosting,
-  joining and what happens afterwards; the real flow needs several phones,
-  so the invite, consent and approval screens explain each step as it
-  happens. Played by `testSharedMeetingsChapter` in
-  `ios/UITests/TutorialWalkthroughUITests.swift`.
+- **History:** an iPhone Labs switch (`agenda.labs.sharedMeetings`) until
+  the maintainer made it available to everyone. The old `UserDefaults` key
+  is removed at launch (`RetiredLabs.forget()`,
+  `ios/Sources/Settings/AgendaLabsView.swift`).
+- **Unshared meetings unchanged:** `testAMeetingNotSharedIsUnchanged` in
+  `ios/Tests/SharedMeetingsTests.swift`: the controller stays idle, a
+  meeting transcribed as usual adds no recording and stores no consent
+  file, relay folder or sensitive mark.
+- **Tutorial:** steps `host`, `join` and `shared-after` of the main
+  `ios:meetings` chapter (`ios/Sources/Tutorial/tutorial-chapters.json`;
+  `needsMac`, so the sample board skips it). They point at Record and Join
+  someone's meeting… and explain hosting, joining and what happens
+  afterwards; the real flow needs several phones, so the invite, consent
+  and approval screens explain each step as it happens. Played by
+  `testMeetingsChapter` in `ios/UITests/TutorialWalkthroughUITests.swift`.
 - **Files:** `apple/AgendaMeetingCore/Sources/AgendaMeetingCore/`
   `SharedMeetingInvite.swift` (QR code), `SharedMeetingSession.swift`
   (consent, signed roster, messages, sealing), `SharedMeetingHub.swift`
@@ -180,8 +165,7 @@ are.
   keychain (service `Agenda shared meeting pairing`, account = meeting id,
   this device only, at most 24 hours), and on the host the sealed copies
   it still has to pass on, in `shared-relay/` in the meeting's folder.
-  Turning the switch off deletes the pairing records and nothing else;
-  finishing, removal or ending empties the relay folder, and deleting the
+  Finishing, removal or ending empties the relay folder, and deleting the
   meeting removes it.
 - **Formats and protocol:** see
   `apple/AgendaMeetingCore/SHARED_MEETINGS.md` ("Stage 3"). Stage 1 and 2
@@ -245,7 +229,7 @@ are.
   synced or restored to another device), and wiped when the phone has
   everything, when the person stops sharing or is removed, when the host
   ends the meeting (for guests linked then), when the meeting is deleted or
-  shredded on that phone, when the switch is turned off, or after 24 hours.
+  shredded on that phone, or after 24 hours.
   A keychain item survives deleting the app; the 24-hour limit bounds that.
 - Someone who stops sharing or is removed while apart from the host learns
   it only when they meet again; until then (at most 24 hours) their phone

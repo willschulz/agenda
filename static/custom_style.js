@@ -1,4 +1,4 @@
-/* Custom style (Labs switch "custom_style", docs/features/custom_style.md).
+/* Custom style (Settings > Appearance, docs/custom_style.md).
 
    The board's own CSS, stored in its database (custom_style.py, /api/style)
    so the user's agent can change it through Agenda's MCP tools as well as the
@@ -7,14 +7,16 @@
    - one <style id="custom-style"> at the end of <head>, after index.html's
      and alternate.css's styles;
    - the hooks custom CSS is written against: data-custom-style and
-     data-scheme ("light" | "dark", the scheme in use) on <html>.
+     data-scheme ("light" | "dark", the scheme in use) on <html>, set only
+     while a style is on the page.
 
    The server already removed anything that could load from the network; the
    text is checked again here with the browser's own parser before it reaches
    the page (two independent checks, so a gap in one isn't a leak).
 
-   With the switch off nothing here touches the page: apply(false) removes the
-   <style> element and both attributes, and the cached copy is forgotten.
+   An empty style touches nothing: no <style> element, no attributes, no
+   cached copy, so someone who never writes one sees exactly Classic or
+   Alternate. The same holds while a style is paused (Esc x3, ?safe).
 
    Loaded in <head> so a saved style shows without a flash: the last applied
    CSS is cached in localStorage ("agenda.customStyle") and applied at once;
@@ -23,7 +25,6 @@
 (function (root) {
   'use strict';
 
-  const FEATURE_KEY = 'custom_style';
   const CACHE_KEY = 'agenda.customStyle';
   const SAFE_KEY = 'agenda.customStyle.safe';
   const STYLE_ID = 'custom-style';
@@ -135,7 +136,7 @@
       if (escTimes.length >= 3 && document.getElementById(STYLE_ID)) {
         escTimes = [];
         setSafeMode(true);
-        setStyle('');
+        apply();
         document.dispatchEvent(new CustomEvent('agenda:custom-style-paused'));
       }
     }, true);
@@ -163,7 +164,7 @@
     catch (e) { return 'light'; }
   }
 
-  let on = false;
+  let on = false;  // a style is on the page
   function setHooks() {
     const html = document.documentElement;
     if (on) {
@@ -197,26 +198,20 @@
 
   let lastRemoved = 0;
 
-  /** Put the style on the page (switchOn true, style = {css, version}), or
-   *  take everything off (switchOn false). Returns how many rules the
-   *  browser check dropped. */
-  function apply(switchOn, style) {
-    on = !!switchOn;
-    if (!on) {
-      setStyle('');
-      setHooks();
-      writeCache(null);
-      lastRemoved = 0;
-      return 0;
-    }
+  /** Put the style ({css, version}, as /api/style returns it) on the page;
+   *  with no argument, put the current one back (after Esc x3 ends). An
+   *  empty style, or one paused, leaves the page exactly as it is without
+   *  one. Returns how many rules the browser check dropped. */
+  function apply(style) {
     if (style) {
       // safeMode() compares versions: a newer one (from the user or their
       // agent) ends Esc ×3 safe mode by itself.
       current = { css: String(style.css || ''), version: Number(style.version) || 0 };
-      writeCache(current);
+      writeCache(current.css ? current : null);
     }
+    const clean = safeMode() || !current.css ? { css: '', removed: 0 } : sanitizeCustomCSS(current.css);
+    on = !!clean.css;
     setHooks();
-    const clean = safeMode() ? { css: '', removed: 0 } : sanitizeCustomCSS(current.css);
     setStyle(clean.css);
     lastRemoved = clean.removed;
     return clean.removed;
@@ -224,13 +219,13 @@
 
   function boot() {
     const cached = readCache();
-    if (cached) apply(true, cached);  // only ever cached while the switch is on
+    if (cached) apply(cached);  // only ever cached while there's a style
     watchEscape();
     watchScheme();
   }
 
   const api = {
-    FEATURE_KEY, CACHE_KEY, STYLE_ID, MAX_CSS,
+    CACHE_KEY, STYLE_ID, MAX_CSS,
     valueLoadsRemote, stripRemote, sanitizeCustomCSS, apply, boot, safeMode, setSafeMode, scheme,
     get current() { return { ...current }; },
     get lastRemoved() { return lastRemoved; },

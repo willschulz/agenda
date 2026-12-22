@@ -1,4 +1,4 @@
-"""Custom style (Labs switch ``custom_style``): the board's own CSS.
+"""Custom style (Settings › Appearance): the board's own CSS.
 
 One stylesheet per board, stored in the board's database with a short
 history so any change can be undone. People edit it in Settings ›
@@ -14,7 +14,7 @@ browser's own parser before it reaches the page (static/custom_style.js).
 
 The styling API custom CSS should be written against lives here too:
 ``TOKENS`` (CSS custom properties the app reads) and ``HOOKS`` (selectors
-for the board's parts). Both are listed in docs/features/custom_style.md and
+for the board's parts). Both are listed in docs/custom_style.md and
 tests/test_custom_style.py fails if the app stops providing any of them, so
 a style written against them keeps working after updates.
 """

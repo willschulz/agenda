@@ -22,7 +22,43 @@ interface MacTransport {
     suspend fun boardOrder(): String
     /** Posts one sealed mutation body and returns the Mac's durable result. */
     suspend fun postMutation(body: String): MutationResult
+
+    // Meetings recorded on this phone (the Mac's remote_meetings.py). A
+    // transport that can't carry them leaves these as they are, and the
+    // recordings wait on the phone.
+
+    /** `POST /api/remote/meetings/upload`: declare a recording; how much the Mac has. */
+    suspend fun meetingUpload(body: String): MeetingReply = unsupported()
+
+    /** `PUT /api/remote/meetings/audio`: one chunk at exactly [offset]. */
+    suspend fun meetingAudio(meetingId: String, offset: Long, bytes: ByteArray, length: Int = bytes.size): MeetingReply =
+        unsupported()
+
+    /** `POST /api/remote/meetings/finish`: check and file it (safe to repeat). */
+    suspend fun meetingFinish(body: String): MeetingReply = unsupported()
+
+    /** `GET /api/remote/meetings/status`: each id's state on the Mac. */
+    suspend fun meetingStatus(ids: List<String>): Map<String, MeetingReply> = unsupported()
+
+    /** `POST /api/remote/meetings/details`: details changed after filing. */
+    suspend fun meetingDetails(body: String): MeetingReply = unsupported()
 }
+
+private fun unsupported(): Nothing = throw MacException.Failed(501, "This connection can't send meetings.")
+
+/**
+ * The Mac's answer about one recording. [state]: unknown, uploading, filed,
+ * transcribed or removed. [conflict]: a 409, the Mac saying where the upload
+ * really stands ([received]), so the phone carries on from there.
+ */
+data class MeetingReply(
+    val state: String,
+    val received: Long? = null,
+    val macMeetingId: Long? = null,
+    val folder: String? = null,
+    val conflict: Boolean = false,
+    val detail: String? = null,
+)
 
 /** Why a call to the Mac didn't give an answer. */
 sealed class MacException(message: String, cause: Throwable? = null) : IOException(message, cause) {
@@ -68,6 +104,55 @@ class HttpMacTransport(
         return MutationCodec.decodeResult(execute(request))
     }
 
+    override suspend fun meetingUpload(body: String): MeetingReply =
+        meeting(post("/api/remote/meetings/upload", body))
+
+    override suspend fun meetingAudio(meetingId: String, offset: Long, bytes: ByteArray, length: Int): MeetingReply =
+        meeting(
+            Request.Builder()
+                .url("$root/api/remote/meetings/audio?meeting_id=$meetingId&offset=$offset")
+                .header("Authorization", "Bearer $token")
+                .put(bytes.toRequestBody(OCTETS, 0, length))
+                .build(),
+        )
+
+    override suspend fun meetingFinish(body: String): MeetingReply =
+        meeting(post("/api/remote/meetings/finish", body))
+
+    override suspend fun meetingDetails(body: String): MeetingReply =
+        meeting(post("/api/remote/meetings/details", body))
+
+    override suspend fun meetingStatus(ids: List<String>): Map<String, MeetingReply> {
+        val text = get("/api/remote/meetings/status?ids=" + ids.joinToString(","))
+        return MeetingWire.parseStatus(text)
+    }
+
+    private fun post(path: String, body: String): Request = Request.Builder()
+        .url(root + path)
+        .header("Authorization", "Bearer $token")
+        .post(body.toRequestBody(JSON))
+        .build()
+
+    /** Like [execute], but a 409 is an answer (where the upload stands), not a failure. */
+    private suspend fun meeting(request: Request): MeetingReply = withContext(Dispatchers.IO) {
+        val response = try {
+            client.newCall(request).execute()
+        } catch (error: IOException) {
+            throw MacException.Unreachable(error)
+        }
+        response.use {
+            val text = it.body?.string() ?: ""
+            when {
+                it.isSuccessful -> MeetingWire.parseReply(text)
+                it.code == 409 -> MeetingWire.parseReply(text, 409).copy(conflict = true)
+                it.code == 401 || it.code == 403 || it.code == 429 -> throw MacException.Refused(it.code, WireFormat.detail(text))
+                it.code == 400 || it.code == 413 || it.code == 415 || it.code == 422 ->
+                    throw MacException.Rejected(WireFormat.detail(text))
+                else -> throw MacException.Failed(it.code, WireFormat.detail(text))
+            }
+        }
+    }
+
     private suspend fun get(path: String): String = execute(
         Request.Builder().url(root + path).header("Authorization", "Bearer $token").get().build(),
     )
@@ -91,11 +176,12 @@ class HttpMacTransport(
 
     companion object {
         private val JSON = "application/json".toMediaType()
+        private val OCTETS = "application/octet-stream".toMediaType()
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }

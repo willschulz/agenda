@@ -8,6 +8,16 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- Android 14+: know that the tester took a screenshot, to offer sending it as feedback. Gives no access to the image. -->
     <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+    <!-- Meetings: recording in a foreground service (screen off OK), its
+         notification, staying awake while recording, and sending recordings
+         to the Mac later (a scheduled job that survives a restart). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
         android:name=".AgendaApplication"
@@ -30,5 +40,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".meetings.RecorderService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <service
+            android:name=".meetings.MeetingUploadJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

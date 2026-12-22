@@ -16,6 +16,18 @@ final class TutorialModelTests: XCTestCase {
         XCTAssertNoThrow(content = try TutorialContent.decode(data))
     }
 
+    /// Meetings is an ordinary chapter (no Labs switch), offered on a real
+    /// board and left out of Try a sample board, which has no Meetings.
+    func testMeetingsChapterIsOfferedExceptOnTheSampleBoard() throws {
+        let meetings = try XCTUnwrap(content.chapters.first { $0.id == "meetings" })
+        XCTAssertNil(meetings.labs)
+        XCTAssertTrue(meetings.isAvailable(onSampleBoard: false))
+        XCTAssertFalse(meetings.isAvailable(onSampleBoard: true))
+        let board = try XCTUnwrap(content.chapters.first { $0.id == "board" })
+        XCTAssertTrue(board.isAvailable(onSampleBoard: true))
+        XCTAssertFalse(content.chapters.contains { $0.id == "shared-meetings" || $0.id == "sensitive-meetings" })
+    }
+
     func testChaptersDecode() {
         XCTAssertFalse(content.chapters.isEmpty)
         for chapter in content.chapters {

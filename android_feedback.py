@@ -1,4 +1,4 @@
-"""Feedback from a paired Android phone (Labs switch remote_devices).
+"""Feedback from a paired Android phone (remote mode, docs/remote_devices.md).
 
 A tester taps "Send feedback" in Agenda for Android (or answers its offer
 after taking a screenshot). The phone sends a typed note, a screenshot of the

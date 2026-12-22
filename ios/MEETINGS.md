@@ -144,28 +144,28 @@ edited text. What one recording heard before another started (or after
 it stopped) is simply that recording's, and two speakers who are both a
 device's owner with the same name are one person.
 
-## Sharing a meeting with someone else's iPhone (Labs)
+## Sharing a meeting with someone else's iPhone
 
-With **Settings › Labs › Shared meetings** on, up to six people can each
-record the same in-person meeting on their own iPhones: the host shows a
-code (**Invite people in the room** while recording), the others scan it
-(**Join someone's meeting…**) and agree, and the host lets each in. As each
+Up to six people can each record the same in-person meeting on their own
+iPhones: the host shows a code (**Invite people in the room** while
+recording), the others scan it (**Join someone's meeting…**) and agree, and
+the host lets each in. As each
 phone finishes transcribing, its transcript (never audio) goes to everyone
 over the local network, encrypted, relayed by the host's phone. Each person
 files the others' transcripts as more recordings of the meeting, which
 their own Mac combines with everyone named. See
-`docs/features/shared_meetings.md` and
+`docs/shared_meetings.md` and
 `apple/AgendaMeetingCore/SHARED_MEETINGS.md`.
 
-## Marking a meeting sensitive (Labs)
+## Marking a meeting sensitive
 
-With **Settings › Labs › Sensitive meetings** on, a **Sensitive** switch
-joins the meeting's details (before recording, while recording, and on the
-meeting afterwards), and marked meetings show **Sensitive** in the list.
+A **Sensitive** switch sits in the meeting's details (before recording,
+while recording, and on the meeting afterwards), and marked meetings show
+**Sensitive** in the list.
 The mark travels to the Mac as `sensitive` in the transcript, and the Mac
 marks the meeting sensitive there, so an agent reviewing it keeps the
 review on the user's own board. A meeting marked here is shared as
-Sensitive. See `docs/features/sensitive_meetings.md`, "On your iPhone".
+Sensitive. See `docs/sensitive_meetings.md`, "On your iPhone".
 
 ## Privacy
 

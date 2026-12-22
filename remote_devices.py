@@ -1,4 +1,4 @@
-"""Use Agenda on your other devices (Labs switch remote_devices).
+"""Use Agenda on your other devices (Settings › Other devices).
 
 A phone on the user's own tailnet reaches this Mac through `tailscale serve`,
 which proxies https://<the Mac's Tailscale name> to Agenda on 127.0.0.1. Agenda
@@ -7,7 +7,10 @@ so a proxied request, whose Host is the ts.net name, is refused unless
 `remote_refusal` below accepts it. It accepts one only when every one of these
 holds:
 
-- the switch is on;
+- remote access is open (`enabled` below): the user has saved this Mac's
+  Tailscale name *and* paired at least one device that hasn't been revoked.
+  A fresh board has neither, so it accepts nothing remote; revoking the last
+  device closes it again;
 - the peer is loopback (the request came through tailscale serve on this Mac;
   the server never listens anywhere else);
 - the Host is the ts.net name the user configured;
@@ -15,8 +18,8 @@ holds:
   been revoked (tokens are stored as SHA-256 hashes, compared in constant time);
 - the method and path are on REMOTE_ROUTES.
 
-With the switch off nothing here runs for a local request, and every other
-request is refused exactly as before. Tokens never reach a log: Agenda logs
+While remote access isn't open nothing here runs for a local request, and
+every other request is refused exactly as before. Tokens never reach a log: Agenda logs
 the reason for a refusal and the path, never headers.
 
 The tables are this Mac's own (db._migrate_add_remote_devices) and are not
@@ -44,9 +47,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-import features
-
-FEATURE_KEY = "remote_devices"
 SYNC_SCHEMA = 2
 PAIRING_VERSION = 1
 
@@ -62,12 +62,18 @@ REMOTE_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("GET", "/api/sync/conflicts"),
     # A tester's note and screenshot (android_feedback.py), size-capped.
     ("POST", "/api/remote/feedback"),
+    # Meetings recorded on the phone (remote_meetings.py).
+    ("POST", "/api/remote/meetings/upload"),
+    ("PUT", "/api/remote/meetings/audio"),
+    ("POST", "/api/remote/meetings/finish"),
+    ("GET", "/api/remote/meetings/status"),
+    ("POST", "/api/remote/meetings/details"),
 })
 
 LOOPBACK_PEERS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 # Headers a reverse proxy adds. A request that carries one came through a
-# proxy, even if its Host was rewritten to look local, so while the switch is
-# on it's treated as remote (and must pass every check above).
+# proxy, even if its Host was rewritten to look local, so while remote access
+# is open it's treated as remote (and must pass every check above).
 PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "tailscale-user-login",
                  "tailscale-user-name", "tailscale-headers-info")
 # Tailscale's MagicDNS names end in this. Spelled in two parts because the
@@ -89,7 +95,15 @@ TAILSCALE_CANDIDATES = (
 
 
 def enabled(conn: sqlite3.Connection) -> bool:
-    return features.effective_value(conn, FEATURE_KEY) is True
+    """Whether remote access is open: the gate main.py checks before any
+    remote request is considered at all. Open only once the user has done
+    both explicit steps in Settings: saved this Mac's Tailscale name, and
+    paired a device that hasn't been revoked since. (This replaced the Labs
+    switch "remote_devices", whose stored value is now ignored: see
+    features.RETIRED_KEYS.) remote_refusal still checks everything else."""
+    if not configured_name(conn):
+        return False
+    return conn.execute("SELECT 1 FROM remote_devices WHERE revoked_at IS NULL LIMIT 1").fetchone() is not None
 
 
 def _now() -> str:
@@ -336,7 +350,7 @@ def bearer(authorization: Optional[str]) -> str:
 
 def remote_refusal(conn: sqlite3.Connection, *, method: str, path: str, host_name: str,
                    peer: Optional[str], headers) -> Decision:
-    """Decide a remote request (the switch is known to be on)."""
+    """Decide a remote request (remote access is known to be open)."""
     if peer not in LOOPBACK_PEERS:
         return Decision(403, "Agenda answers other devices only through Tailscale on this Mac.")
     expected = configured_name(conn)

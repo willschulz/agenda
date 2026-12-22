@@ -598,6 +598,61 @@
       ]
     },
     {
+      "id": "sensitive-meetings",
+      "title": "Sensitive meetings",
+      "summary": "Mark a meeting so an agent's review of it stays on your board.",
+      "wrapUp": "Mark or unmark any meeting from its window. A sensitive meeting's review stays on your board.",
+      "steps": [
+        {
+          "id": "pick",
+          "onStart": ["close", "click:#meetings-btn"],
+          "anchor": "#meetings-list .meeting-row button",
+          "title": "Pick a meeting",
+          "body": "These are your meetings. Open one you'd rather keep close: a personnel conversation, a health matter, anything that shouldn't leave your board.",
+          "doThis": "Click a meeting",
+          "completeOn": "appear:#meeting-modal[open]",
+          "show": { "do": "click" },
+          "padding": 4,
+          "when": "$('#meetings-list .meeting-row button')"
+        },
+        {
+          "id": "no-meetings",
+          "anchor": "#meetings-list",
+          "when": "!$('#meetings-list .meeting-row button')",
+          "title": "Once you have a meeting",
+          "body": "No meetings here yet. Once you have one (recorded on your iPhone or Mac, or dragged onto the board), open it and click <b>Mark sensitive</b>: when you ask an agent to review it, Agenda tells the agent to keep the whole review on your board.",
+          "padding": 4
+        },
+        {
+          "id": "mark",
+          "anchor": "#meeting-modal .meeting-sensitive-toggle",
+          "when": "$('#meeting-modal[open]') && !$('#meeting-modal .meeting-meta .meeting-sensitive')",
+          "title": "Mark it sensitive",
+          "body": "Every meeting has this button. Nothing is marked until you mark it, one meeting at a time.",
+          "doThis": "Click <b>Mark sensitive</b>",
+          "completeOn": "api:PUT /api/meetings/*/sensitive {\"sensitive\":true}",
+          "show": { "do": "click" },
+          "padding": 4
+        },
+        {
+          "id": "label",
+          "anchor": "#meeting-modal .meeting-meta .meeting-sensitive",
+          "title": "What changes",
+          "body": "The grey <b>Sensitive</b> label shows here and in the Meetings list. When you ask an agent to review this meeting, Agenda tells it to keep the whole review on your board: no summary page for the others, no share links, nothing put into other tools.",
+          "padding": 4,
+          "when": "$('#meeting-modal[open]')"
+        },
+        {
+          "id": "limits",
+          "anchor": "#meeting-modal .meeting-sensitive-toggle",
+          "title": "What it can't do",
+          "body": "Your agent still reads the transcript, so it reaches that agent's AI provider like any conversation. If a meeting mustn't reach any AI service, read it yourself in Agenda. Changed your mind? <b>Unmark sensitive</b> undoes it.",
+          "padding": 4,
+          "when": "$('#meeting-modal[open]')"
+        }
+      ]
+    },
+    {
       "id": "pulse",
       "title": "Pulse",
       "summary": "A local, private look at what to do today and what's gone stale.",
@@ -644,8 +699,8 @@
     {
       "id": "settings",
       "title": "Make it yours",
-      "summary": "Points, rows, sort order, and finding this tour again.",
-      "wrapUp": "Rows, sort order, points and goals are all yours to set, and this tour is in Settings whenever you want it.",
+      "summary": "Points, rows, sort order, how the board looks, your other devices, and finding this tour again.",
+      "wrapUp": "Rows, sort order, points, goals and the board's look are all yours to set, and this tour is in Settings whenever you want it.",
       "steps": [
         {
           "id": "open-settings",
@@ -698,6 +753,30 @@
           "padding": 4
         },
         {
+          "id": "look",
+          "anchor": "#setting-look",
+          "title": "How it looks",
+          "body": "Pick <b>Classic</b> or <b>Alternate</b> to start from, and Light, Auto or Dark just above it.",
+          "onStart": ["settings", "scroll:#setting-custom-style"],
+          "padding": 4
+        },
+        {
+          "id": "custom-style",
+          "anchor": "#custom-style-ask",
+          "also": ["#custom-style-undo"],
+          "title": "Then make it your own",
+          "body": "Ask your AI agent for a change in plain words: with Agenda's agent tools (MCP) connected, it writes your own style and the board updates as you watch. Or write CSS in the box yourself. <b>Undo</b> takes back any change, and if a style ever hides Settings, press <kbd>Esc</kbd> three times quickly.",
+          "padding": 4
+        },
+        {
+          "id": "other-devices",
+          "anchor": "#setting-other-devices",
+          "title": "Your other devices",
+          "body": "Agenda for Android reaches this Mac's board privately over <b>Tailscale</b>. <b>Set up…</b> shows the steps. Nothing can reach this Mac from another device until you pair one, and <b>Remove</b> shuts a device out at once.",
+          "onStart": ["settings", "scroll:#setting-other-devices"],
+          "padding": 4
+        },
+        {
           "id": "replay",
           "anchor": "#setting-replay-tour",
           "title": "Come back any time",
@@ -714,111 +793,6 @@
       ]
     },
     {
-      "id": "sensitive-meetings",
-      "feature": "sensitive_meetings",
-      "title": "Sensitive meetings",
-      "summary": "Mark a meeting so an agent's review of it stays on your board.",
-      "wrapUp": "Mark or unmark any meeting from its window. A sensitive meeting's review stays on your board.",
-      "steps": [
-        {
-          "id": "pick",
-          "onStart": [
-            "close",
-            "click:#meetings-btn"
-          ],
-          "anchor": "#meetings-list .meeting-row button",
-          "title": "Pick a meeting",
-          "body": "These are your meetings. Open one you'd rather keep close: a personnel conversation, a health matter, anything that shouldn't leave your board.",
-          "doThis": "Click a meeting",
-          "missingHint": "No meetings yet. Once you have one (recorded on your iPhone or Mac, or dragged onto the board), come back with <b>Show me</b> in Settings.",
-          "completeOn": "appear:#meeting-modal[open]",
-          "show": {
-            "do": "click"
-          },
-          "padding": 4
-        },
-        {
-          "id": "mark",
-          "anchor": "#meeting-modal .meeting-sensitive-toggle",
-          "when": "!$('#meeting-modal .meeting-meta .meeting-sensitive')",
-          "title": "Mark it sensitive",
-          "body": "This button is here while <b>Sensitive meetings</b> is on. Nothing is marked until you mark it, one meeting at a time.",
-          "doThis": "Click <b>Mark sensitive</b>",
-          "completeOn": "api:PUT /api/meetings/*/sensitive {\"sensitive\":true}",
-          "show": {
-            "do": "click"
-          },
-          "padding": 4
-        },
-        {
-          "id": "label",
-          "anchor": "#meeting-modal .meeting-meta .meeting-sensitive",
-          "title": "What changes",
-          "body": "The grey <b>Sensitive</b> label shows here and in the Meetings list. When you ask an agent to review this meeting, Agenda tells it to keep the whole review on your board: no summary page for the others, no share links, nothing put into other tools.",
-          "padding": 4
-        },
-        {
-          "id": "limits",
-          "anchor": "#meeting-modal .meeting-sensitive-toggle",
-          "title": "What it can't do",
-          "body": "Your agent still reads the transcript, so it reaches that agent's AI provider like any conversation. If a meeting mustn't reach any AI service, read it yourself in Agenda. Changed your mind? <b>Unmark sensitive</b> undoes it.",
-          "padding": 4
-        }
-      ]
-    },
-    {
-      "id": "custom-style",
-      "feature": "custom_style",
-      "title": "Custom style",
-      "summary": "Restyle your board yourself, or have your agent do it.",
-      "wrapUp": "Your style lives under Settings › Appearance. Ask your agent for changes, and Undo takes any of them back.",
-      "steps": [
-        {
-          "id": "ask",
-          "onStart": [
-            "close",
-            "settings",
-            "scroll:#setting-custom-style"
-          ],
-          "anchor": "#custom-style-ask",
-          "title": "Ask your agent",
-          "body": "The easy way to restyle Agenda: tell your AI agent what you'd like, in plain words. With Agenda's agent tools (MCP) connected, it reads your current style, changes just that, and the board updates as you watch.",
-          "padding": 4
-        },
-        {
-          "id": "write",
-          "anchor": "#custom-style-css",
-          "also": [
-            "#custom-style-apply"
-          ],
-          "title": "Or write it yourself",
-          "body": "This box holds the style as CSS. Try one change: type <kbd>:root[data-custom-style][data-scheme] { --radius: 0; }</kbd> for square corners.",
-          "doThis": "Type a change, then press <b>Apply</b>",
-          "completeOn": "api:PUT /api/style",
-          "padding": 4
-        },
-        {
-          "id": "undo",
-          "anchor": "#custom-style-undo",
-          "title": "Undo takes it back",
-          "body": "Every change, yours or your agent's, is kept as a version. <b>Undo</b> goes back one; you can also ask your agent to undo.",
-          "doThis": "Click <b>Undo</b>",
-          "completeOn": "api:POST /api/style/revert",
-          "show": {
-            "do": "click"
-          },
-          "padding": 4
-        },
-        {
-          "id": "rescue",
-          "anchor": "#custom-style-rescue",
-          "title": "If a style goes wrong",
-          "body": "If a style ever hides Settings, press <kbd>Esc</kbd> three times quickly. The style pauses until it changes, so you can fix or undo it.",
-          "padding": 4
-        }
-      ]
-    },
-    {
       "id": "start-with-agent",
       "feature": "start_with_agent",
       "title": "Start with Claude or Codex",
@@ -828,10 +802,7 @@
         {
           "id": "open",
           "reveal": true,
-          "onStart": [
-            "close",
-            "top"
-          ],
+          "onStart": ["close", "top"],
           "anchor": ".todo .todo-agents",
           "keepClear": ".card",
           "placement": "right",
@@ -840,9 +811,7 @@
           "doThis": "Hover a todo and click an agent",
           "missingHint": "Add a todo to any project first, then come back with <b>Show me</b> in Settings.",
           "completeOn": "appear:#agent-start-modal[open]",
-          "show": {
-            "do": "click"
-          },
+          "show": { "do": "click" },
           "allowOutside": true,
           "padding": 2
         },
@@ -856,16 +825,12 @@
         {
           "id": "send",
           "anchor": "#agent-start-cancel",
-          "also": [
-            "#agent-start-go"
-          ],
+          "also": ["#agent-start-go"],
           "title": "You press send",
           "body": "<b>Start</b> opens the agent's own app with the message written but not sent: you check it and send it there. No need to now, so Cancel is fine.",
           "doThis": "Click <b>Cancel</b>",
           "completeOn": "gone:#agent-start-modal[open]",
-          "show": {
-            "do": "click"
-          },
+          "show": { "do": "click" },
           "padding": 3
         }
       ]
@@ -880,10 +845,7 @@
         {
           "id": "open",
           "reveal": true,
-          "onStart": [
-            "close",
-            "top"
-          ],
+          "onStart": ["close", "top"],
           "anchor": ".todo .todo-agents",
           "keepClear": ".card",
           "placement": "right",
@@ -892,9 +854,7 @@
           "doThis": "Hover a todo and click an agent",
           "missingHint": "This needs a todo, and <b>Start with Claude or Codex</b> switched on in Settings. Then come back with <b>Show me</b>.",
           "completeOn": "appear:#agent-start-modal[open]",
-          "show": {
-            "do": "click"
-          },
+          "show": { "do": "click" },
           "allowOutside": true,
           "padding": 2
         },
@@ -912,9 +872,7 @@
           "body": "Choose which model writes suggestions in Settings, under this switch.",
           "doThis": "Click <b>Cancel</b>",
           "completeOn": "gone:#agent-start-modal[open]",
-          "show": {
-            "do": "click"
-          },
+          "show": { "do": "click" },
           "padding": 3
         }
       ]
@@ -928,10 +886,7 @@
       "steps": [
         {
           "id": "month",
-          "onStart": [
-            "close",
-            "top"
-          ],
+          "onStart": ["close", "top"],
           "anchor": "#planner .planner-cal",
           "title": "Your month",
           "body": "While <b>Calendar</b> is on, this takes the place of the dots at the top. A day turns greener as you finish things, and a short bar marks days with todos planned. Click a day to see it.",
@@ -954,9 +909,7 @@
           "body": "Hover a todo to reveal its calendar icon, click it and pick a day. The same menu sets the todo's deadline. You can also drag a todo by its circle onto any day on the calendar.",
           "doThis": "Click the calendar icon on a todo, then <b>Today</b>",
           "completeOn": "api:PATCH /api/todos/* {\"scheduled_date\":\"*\"}",
-          "show": {
-            "do": "click"
-          },
+          "show": { "do": "click" },
           "allowOutside": true,
           "padding": 2
         },
@@ -966,63 +919,6 @@
           "title": "Planned for the day",
           "body": "The todo now shows under its day, and its card shows the day too. Tick it off here or on its card and the circle fills. Hover it for the <b>×</b> that takes it off the day.",
           "padding": 6
-        }
-      ]
-    },
-    {
-      "id": "remote-devices",
-      "feature": "remote_devices",
-      "title": "Use Agenda on your other devices",
-      "summary": "Pair a phone so it can reach this Mac's board over Tailscale.",
-      "wrapUp": "Pair your real phone the same way once Agenda is on it. <b>Remove</b> shuts a device out at once, and switching this off shuts every device out.",
-      "steps": [
-        {
-          "id": "setup",
-          "onStart": ["close", "settings", "click:#setting-open-labs", "scroll:#remote-devices-panel"],
-          "anchor": "#remote-setup",
-          "title": "Set up Tailscale once",
-          "body": "Your phone reaches this Mac through <b>Tailscale</b>, a free app that links your own devices privately. Install it on both, sign in to the same account, and run the command shown here once. Nothing is reachable until you pair a device.",
-          "padding": 4
-        },
-        {
-          "id": "name",
-          "anchor": "#remote-ts-name",
-          "also": ["#remote-ts-save"],
-          "onStart": ["focus"],
-          "title": "This Mac's name",
-          "body": "Agenda fills in this Mac's Tailscale name when it can find it. If the box is empty, copy the name from the Tailscale app: it ends in <kbd>ts.net</kbd>.",
-          "doThis": "Check the name, then click <b>Save</b>",
-          "completeOn": "api:PUT /api/remote/config",
-          "padding": 4
-        },
-        {
-          "id": "add",
-          "anchor": "#remote-device-name",
-          "also": ["#remote-device-add"],
-          "onStart": ["focus"],
-          "title": "Add a device",
-          "body": "Give each phone its own name, so you can tell them apart and remove one without the others. Try it with a practice name.",
-          "doThis": "Type a name, then click <b>Add device</b>",
-          "completeOn": "appear:#remote-pair-qr svg",
-          "missingHint": "Save this Mac's Tailscale name first.",
-          "padding": 4
-        },
-        {
-          "id": "pair",
-          "anchor": "#remote-pair",
-          "title": "Scan it on the phone",
-          "body": "Open Agenda on the phone and scan this code, or copy the code and paste it there. It's shown only this once and it lets the phone in, so don't share it.",
-          "padding": 4
-        },
-        {
-          "id": "remove",
-          "anchor": "#remote-device-list .remote-device-remove",
-          "title": "Remove a device",
-          "body": "Each paired device is listed here with when it last connected. <b>Remove</b> shuts it out at once. This one was practice, so remove it.",
-          "doThis": "Click <b>Remove</b>",
-          "completeOn": "api:DELETE /api/remote/devices/*",
-          "show": { "do": "click" },
-          "padding": 3
         }
       ]
     }

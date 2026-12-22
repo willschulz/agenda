@@ -69,7 +69,8 @@ process.on('exit', cleanup);
 process.on('SIGINT', () => { cleanup(); process.exit(130); });
 
 async function startServer() {
-  const port = await freePort();
+  // AGENDA_TEST_PORT picks the dev server's port (say, to stay in a range you own).
+  const port = Number(process.env.AGENDA_TEST_PORT) || await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agenda-tut-board-'));
   // Meetings the run files, and coding-tool logs the server reads, stay in
   // the throwaway folder, never the user's own.
@@ -463,22 +464,18 @@ const ACT = {
   'settings.edit-rows': () => click('#setting-edit-rows'),
   'settings.rows-done': () => click('#rows-edit-bar [data-rows="done"]'),
   'settings.sort': () => tut('next'),
+  'settings.look': () => tut('next'),
+  'settings.custom-style': () => tut('next'),
+  'settings.other-devices': () => tut('next'),
   'settings.replay': () => tut('next'),
   'settings.iphone': () => tut('next'),
 
   // Feature chapters, opened from the switch's "Show me" in Settings.
   'sensitive-meetings.pick': () => click('#meetings-list .meeting-row button'),
+  'sensitive-meetings.no-meetings': () => tut('next'),
   'sensitive-meetings.mark': () => click('#meeting-modal .meeting-sensitive-toggle'),
   'sensitive-meetings.label': () => tut('next'),
   'sensitive-meetings.limits': () => tut('next'),
-  'custom-style.ask': () => tut('next'),
-  'custom-style.write': async () => {
-    await click('#custom-style-css');
-    await insertText(':root[data-custom-style][data-scheme] { --radius: 0; }');
-    await click('#custom-style-apply');
-  },
-  'custom-style.undo': () => click('#custom-style-undo'),
-  'custom-style.rescue': () => tut('next'),
   'start-with-agent.open': async () => {
     await hover('.todo');
     await click('.todo .todo-agent-btn');
@@ -499,34 +496,21 @@ const ACT = {
     await click('#day-menu [data-day]');
   },
   'calendar.list': () => tut('next'),
-  'remote-devices.setup': () => tut('next'),
-  'remote-devices.name': async () => {
-    // No Tailscale in the walkthrough, so type the name as someone would.
-    await click('#remote-ts-name');
-    await evaluate(`document.getElementById('remote-ts-name').select()`);
-    await insertText('example-mac.example-tailnet' + '.ts' + '.net');  // in parts: the privacy gate refuses tailnet names
-    await click('#remote-ts-save');
-  },
-  'remote-devices.add': async () => {
-    await waitFor(() => evaluate(`!!document.querySelector('#remote-device-add:not([disabled])')`), 5000, 'Add device to be enabled');
-    await click('#remote-device-name');
-    await insertText('Practice phone');
-    await click('#remote-device-add');
-  },
-  'remote-devices.pair': () => tut('next'),
-  'remote-devices.remove': () => click('#remote-device-list .remote-device-remove'),
 };
+
+// A practice meeting, so the Sensitive meetings chapter has one to open.
+// (TUTORIAL_NO_MEETING=1 leaves it out, for the chapter's no-meetings step.)
+const importPracticeMeeting = () => evaluate(`fetch('/api/meetings/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ meeting_id: 'tutorial-walkthrough-1', revision: 1, source: 'mac', markdown: '# Hiring panel debrief',
+      transcript: { title: 'Hiring panel debrief', startedAt: '2026-03-04T15:30:00Z', durationSeconds: 1200,
+        speakers: [{ key: 'S1', label: 'Me', speakingSeconds: 600 }, { key: 'S2', label: 'Robin', speakingSeconds: 500 }],
+        turns: [{ speakerKey: 'S2', start: 1, end: 4, text: 'Let us go over the three candidates.' }] } }) }).then(r => r.ok)`)
+  .then(ok => { if (!ok) throw new Error('could not import the practice meeting'); });
 
 // What a feature's chapter needs on a fresh board before it can run, by
 // switch key. A feature chapter with nothing to set up needs no entry.
 const FEATURE_SETUP = {
   suggest_instructions: () => evaluate(`setAgendaFeature('start_with_agent', true).then(() => true)`),
-  sensitive_meetings: () => evaluate(`fetch('/api/meetings/import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ meeting_id: 'tutorial-walkthrough-1', revision: 1, source: 'mac', markdown: '# Hiring panel debrief',
-      transcript: { title: 'Hiring panel debrief', startedAt: '2026-03-04T15:30:00Z', durationSeconds: 1200,
-        speakers: [{ key: 'S1', label: 'Me', speakingSeconds: 600 }, { key: 'S2', label: 'Robin', speakingSeconds: 500 }],
-        turns: [{ speakerKey: 'S2', start: 1, end: 4, text: 'Let us go over the three candidates.' }] } }) }).then(r => r.ok)`)
-    .then(ok => { if (!ok) throw new Error('could not import the practice meeting'); }),
 };
 
 // ---------------------------------------------------------------------------
@@ -729,6 +713,7 @@ async function main() {
       body: JSON.stringify(${JSON.stringify(Object.fromEntries(preset.map(k => [k, true])))}) }).then(r => r.ok)`);
     if (!ok) fail(`couldn't switch on ${preset.join(', ')}`);
   }
+  if (!process.env.TUTORIAL_NO_MEETING) await importPracticeMeeting();
   await evaluate(`localStorage.setItem('agendaTutorial.progress', JSON.stringify({ v: 2, completed: ['todos'], current: { chapter: 'organize', step: 'later', made: { todo: [999], project: [] } } }))`);
   await S('Page.reload', {});
   await sleep(500);
