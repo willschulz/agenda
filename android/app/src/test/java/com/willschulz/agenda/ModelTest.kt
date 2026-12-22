@@ -155,9 +155,9 @@ class PairingCodeTest {
     }
 
     @Test fun refusesPlainHttpExceptLocalDebug() {
-        val http = json.replace("https://$host", "http://10.0.2.2:8587")
+        val http = json.replace("https://$host", "http://127.0.0.1:8587")
         assertThrows(PairingCode.Invalid::class.java) { PairingCode.parse(http) }
-        assertEquals("http://10.0.2.2:8587", PairingCode.parse(http, allowLocalHttp = true).url)
+        assertEquals("http://127.0.0.1:8587", PairingCode.parse(http, allowLocalHttp = true).url)
         val remoteHttp = json.replace("https://", "http://")
         assertThrows(PairingCode.Invalid::class.java) { PairingCode.parse(remoteHttp, allowLocalHttp = true) }
     }

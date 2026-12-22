@@ -4,9 +4,9 @@ against a dev server's real remote mode (the `remote_devices` Labs switch).
 
 On a real Mac, `tailscale serve` takes HTTPS for the Mac's Tailscale name and
 passes it to Agenda on 127.0.0.1, keeping the Tailscale Host. This does the
-same over plain http on this computer, so the emulator reaches it as
-http://10.0.2.2:<port> (debug builds of the app allow plain http to that
-address only). Everything else (tokens, the allowlist, refusals) is decided by
+same over plain http on this computer. `adb reverse tcp:<port> tcp:<port>`
+lets the emulator (or a phone on USB) reach it as http://127.0.0.1:<port>;
+debug builds of the app allow plain http to that address only. Everything else (tokens, the allowlist, refusals) is decided by
 the dev server itself.
 
     AGENDA_TAILSCALE_CLI=none AGENDA_DEV_PORT=8586 scripts/dev.sh --fresh --no-open &
@@ -15,7 +15,7 @@ the dev server itself.
 
 With --setup (the default) it first turns the switch on in that dev server,
 sets a made-up Tailscale name, adds a device called "Emulator", and writes the
-device's pairing code (pointed at http://10.0.2.2:<port>) to --code-file.
+device's pairing code (pointed at http://127.0.0.1:<port>) to --code-file.
 Standard library only. Refuses the installed Agenda's ports (8552, 8562).
 """
 from __future__ import annotations
@@ -71,7 +71,7 @@ def make_handler(upstream: str, host: str, mac: str, forwarded_for: bool):
                 # Real tailscale serve may send this too. uvicorn trusts it from
                 # loopback and replaces the peer address with it, so the Mac then
                 # refuses the request as not loopback: see android/README.md.
-                headers["X-Forwarded-For"] = "100.64.0.2"
+                headers["X-Forwarded-For"] = "203.0.113.7"  # a documentation address
             connection = http.client.HTTPConnection(target.hostname, target.port, timeout=30)
             try:
                 connection.request(self.command, self.path, body=body, headers=headers)
@@ -119,7 +119,7 @@ def main() -> int:
         sys.exit("Refusing: that's the installed Agenda's port. Start a dev server on its own port.")
 
     if not args.no_setup:
-        code = setup(upstream, args.name, args.device, f"http://10.0.2.2:{args.port}", args.mac)
+        code = setup(upstream, args.name, args.device, f"http://127.0.0.1:{args.port}", args.mac)
         if args.code_file:
             with open(args.code_file, "w") as handle:
                 handle.write(code + "\n")

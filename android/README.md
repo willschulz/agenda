@@ -14,8 +14,8 @@ iPhone uses (`apple/AgendaSyncCore`, `sync_contract.py`).
 - No Google Play services, Firebase, analytics or crash reporting. The only
   network traffic is to the paired Mac.
 - HTTPS only (`res/xml/network_security_config.xml`). Debug builds also allow
-  plain http to the emulator's address for this computer (10.0.2.2) and to
-  localhost, for testing against a dev server.
+  plain http to the device's own loopback address, for testing against a dev
+  server through `adb reverse`.
 - `applicationId com.willschulz.agenda` (debug builds: `.debug`), minSdk 31,
   targetSdk 36.
 
@@ -79,12 +79,13 @@ export ANDROID_HOME=$HOME/Library/Android/sdk
 AGENDA_TAILSCALE_CLI=none AGENDA_DEV_PORT=8586 scripts/dev.sh --fresh --no-open &
 # 2. A stand-in for `tailscale serve`: turns the switch on, sets a made-up
 #    Tailscale name, adds a device and writes its pairing code (pointed at
-#    http://10.0.2.2:8587, the emulator's name for this computer).
+#    http://127.0.0.1:8587 on the phone, which adb reverse carries here).
 python3 android/tools/serve_standin.py --upstream http://127.0.0.1:8586 --port 8587 \
     --code-file /tmp/agenda-pair-code.txt &
 # 3. The emulator (one at a time), headless.
 $ANDROID_HOME/emulator/emulator -avd agenda-pixel -no-window -no-audio -gpu swiftshader_indirect &
 adb wait-for-device
+adb reverse tcp:8587 tcp:8587
 cd android && ./gradlew installDebug
 adb shell am start -n com.willschulz.agenda.debug/com.willschulz.agenda.ui.MainActivity
 ```

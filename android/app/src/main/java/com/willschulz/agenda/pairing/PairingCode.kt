@@ -31,7 +31,8 @@ data class PairingCode(val url: String, val token: String, val mac: String) {
 
         /**
          * Reads a scanned or pasted code. [allowLocalHttp] lets debug builds
-         * pair with a dev server on the emulator's host (10.0.2.2) or this device.
+         * pair with a dev server reached through `adb reverse` (this device's own
+         * loopback address).
          */
         fun parse(raw: String, allowLocalHttp: Boolean = false): PairingCode {
             val text = raw.trim().removePrefix("agenda:").trim()
@@ -52,7 +53,7 @@ data class PairingCode(val url: String, val token: String, val mac: String) {
             return PairingCode(url, token, mac)
         }
 
-        private val LOCAL_HOSTS = setOf("10.0.2.2", "127.0.0.1", "localhost")
+        private val LOCAL_HOSTS = setOf("127.0.0.1", "localhost")
 
         private fun decodeJson(text: String?): JsonObject? = text?.takeIf { it.startsWith("{") }?.let {
             runCatching { json.parseToJsonElement(it).jsonObject }.getOrNull()
