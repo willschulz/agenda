@@ -22,6 +22,10 @@ The details, and what to do if the board doesn't appear, are in
 [Agenda on your iPhone](IPHONE.md). Meetings you record on the iPhone reach
 your Mac the same way.
 
+On an Android phone instead? It's in testing: see [Agenda on
+Android](ANDROID.md), and your agent can walk you through it with
+[ANDROID-PILOT.md](ANDROID-PILOT.md).
+
 ## 3. Change Agenda by asking your agent
 
 If you use an AI coding agent (Claude Code, Codex, Cursor and the like), it

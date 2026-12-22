@@ -4,6 +4,10 @@ Agenda for Android shows your board on an Android phone and lets you change
 it there. It's an early test version: it works, but expect rough edges, and
 tell us what you find.
 
+Testing with your agent? Ask it to follow
+[ANDROID-PILOT.md](ANDROID-PILOT.md): it walks you through the first session
+and the week of testing, and checks with you before it starts.
+
 Your board stays on your Mac. The phone keeps a copy so it can show the
 board, and sends your changes to your Mac over Tailscale, your own private
 network. Nothing goes anywhere else: no Google services, no analytics, no
