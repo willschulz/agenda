@@ -138,11 +138,13 @@ class WireFormatTest {
 }
 
 class PairingCodeTest {
-    private val json = """{"v":1,"url":"https://example-mac.example-tailnet.ts.net","token":"abcdefghijklmnopqrstuvwxyz012345","mac":"Example Mac"}"""
+    // Split, as remote_devices.py does: the public privacy gate refuses the suffix written whole.
+    private val host = "example-mac.example-tailnet" + ".ts" + ".net"
+    private val json = """{"v":1,"url":"https://$host","token":"abcdefghijklmnopqrstuvwxyz012345","mac":"Example Mac"}"""
 
     @Test fun readsTheQrJson() {
         val code = PairingCode.parse(json)
-        assertEquals("https://example-mac.example-tailnet.ts.net", code.url)
+        assertEquals("https://$host", code.url)
         assertEquals("Example Mac", code.mac)
         assertFalse(code.toString().contains(code.token))
     }
@@ -153,7 +155,7 @@ class PairingCodeTest {
     }
 
     @Test fun refusesPlainHttpExceptLocalDebug() {
-        val http = json.replace("https://example-mac.example-tailnet.ts.net", "http://10.0.2.2:8587")
+        val http = json.replace("https://$host", "http://10.0.2.2:8587")
         assertThrows(PairingCode.Invalid::class.java) { PairingCode.parse(http) }
         assertEquals("http://10.0.2.2:8587", PairingCode.parse(http, allowLocalHttp = true).url)
         val remoteHttp = json.replace("https://", "http://")

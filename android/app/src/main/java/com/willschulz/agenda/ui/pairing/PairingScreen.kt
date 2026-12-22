@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.QrCodeScanner
@@ -71,6 +72,8 @@ fun PairingScreen(vm: AgendaViewModel) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) mode = Mode.SCAN else cameraDenied = true
     }
+
+    BackHandler(enabled = mode != Mode.CHOOSE) { mode = Mode.CHOOSE }
 
     fun startScan() {
         vm.resetPairing()
@@ -128,6 +131,17 @@ fun PairingScreen(vm: AgendaViewModel) {
 
         when (mode) {
             Mode.SCAN -> {
+                // Cancel above the preview, so it's on screen without scrolling.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Point the camera at the QR code on your Mac.",
+                        color = p.muted,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { mode = Mode.CHOOSE }) { Text("Cancel") }
+                }
+                Gap(8)
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(16.dp)).background(p.hover),
                 ) {
@@ -136,9 +150,6 @@ fun PairingScreen(vm: AgendaViewModel) {
                         vm.pair(scanned)
                     }, modifier = Modifier.fillMaxSize())
                 }
-                Gap(8)
-                Text("Point the camera at the QR code on your Mac.", color = p.muted, style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = { mode = Mode.CHOOSE }) { Text("Cancel") }
             }
             Mode.PASTE -> {
                 OutlinedTextField(

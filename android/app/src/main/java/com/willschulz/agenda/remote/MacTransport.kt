@@ -29,16 +29,24 @@ sealed class MacException(message: String, cause: Throwable? = null) : IOExcepti
     /** Nothing answered (Mac asleep, Tailscale off, no network). Retry later. */
     class Unreachable(cause: Throwable) : MacException("Can't reach your Mac", cause)
 
-    /** The Mac answered and refused this phone (unpaired, revoked, switch off). */
+    /**
+     * The Mac answered and refused this phone (unpaired, revoked, switch off).
+     * 429 counts too: the Mac sends it only after too many wrong tokens, so this
+     * phone's token is the problem and retrying sooner than its Retry-After won't help.
+     */
     class Refused(val code: Int, val detail: String?) : MacException("Your Mac refused this phone ($code)")
 
     /** The Mac couldn't read a mutation (HTTP 400). Retrying the same bytes won't help. */
     class Rejected(val detail: String?) : MacException("Your Mac couldn't read this change")
 
-    /** Anything else (5xx, 429, a reply that isn't JSON). Retry later. */
+    /** Anything else (5xx, a reply that isn't JSON). Retry later. */
     class Failed(val code: Int, val detail: String?) : MacException("Your Mac had a problem ($code)")
 }
 
+/**
+ * Plain HTTPS with the device token. OkHttp sends no Origin header, which the
+ * Mac requires of remote requests (it would treat one as a browser).
+ */
 class HttpMacTransport(
     private val baseUrl: String,
     private val token: String,
@@ -74,7 +82,7 @@ class HttpMacTransport(
             val text = it.body?.string() ?: ""
             when {
                 it.isSuccessful -> text
-                it.code == 401 || it.code == 403 -> throw MacException.Refused(it.code, WireFormat.detail(text))
+                it.code == 401 || it.code == 403 || it.code == 429 -> throw MacException.Refused(it.code, WireFormat.detail(text))
                 it.code == 400 || it.code == 422 -> throw MacException.Rejected(WireFormat.detail(text))
                 else -> throw MacException.Failed(it.code, WireFormat.detail(text))
             }

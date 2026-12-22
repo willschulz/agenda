@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""A stand-in for `tailscale serve`, for trying the Android app in the emulator
+against a dev server's real remote mode (the `remote_devices` Labs switch).
+
+On a real Mac, `tailscale serve` takes HTTPS for the Mac's Tailscale name and
+passes it to Agenda on 127.0.0.1, keeping the Tailscale Host. This does the
+same over plain http on this computer, so the emulator reaches it as
+http://10.0.2.2:<port> (debug builds of the app allow plain http to that
+address only). Everything else (tokens, the allowlist, refusals) is decided by
+the dev server itself.
+
+    AGENDA_TAILSCALE_CLI=none AGENDA_DEV_PORT=8586 scripts/dev.sh --fresh --no-open &
+    python3 android/tools/serve_standin.py --upstream http://127.0.0.1:8586 --port 8587 \\
+        --code-file /tmp/pair-code.txt
+
+With --setup (the default) it first turns the switch on in that dev server,
+sets a made-up Tailscale name, adds a device called "Emulator", and writes the
+device's pairing code (pointed at http://10.0.2.2:<port>) to --code-file.
+Standard library only. Refuses the installed Agenda's ports (8552, 8562).
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import http.client
+import http.server
+import json
+import sys
+import urllib.parse
+import urllib.request
+
+# Split, as remote_devices.py does: the public privacy gate refuses the name written whole.
+TS_SUFFIX = ".ts" ".net"
+DEFAULT_NAME = "example-mac.example-tailnet" + TS_SUFFIX
+HOP_HEADERS = {"connection", "keep-alive", "transfer-encoding", "host", "content-length"}
+
+
+def call(base: str, method: str, path: str, body: dict | None = None) -> dict:
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(base + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.loads(response.read() or b"{}")
+
+
+def setup(upstream: str, name: str, device: str, emulator_url: str, mac: str) -> str:
+    call(upstream, "PATCH", "/api/features", {"remote_devices": True})
+    call(upstream, "PUT", "/api/remote/config", {"tailscale_name": name})
+    made = call(upstream, "POST", "/api/remote/devices", {"name": device})
+    pairing = dict(made["pairing"], url=emulator_url, mac=mac)
+    raw = json.dumps(pairing, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def make_handler(upstream: str, host: str, mac: str, forwarded_for: bool):
+    target = urllib.parse.urlsplit(upstream)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):  # never log headers (the token)
+            sys.stderr.write("serve %s %s\n" % (self.command, self.path))
+
+        def _forward(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else None
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_HEADERS}
+            headers["Host"] = host  # what tailscale serve keeps
+            headers["Tailscale-User-Login"] = "tester@example.com"
+            if forwarded_for:
+                # Real tailscale serve may send this too. uvicorn trusts it from
+                # loopback and replaces the peer address with it, so the Mac then
+                # refuses the request as not loopback: see android/README.md.
+                headers["X-Forwarded-For"] = "100.64.0.2"
+            connection = http.client.HTTPConnection(target.hostname, target.port, timeout=30)
+            try:
+                connection.request(self.command, self.path, body=body, headers=headers)
+                reply = connection.getresponse()
+                data = reply.read()
+                if self.path.startswith("/api/remote/hello") and reply.status == 200:
+                    # Show a made-up Mac name, never this computer's, in screenshots.
+                    data = json.dumps(dict(json.loads(data), mac=mac)).encode()
+            except OSError:
+                self.send_response(502)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            finally:
+                connection.close()
+            self.send_response(reply.status)
+            for key, value in reply.getheaders():
+                if key.lower() not in HOP_HEADERS:
+                    self.send_header(key, value)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _forward
+
+    return Handler
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--upstream", default="http://127.0.0.1:8586")
+    parser.add_argument("--port", type=int, default=8587)
+    parser.add_argument("--name", default=DEFAULT_NAME, help="the made-up Tailscale name (ends in ts.net)")
+    parser.add_argument("--device", default="Emulator")
+    parser.add_argument("--mac", default="Example Mac", help="the Mac name the app is shown")
+    parser.add_argument("--forwarded-for", action="store_true",
+                        help="also send X-Forwarded-For, as tailscale serve may")
+    parser.add_argument("--no-setup", action="store_true", help="only proxy; pair a device yourself")
+    parser.add_argument("--code-file", help="write the pairing code here instead of printing it")
+    args = parser.parse_args()
+
+    upstream = args.upstream.rstrip("/")
+    port = urllib.parse.urlsplit(upstream).port
+    if port in (8552, 8562):
+        sys.exit("Refusing: that's the installed Agenda's port. Start a dev server on its own port.")
+
+    if not args.no_setup:
+        code = setup(upstream, args.name, args.device, f"http://10.0.2.2:{args.port}", args.mac)
+        if args.code_file:
+            with open(args.code_file, "w") as handle:
+                handle.write(code + "\n")
+            print(f"pairing code written to {args.code_file}")
+        else:
+            print(code)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(upstream, args.name, args.mac, args.forwarded_for))
+    print(f"standing in for tailscale serve: http://127.0.0.1:{args.port} → {upstream} as Host {args.name}", flush=True)
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

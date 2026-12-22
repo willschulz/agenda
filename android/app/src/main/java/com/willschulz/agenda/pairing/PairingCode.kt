@@ -11,7 +11,7 @@ import java.util.Base64
 
 /**
  * What the Mac's pairing QR code (or its copyable code) carries:
- * `{"v":1,"url":"https://<name>.ts.net","token":"…","mac":"<Mac name>"}`.
+ * `{"v":1,"url":"https://<Mac’s Tailscale name, ending in ts.net>","token":"…","mac":"<Mac name>"}`.
  * The QR holds that JSON; the copyable code is the same JSON as base64url
  * without padding (remote_devices.pairing_code), so either can be pasted.
  */

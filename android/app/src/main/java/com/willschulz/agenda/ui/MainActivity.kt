@@ -26,6 +26,8 @@ import com.willschulz.agenda.ui.pairing.PairingScreen
 import com.willschulz.agenda.ui.project.ProjectScreen
 import com.willschulz.agenda.ui.search.SearchScreen
 import com.willschulz.agenda.ui.settings.SettingsScreen
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import com.willschulz.agenda.ui.theme.AgendaTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -54,7 +56,11 @@ class MainActivity : ComponentActivity() {
                 else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            AgendaTheme(dark = dark) { AgendaRoot(vm) }
+            AgendaTheme(dark = dark) {
+                // A Surface gives every screen the theme's text colour (the
+                // pairing screen has no Scaffold of its own).
+                Surface(color = MaterialTheme.colorScheme.background) { AgendaRoot(vm) }
+            }
         }
         // Fresh on open, and every so often while on screen (Agenda never syncs in the background).
         lifecycleScope.launch {
