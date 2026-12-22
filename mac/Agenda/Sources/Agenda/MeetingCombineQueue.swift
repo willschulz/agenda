@@ -85,6 +85,11 @@ final class MeetingCombineQueue {
         var audio_size: Int
         var attendees: [String]
         var project_name: String?
+        /// Sent by Agenda for Android: 1 just me, 2 one-on-one; nil (and
+        /// always for a drop) lets clustering count the voices.
+        var expected_speakers: Int?
+        /// The phone's measured length; 0 for a drop.
+        var duration_seconds: Double?
     }
 
     private func transcribePending(localAPI: URL) async {
@@ -119,12 +124,12 @@ final class MeetingCombineQueue {
             audioPath: item.audio,
             title: item.title,
             startedAt: started,
-            durationSeconds: 0,
+            durationSeconds: item.duration_seconds ?? 0,
             projectName: item.project_name,
             attendees: item.attendees,
             // One other named person: a one-on-one. Otherwise let
             // clustering count the voices.
-            expectedSpeakers: item.attendees.count == 1 ? 2 : nil,
+            expectedSpeakers: item.expected_speakers ?? (item.attendees.count == 1 ? 2 : nil),
             ownerLabel: ownerName.isEmpty ? "Me" : ownerName,
             ownerProfile: profile,
             localeIdentifier: Locale.current.identifier,

@@ -60,6 +60,12 @@ REMOTE_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("POST", "/api/sync/mutations"),
     ("GET", "/api/sync/results"),
     ("GET", "/api/sync/conflicts"),
+    # Meetings recorded on the phone (remote_meetings.py).
+    ("POST", "/api/remote/meetings/upload"),
+    ("PUT", "/api/remote/meetings/audio"),
+    ("POST", "/api/remote/meetings/finish"),
+    ("GET", "/api/remote/meetings/status"),
+    ("POST", "/api/remote/meetings/details"),
 })
 
 LOOPBACK_PEERS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
