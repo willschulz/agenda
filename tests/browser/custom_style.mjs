@@ -109,7 +109,7 @@ async function startChrome() {
   const port = await freePort();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'agenda-custom-style-chrome-'));
   const child = spawn(chromePath(), [
-    '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
+    '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--use-mock-keychain', '--password-store=basic',
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--window-size=1440,900',
     '--hide-scrollbars', '--force-device-scale-factor=1', 'about:blank',
   ], { detached: true, stdio: 'ignore' });
