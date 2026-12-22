@@ -76,8 +76,10 @@ enum LinkApps {
         }.max { $0.address.count < $1.address.count }
     }
 
+    /// The path with `.` and `..` resolved, as a browser's `URL` would, so
+    /// `/docs/../admin` is `/admin` here and in the page's tooltip alike.
     private static func pathOf(_ url: URL) -> String {
-        let path = URLComponents(url: url, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? ""
+        let path = URLComponents(url: url.standardized, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? ""
         return path.isEmpty ? "/" : path
     }
 
