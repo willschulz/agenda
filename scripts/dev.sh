@@ -107,5 +107,5 @@ fi
 # the whole server. main.py ends open board streams on shutdown; the graceful
 # timeout is a backstop so a reload or stop never waits on an open request.
 PYTHONDONTWRITEBYTECODE=1 exec "$PY" -m uvicorn main:app --reload \
-    --timeout-graceful-shutdown 3 \
+    --timeout-graceful-shutdown 3 --no-proxy-headers \
     --host 127.0.0.1 --port "$PORT"

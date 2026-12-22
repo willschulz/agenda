@@ -81,6 +81,10 @@ final class PythonSupervisor: ObservableObject {
             "-m", "uvicorn", "main:app",
             "--host", "127.0.0.1",
             "--port", "\(port)",
+            // Keep the real peer: tailscale serve adds X-Forwarded-For, and
+            // uvicorn would otherwise replace the loopback peer with it, so
+            // remote mode (remote_devices.py) could never see loopback.
+            "--no-proxy-headers",
         ]
         child.currentDirectoryURL = paths.server
         child.standardOutput = stdout
