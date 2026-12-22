@@ -2,7 +2,7 @@
  "chained_scalar_edits": true,
  "daily_goal": 10,
  "day_overrides": [],
- "generated_at": "2026-12-22T01:03:13+00:00",
+ "generated_at": "2026-12-22T01:13:59+00:00",
  "points_enabled": true,
  "row_definitions": [
   {
@@ -28,12 +28,12 @@
  ],
  "rows": {
   "in_development": [
-   "42e97285-11a9-4012-80ff-10cea8794d90"
+   "69ea4c01-9b51-47e7-b680-73082ee60e3e"
   ],
   "top_of_mind": [
-   "f4c52eaf-39e0-48bf-8f12-716264ea0297",
-   "d1c3e942-8ff1-41dc-9224-c5244373fc43",
-   "f26b3e21-ed86-49ef-90b4-f6b53fa3f269"
+   "b4a40638-865b-4777-9500-833732786775",
+   "50d095ba-5f96-4a2e-bea2-37a2752c2df9",
+   "915af7c1-46e6-4f1d-b976-582c07ebbf10"
   ]
  },
  "running_todo_ids": [],
@@ -44,20 +44,20 @@
   "vel_goal": 1.0
  },
  "todo_numbers": {
-  "0171c0c7-733f-4710-8627-88e73dd9aef6": 14,
-  "1500f5f3-7c92-4560-8c5c-3e43bdafd916": 12,
-  "1ef5dcb9-c937-4af1-92f9-e35d5c72350f": 7,
-  "34dce4d2-9daf-44d2-912d-cbf223c8c64d": 3,
-  "4e5ad19a-ba29-420b-a800-1f589aedb69a": 10,
-  "5074b336-25f7-4327-a595-2d274ef07ef9": 13,
-  "55ad090c-a8dc-4a76-9dc5-03d53d2a6975": 11,
-  "7cb6523d-fb46-4915-82de-5fc271576386": 4,
-  "a398a7f3-cb8d-4acf-9564-4626860d0ad9": 2,
-  "c03fc5ce-27e7-4a54-af6a-435d87204741": 8,
-  "c61a1588-51c0-4b06-b777-04bb61756d5f": 5,
-  "d62786f9-1979-4922-a3ba-6bedca44ab91": 15,
-  "e89c203c-35e6-4c47-8277-601cfc7cdd8b": 6,
-  "fb13655e-3068-4931-a0b5-6c749b38e925": 1
+  "176533a8-1a55-4a0e-a2a1-9d42b788dfa0": 3,
+  "18b6a3bb-e67d-4088-a197-fac0e3fb422d": 4,
+  "263c5cd9-216a-479b-9746-eecc6c8eb2a6": 11,
+  "2a0f9b2b-b78c-42a9-bf65-25b308638780": 14,
+  "32a71b49-9d91-4532-bdab-09c74a0cd7b4": 12,
+  "59e89421-92b0-4fb2-b8bf-39dc3c814ea0": 2,
+  "7689f027-601a-4601-a4e7-f8e74c9d6483": 10,
+  "77387df8-46a5-48c4-9527-d8add6d33233": 1,
+  "85e0c2fb-9507-463a-a9d2-079d3b033081": 6,
+  "96929c23-f7cd-42d6-b0af-e6b9033f1622": 5,
+  "96e77b93-3f7f-4a0e-908e-575e12e41e13": 15,
+  "cbd329b8-a7e6-4d42-a466-0b4883390ecd": 7,
+  "d14d472b-69b4-446c-ad14-b131fa4f1e48": 8,
+  "d2efb6ae-33d2-480a-a097-77b55cf861f3": 13
  },
  "touched_todo_ids": []
 }

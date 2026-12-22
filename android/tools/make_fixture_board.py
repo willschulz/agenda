@@ -55,8 +55,11 @@ def main() -> int:
                        "northstars": ["Pick, read and discuss one book a month."]})
         soon = (date.today() + timedelta(days=3)).isoformat()
 
-        def add(project, text, **extra):
-            return call(base, "POST", "/api/todos", {"project_id": project["id"], "text": text, **extra})
+        def add(project, text, effort=None, **extra):
+            todo = call(base, "POST", "/api/todos", {"project_id": project["id"], "text": text, **extra})
+            if effort is not None:  # creating a todo doesn't take effort; an edit does
+                todo = call(base, "PATCH", f"/api/todos/{todo['id']}", {"effort": effort, "effort_set": True})
+            return todo
 
         draft = add(first, "Draft the quarterly update", effort=3, deadline=soon)
         add(first, "Collect the figures", parent_id=draft["id"], effort=2)

@@ -49,10 +49,17 @@ android {
         getByName("test").resources.srcDir(
             rootProject.file("../apple/AgendaSyncCore/Tests/AgendaSyncCoreTests/Fixtures")
         )
+        // The recorded starter board, for the emulator smoke test's fake Mac.
+        getByName("androidTest").assets.srcDir("src/test/resources")
     }
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            // LiveMacTest runs only when this names a dev server; rerun when it changes.
+            it.inputs.property("agendaLiveUrl", System.getenv("AGENDA_LIVE_URL") ?: "")
+            it.environment("AGENDA_LIVE_URL", System.getenv("AGENDA_LIVE_URL") ?: "")
+        }
     }
 
     lint {
