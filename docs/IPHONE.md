@@ -16,7 +16,7 @@ rather than the App Store.
 
 ## Set it up
 
-1. **Update Agenda on your Mac to 0.11.0 or later.** Open Agenda, then
+1. **Update Agenda on your Mac to 0.11.1 or later.** Open Agenda, then
    choose **Agenda → Check for Updates…** from the menu bar and install the
    update. If you don't have Agenda yet, download it from the
    [download page](https://willschulz.github.io/agenda-releases/).
@@ -24,9 +24,10 @@ rather than the App Store.
    turn on **Sync with iPhone and iPad**. It's off until you turn it on.
 3. **Install TestFlight** on your iPhone from the App Store. It's Apple's
    free app for trying apps before they're released.
-4. **Get Agenda in TestFlight.** Open the invitation email or the TestFlight
-   link you were sent, on the iPhone, and follow TestFlight's steps to
-   accept and install Agenda.
+4. **Get Agenda in TestFlight.** Open the TestFlight link you were sent
+   (or the invitation email) on the iPhone, tap **Accept**, then
+   **Install**. TestFlight offers each new test build the same way: open
+   TestFlight and tap **Update**.
 5. **Open Agenda on the iPhone.** After the first sync your projects and
    todos appear. The first time, your Mac has to upload your whole board, so
    give it a few minutes with Agenda open on the Mac. A large board can take
@@ -45,7 +46,8 @@ one of these is the reason:
 - The first upload from your Mac is still going. Leave Agenda open on the
   Mac for a few minutes.
 - **Sync with iPhone and iPad** is off on the Mac, or the Mac still runs a
-  version older than 0.11.0.
+  version older than 0.11.0. (Planned days on the calendar sync from
+  0.11.1.)
 - The Mac and the iPhone are signed in to iCloud with different Apple IDs.
 - Agenda on the Mac is closed, or the Mac is asleep or offline.
 
@@ -56,6 +58,16 @@ so; tap **Open your board**.
 
 A todo marked "waiting for your Mac" means the change is saved on the phone
 and will show on the Mac the next time Agenda there syncs.
+
+## Meetings
+
+The iPhone records in-person meetings too (⋯ › **Meetings**). It
+transcribes on the phone and sends the transcript to Agenda on your Mac,
+which files it on your board; the audio stays on the phone. Several people
+can record the same meeting and swap transcripts
+([shared meetings](shared_meetings.md)), and a meeting marked
+[sensitive](sensitive_meetings.md) stays on your own board. Details:
+[Meeting transcripts](../ios/MEETINGS.md).
 
 ## Labs
 
@@ -90,7 +102,32 @@ deletes nothing, on the Mac or in iCloud. The full policy is in
 ## Technical appendix (for agents)
 
 This section is for an agent helping someone set this up or work out why it
-isn't syncing. Agenda todo 1403.
+isn't syncing.
+
+**Guiding someone through setup.** You can check the Mac; you can't see
+or touch the phone, so ask the person to read you what it shows.
+1. On the Mac, run the checks below (version 0.11.1 or later, Production)
+   and `defaults read com.willschulz.Agenda AgendaSyncWithiPhone` (1 means
+   the switch is on; an error means it was never set, so it's off).
+2. Ask them to confirm the iPhone is signed in to iCloud with the same
+   Apple ID as the Mac (iPhone Settings, their name at the top). You can't
+   check this from the Mac, and it's the most common reason for "Waiting
+   for your Mac".
+3. Walk them through steps 2-5 above one at a time, waiting for each.
+4. While the first upload runs, watch
+   `ls -l ~/Library/Application\ Support/Agenda/CloudKit/engine-state.json`:
+   its time should keep changing. Errors show in Settings → This Mac.
+5. Check both directions: they change one todo on the Mac and see it on the
+   phone (pull down to refresh), then one on the phone and see it on the
+   Mac. Use a todo they don't mind changing, or a new test todo they delete
+   afterwards.
+6. If they use the calendar: Calendar has its own switch on each device
+   (Mac: Settings › Labs; iPhone: ⋯ › gear › Labs). Planned days need 0.11.1
+   on the Mac.
+7. Report the outcome where the person was asked to (an issue, or a note
+   to the maintainer): versions, which steps worked, and the exact words of
+   any message. Never include their board's contents, project names or
+   Apple ID.
 
 **Builds that can sync.** Only the official notarized Mac release from
 0.11.0 on carries the Production iCloud entitlement for container
