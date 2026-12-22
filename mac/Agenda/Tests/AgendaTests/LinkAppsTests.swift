@@ -49,9 +49,12 @@ final class LinkAppsTests: XCTestCase {
         for (link, want) in [
             ("https://example.com", site), ("https://EXAMPLE.com:443/#/p/a%2Fb", site), ("https://example.com/docsx", site),
             ("https://example.com/docs", docs), ("https://example.com/docs/1?x=2#y", docs),
+            ("https://example.com/docs/../admin", site), ("https://example.com/x/../docs/1", docs),
         ] { XCTAssertEqual(LinkApps.match(url(link), in: apps), want, link) }
         for link in ["http://example.com/", "https://example.com:8443/", "https://example.com.evil.test/", "https://sub.example.com/",
-                     "https://example.com@evil.test/", "mailto:a@example.com", "file:///example.com/"] {
+                     "https://example.com@evil.test/", "https://evil.test/?example.com", "https://evil.test/?u=https://example.com/",
+                     "https://evil.test/example.com/", "https://evil.test/#https://example.com/", "https://evil.test:443@example.com.evil.test/",
+                     "mailto:a@example.com", "file:///example.com/", "javascript://example.com/%0Aalert(1)", "example://example.com/"] {
             XCTAssertNil(LinkApps.match(url(link), in: apps), link)
         }
     }

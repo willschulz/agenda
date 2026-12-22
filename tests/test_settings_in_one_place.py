@@ -117,8 +117,15 @@ class LinkAppNameTests(unittest.TestCase):
                 {"address": "https://gone.example/", "app": "Gone", "installed": False}]
         links = {"https://example.com": "Site", "https://EXAMPLE.com:443/#/p/a%2Fb": "Site", "https://example.com/docsx": "Site",
                  "https://example.com/docs/1?x=2": "Docs", "http://example.com/": "", "https://example.com.evil.test/": "",
-                 "https://example.com@evil.test/": "", "https://gone.example/a": "", "mailto:a@example.com": "", "": ""}
+                 "https://example.com@evil.test/": "", "https://evil.test/?example.com": "", "https://evil.test/example.com/": "",
+                 "https://evil.test/#https://example.com/": "", "https://example.com/docs/../admin": "Site",
+                 "https://gone.example/a": "", "mailto:a@example.com": "", "javascript://example.com/%0Aalert(1)": "", "": ""}
         self.assertEqual(dict(zip(links, self.names(apps, list(links)))), links)
+
+    def test_a_gone_app_means_the_browser_not_a_broader_sites_app(self):
+        apps = [{"address": "https://example.com/", "app": "Site", "installed": True},
+                {"address": "https://example.com/docs", "app": "Docs", "installed": False}]
+        self.assertEqual(self.names(apps, ["https://example.com/docs/1", "https://example.com/x"]), ["", "Site"])
 
 
 class DrawerMarkupTests(unittest.TestCase):

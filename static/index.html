@@ -4291,12 +4291,15 @@ function linkAppName(href) {
   if (!_linkApps.length) return '';
   let url;
   try { url = new URL(href); } catch { return ''; }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
   const best = _linkApps.filter(a => {
     const base = new URL(a.address);
-    return a.installed && url.origin === base.origin
+    return url.origin === base.origin
       && (url.pathname === base.pathname || url.pathname.startsWith(base.pathname.replace(/\/?$/, '/')));
   }).sort((a, b) => b.address.length - a.address.length)[0];
-  return best ? best.app : '';
+  // As in the Mac app: the closest site wins, and if its app is gone the link
+  // goes to the browser (not to a broader site's app).
+  return best && best.installed ? best.app : '';
 }
 
 (function wireLinkApps() {
