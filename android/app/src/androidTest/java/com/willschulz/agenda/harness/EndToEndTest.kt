@@ -191,10 +191,16 @@ class EndToEndTest {
             compose.waitFor(hasTestTag("feedback-note"))
             compose.onNodeWithTag("feedback-note").performTextInput("Offered after a screenshot.")
             compose.onNodeWithTag("feedback-send").performScrollTo().performClick()
-            mac.eventually("the offered feedback, with its screenshot") {
-                val items = it.feedback()
-                items.length() == before + 1 && items.getJSONObject(0).getString("screen") == "Board" &&
-                    !items.getJSONObject(0).isNull("screenshot_path")
+            // Encoding a full-screen PNG and sending it is slow on a software-rendered CI emulator.
+            try {
+                mac.eventually("the offered feedback, with its screenshot", 60_000) {
+                    val items = it.feedback()
+                    items.length() == before + 1 && items.getJSONObject(0).getString("screen") == "Board" &&
+                        !items.getJSONObject(0).isNull("screenshot_path")
+                }
+            } catch (error: AssertionError) {
+                throw AssertionError("${error.message}; the Mac has ${mac.feedback()}; the phone still holds " +
+                    "${app.feedback.items().map { it.screen }}", error)
             }
             compose.waitFor(hasText("Feedback sent to", substring = true))
         }
