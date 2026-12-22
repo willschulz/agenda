@@ -104,6 +104,9 @@ picked up and driven by local coding agents such as Claude Code and Cursor.
 - **Links to todos**: `agenda://todo/<number>` in a note, an email or a web
   page opens that todo on this Mac. A link only shows the todo
   ([docs/todo_links.md](docs/todo_links.md)).
+- **Links in their own app**: links in briefs and notes open in your browser;
+  **Settings → This Mac → Open links in** sends one site's links to its Mac app
+  instead ([docs/link_apps.md](docs/link_apps.md)).
 
 ## Getting started (development)
 

@@ -36,7 +36,9 @@ def page_function(name):
 HARNESS = r"""
 const els = {};
 const document = { getElementById: id => (els[id] ||= { id, hidden: true, checked: false,
-  disabled: false, textContent: '' }) };
+  disabled: false, textContent: '', children: [], replaceChildren(...kids) { this.children = kids; } }) };
+const el = (tag, attrs, kids) => ({ tag, attrs, kids });
+let _linkApps = [];
 for (const id of ['setting-this-mac', 'setting-about']) document.getElementById(id).hidden = true;
 const toasts = [];
 function toast(m) { toasts.push(m); }
@@ -57,7 +59,8 @@ const window = {};
     sync: els['setting-mac-sync-status'].textContent,
     syncDisabled: els['setting-mac-sync'].disabled,
     login: els['setting-mac-login-status'].textContent,
-    version: els['setting-about-version'].textContent, sent, toasts };
+    version: els['setting-about-version'].textContent, sent, toasts,
+    linkApps: els['setting-link-apps'].hidden };
   console.log(JSON.stringify(out));
 })();
 """
@@ -69,7 +72,7 @@ class ThisMacSectionTests(unittest.TestCase):
     def setUpClass(cls):
         functions = "\n".join(page_function(n) for n in (
             "agendaNativeSettingsBridge", "thisMacSettingsAvailable",
-            "nativeSettingsRequest", "renderThisMac", "refreshThisMac"))
+            "nativeSettingsRequest", "renderThisMac", "refreshThisMac", "renderLinkApps"))
         script = HARNESS % {"functions": functions, "state": json.dumps(STATE)}
         run = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
         if run.returncode:
@@ -89,6 +92,33 @@ class ThisMacSectionTests(unittest.TestCase):
         self.assertEqual(b["version"], "Agenda 1.2.3 (45)")
         self.assertEqual(b["sent"], [{"action": "state"}])
         self.assertEqual(b["toasts"], [])
+
+    def test_open_links_in_is_hidden_for_a_mac_app_without_it(self):
+        self.assertTrue(self.out["bridge"]["linkApps"])
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node to run the page's functions")
+class LinkAppNameTests(unittest.TestCase):
+    """Open links in (docs/link_apps.md): the tooltip's rule is LinkApps.match's."""
+
+    def names(self, apps, links):
+        script = (f"let _linkApps = {json.dumps(apps)};\n{page_function('linkAppName')}\n"
+                  f"console.log(JSON.stringify({json.dumps(links)}.map(linkAppName)));")
+        run = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
+
+    def test_nothing_set_up_leaves_every_link_alone(self):
+        self.assertEqual(self.names([], ["https://example.com/", "https://example.org/a", "mailto:a@example.com"]), ["", "", ""])
+
+    def test_only_the_chosen_sites_links(self):
+        apps = [{"address": "https://example.com/", "app": "Site", "installed": True},
+                {"address": "https://example.com/docs", "app": "Docs", "installed": True},
+                {"address": "https://gone.example/", "app": "Gone", "installed": False}]
+        links = {"https://example.com": "Site", "https://EXAMPLE.com:443/#/p/a%2Fb": "Site", "https://example.com/docsx": "Site",
+                 "https://example.com/docs/1?x=2": "Docs", "http://example.com/": "", "https://example.com.evil.test/": "",
+                 "https://example.com@evil.test/": "", "https://gone.example/a": "", "mailto:a@example.com": "", "": ""}
+        self.assertEqual(dict(zip(links, self.names(apps, list(links)))), links)
 
 
 class DrawerMarkupTests(unittest.TestCase):

@@ -777,6 +777,15 @@
           "padding": 4
         },
         {
+          "id": "link-apps",
+          "anchor": "#setting-link-apps",
+          "title": "Links in their own app",
+          "body": "Links in briefs and notes open in your browser. If a site has its own Mac app, click <b>Use an app for a site…</b>, give the site's address and choose the app: its links open there from then on.",
+          "when": "!!document.querySelector('#setting-link-apps:not([hidden])')",
+          "onStart": ["settings", "scroll:#setting-link-apps"],
+          "padding": 4
+        },
+        {
           "id": "replay",
           "anchor": "#setting-replay-tour",
           "title": "Come back any time",

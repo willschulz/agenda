@@ -110,7 +110,8 @@ final class ClipboardBridge: NSObject, WKScriptMessageHandler {
 
 /// Note markdown (and any other `<a href>`) must not navigate the Agenda
 /// WKWebView: there is no back button, so an in-app load of GitHub/Docs/etc.
-/// traps the session until restart. http(s) opens in Google Chrome when that
+/// traps the session until restart. A site the user gave an app in Settings
+/// (LinkApps) opens there; other http(s) links open in Google Chrome when that
 /// app is installed; other schemes use the system default handler.
 enum AgendaLinkPolicy {
     static func shouldOpenExternally(_ url: URL, appOrigin: URL?) -> Bool {
@@ -146,6 +147,20 @@ enum AgendaLinkPolicy {
     }
 
     static func open(_ url: URL) {
+        // An app that's gone, or that won't take the link: the browser, as usual.
+        guard let choice = LinkApps.match(url, in: LinkApps.load()), choice.isInstalled else {
+            return openInBrowser(url)
+        }
+        NSWorkspace.shared.open(
+            [url],
+            withApplicationAt: URL(fileURLWithPath: choice.app, isDirectory: true),
+            configuration: NSWorkspace.OpenConfiguration()
+        ) { _, error in
+            if error != nil { DispatchQueue.main.async { openInBrowser(url) } }
+        }
+    }
+
+    static func openInBrowser(_ url: URL) {
         let scheme = url.scheme?.lowercased()
         if scheme == "http" || scheme == "https",
            let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") {

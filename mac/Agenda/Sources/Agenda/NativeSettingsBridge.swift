@@ -20,6 +20,8 @@ import WebKit
 //   {"action": "state"}
 //   {"action": "setSync", "value": true}
 //   {"action": "setLaunchAtLogin", "value": false}
+//   {"action": "addLinkApp", "value": "https://example.com"}   (asks which app)
+//   {"action": "removeLinkApp", "value": "https://example.com/"}
 //   {"action": "checkForUpdates" | "revealBackups" | "revealAgentPack"
 //              | "reportProblem" | "openLoginItems"}
 
@@ -37,6 +39,8 @@ struct NativeSettingsState: Equatable {
     var launchAtLoginMessage: String?
     var launchAtLoginNeedsApproval: Bool
     var canCheckForUpdates: Bool
+    /// Sites whose links open in an app (LinkApps); none until the user adds one.
+    var linkApps: [LinkApp] = []
 
     /// The reply sent to the page: only JSON-friendly values.
     var dictionary: [String: Any] {
@@ -56,6 +60,9 @@ struct NativeSettingsState: Equatable {
                 "needsApproval": launchAtLoginNeedsApproval,
             ] as [String: Any],
             "canCheckForUpdates": canCheckForUpdates,
+            "linkApps": linkApps.map {
+                ["address": $0.address, "app": $0.appName, "installed": $0.isInstalled] as [String: Any]
+            },
         ]
     }
 }
@@ -72,6 +79,8 @@ enum NativeSettingsRequest: Equatable {
     case state
     case setSync(Bool)
     case setLaunchAtLogin(Bool)
+    case addLinkApp(String)
+    case removeLinkApp(String)
     case perform(NativeSettingsAction)
 
     /// Parses a message body from the page; nil if it isn't one we know.
@@ -93,6 +102,9 @@ enum NativeSettingsRequest: Equatable {
         case "setLaunchAtLogin":
             guard let flag else { return nil }
             self = .setLaunchAtLogin(flag)
+        case "addLinkApp", "removeLinkApp":
+            guard let address = object["value"] as? String, address.count <= 2000 else { return nil }
+            self = action == "addLinkApp" ? .addLinkApp(address) : .removeLinkApp(address)
         default:
             guard let named = NativeSettingsAction(rawValue: action) else { return nil }
             self = .perform(named)
@@ -107,6 +119,9 @@ protocol NativeSettingsHost: AnyObject {
     func currentState() -> NativeSettingsState
     func setCloudSync(_ enabled: Bool)
     func setLaunchAtLogin(_ enabled: Bool)
+    /// Asks the user which app opens this site's links, and remembers it.
+    func addLinkApp(_ address: String)
+    func removeLinkApp(_ address: String)
     func perform(_ action: NativeSettingsAction)
 }
 
@@ -134,6 +149,13 @@ final class NativeSettingsBridge: NSObject, WKScriptMessageHandlerWithReply {
             host.setCloudSync(enabled)
         case .setLaunchAtLogin(let enabled):
             host.setLaunchAtLogin(enabled)
+        case .addLinkApp(let typed):
+            guard let address = LinkApps.normalized(typed) else {
+                return (nil, "That isn't a web address. Try one like https://example.com")
+            }
+            host.addLinkApp(address)
+        case .removeLinkApp(let address):
+            host.removeLinkApp(address)
         case .perform(let action):
             host.perform(action)
         }
@@ -200,7 +222,8 @@ final class MacSettingsHost: NativeSettingsHost {
             launchAtLogin: loginItemController.enabled,
             launchAtLoginMessage: message,
             launchAtLoginNeedsApproval: message?.contains("Approval required") == true,
-            canCheckForUpdates: updater.canCheckForUpdates
+            canCheckForUpdates: updater.canCheckForUpdates,
+            linkApps: LinkApps.load()
         )
     }
 
@@ -210,6 +233,17 @@ final class MacSettingsHost: NativeSettingsHost {
 
     func setLaunchAtLogin(_ enabled: Bool) {
         loginItemController.setEnabled(enabled)
+    }
+
+    // The page only names the site. Which app is the user's choice in a
+    // native panel, so nothing on the page can point links at a program.
+    func addLinkApp(_ address: String) {
+        guard let app = LinkApps.chooseApp(for: address) else { return }
+        LinkApps.save(LinkApps.adding(LinkApp(address: address, app: app), to: LinkApps.load()))
+    }
+
+    func removeLinkApp(_ address: String) {
+        LinkApps.save(LinkApps.load().filter { $0.address != address })
     }
 
     func perform(_ action: NativeSettingsAction) {

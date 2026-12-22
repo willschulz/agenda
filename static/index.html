@@ -453,6 +453,11 @@
   /* "This Mac": the Mac app's own settings (native bridge only) */
   #setting-this-mac[hidden], #setting-about[hidden], #setting-this-mac [hidden] { display: none; }
   #setting-this-mac .feature-row { margin-bottom: 14px; }
+  /* Open links in: one line per site that has its own app (link_apps.md). */
+  .link-app { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text); }
+  .link-app span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  .link-app-add { display: flex; gap: 6px; }
+  .link-app-add input { flex: 1 1 auto; min-width: 0; font-size: 13px; padding: 5px 8px; }
   .feature-list { display: flex; flex-direction: column; gap: 14px; }
   .feature-row { display: flex; flex-direction: column; gap: 4px; }
   .feature-row .search-toggle-label { text-transform: none; font-weight: 400; }
@@ -3822,6 +3827,16 @@
       <p class="settings-hint" id="setting-mac-login-status"></p>
       <div><button id="setting-mac-login-items" class="rows-btn small ghost" type="button" hidden>Open Login Items Settings</button></div>
     </div>
+    <div class="feature-row" id="setting-link-apps" hidden>
+      <div class="feature-row-title">Open links in</div>
+      <div id="setting-link-apps-list"></div>
+      <form class="link-app-add" id="setting-link-app-form" hidden>
+        <input type="text" id="setting-link-app-address" placeholder="https://example.com" aria-label="Web address" autocomplete="off" spellcheck="false" />
+        <button class="rows-btn small primary" type="submit">Choose App…</button>
+      </form>
+      <div><button id="setting-link-app-add" class="rows-btn small" type="button">Use an app for a site…</button></div>
+      <p class="settings-hint">If a site you use has its own Mac app, links to it in briefs and notes can open there.</p>
+    </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="rows-btn small" type="button" data-mac-action="checkForUpdates" id="setting-mac-updates">Check for Updates…</button>
       <button class="rows-btn small" type="button" data-mac-action="revealBackups">Reveal Backups in Finder</button>
@@ -4227,11 +4242,73 @@ function renderThisMac(state) {
   document.getElementById('setting-mac-login-status').textContent = login.message || '';
   document.getElementById('setting-mac-login-items').hidden = login.needsApproval !== true;
   document.getElementById('setting-mac-updates').disabled = state.canCheckForUpdates !== true;
+  renderLinkApps(state.linkApps);
   document.getElementById('setting-about-version').textContent =
     `Agenda ${state.version} (${state.build})`;
   document.getElementById('setting-about-address').textContent =
     `Local data: ${state.localAddress || 'Starting…'}`;
 }
+
+// Sites whose links open in a Mac app (LinkApps.swift, docs/link_apps.md).
+// Empty until the user adds one: every link then opens in the browser. The
+// Mac app decides where a link goes; the page only says so in a tooltip.
+let _linkApps = [];
+
+function renderLinkApps(apps) {
+  const group = document.getElementById('setting-link-apps');
+  if (!group) return;
+  group.hidden = !Array.isArray(apps);  // a Mac app from before this setting
+  _linkApps = Array.isArray(apps) ? apps : [];
+  const line = (text, ...rest) => el('div', { class: 'link-app' }, [el('span', {}, [text]), ...rest]);
+  document.getElementById('setting-link-apps-list').replaceChildren(
+    ..._linkApps.map(a => line(
+      `${a.address.replace(/^https:\/\//, '').replace(/\/$/, '')}: ${a.app}` + (a.installed ? '' : ' (not found, so your browser)'),
+      el('button', { type: 'button', class: 'feature-learn', 'aria-label': `Stop using ${a.app} for ${a.address}`,
+        onclick: () => changeLinkApps({ action: 'removeLinkApp', value: a.address }) }, ['Remove']))),
+    line(_linkApps.length ? 'Everything else: your browser' : 'Your browser'));
+}
+
+/** Resolves to whether the Mac app took the change. */
+async function changeLinkApps(message) {
+  try {
+    renderThisMac(await nativeSettingsRequest(message));
+    return true;
+  } catch (err) {
+    toast(String(err.message || err));
+    return false;
+  }
+}
+
+/** The app a link opens in, or '' for the browser. The same rule as LinkApps.match. */
+function linkAppName(href) {
+  if (!_linkApps.length) return '';
+  let url;
+  try { url = new URL(href); } catch { return ''; }
+  const best = _linkApps.filter(a => {
+    const base = new URL(a.address);
+    return a.installed && url.origin === base.origin
+      && (url.pathname === base.pathname || url.pathname.startsWith(base.pathname.replace(/\/?$/, '/')));
+  }).sort((a, b) => b.address.length - a.address.length)[0];
+  return best ? best.app : '';
+}
+
+(function wireLinkApps() {
+  const form = document.getElementById('setting-link-app-form');
+  const add = document.getElementById('setting-link-app-add');
+  const address = document.getElementById('setting-link-app-address');
+  if (!form) return;
+  if (thisMacSettingsAvailable()) {  // the choices so far, for the tooltips
+    nativeSettingsRequest({ action: 'state' }).then(s => renderLinkApps(s.linkApps)).catch(() => {});
+  }
+  add.addEventListener('click', () => { form.hidden = false; add.hidden = true; address.focus(); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const before = JSON.stringify(_linkApps);
+    if (!await changeLinkApps({ action: 'addLinkApp', value: address.value })) return;
+    if (JSON.stringify(_linkApps) === before) return;  // the app panel was cancelled
+    address.value = ''; form.hidden = true; add.hidden = false;
+  });
+})();
 
 async function refreshThisMac(message = { action: 'state' }) {
   if (!thisMacSettingsAvailable()) { renderThisMac(null); return; }
@@ -8444,6 +8521,8 @@ function _sanitizeMdNode(node) {
         child.setAttribute('href', href);
         child.setAttribute('target', '_blank');
         child.setAttribute('rel', 'noopener noreferrer');
+        const app = linkAppName(href);
+        if (app) child.setAttribute('title', `Opens in ${app}`);
       } else {
         _sanitizeMdNode(child);
         child.replaceWith(...child.childNodes);

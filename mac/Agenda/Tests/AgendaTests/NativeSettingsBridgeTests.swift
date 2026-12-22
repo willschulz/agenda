@@ -18,6 +18,10 @@ private final class FakeSettingsHost: NativeSettingsHost {
         if state.syncAvailable { state.syncEnabled = enabled }
     }
     func setLaunchAtLogin(_ enabled: Bool) { state.launchAtLogin = enabled }
+    func addLinkApp(_ address: String) {
+        state.linkApps = LinkApps.adding(LinkApp(address: address, app: "/Applications/Example.app"), to: state.linkApps)
+    }
+    func removeLinkApp(_ address: String) { state.linkApps.removeAll { $0.address == address } }
     func perform(_ action: NativeSettingsAction) { performed.append(action) }
 }
 
@@ -84,6 +88,28 @@ final class NativeSettingsBridgeTests: XCTestCase {
             XCTAssertNil(result.error)
         }
         XCTAssertEqual(host.performed, NativeSettingsAction.allCases)
+    }
+
+    func testLinkApps() throws {
+        let host = FakeSettingsHost()
+        func apps(_ body: [String: Any]) throws -> [[String: Any]] {
+            let result = NativeSettingsBridge.respond(to: body, host: host)
+            let reply = try XCTUnwrap(result.reply as? [String: Any])
+            XCTAssertTrue(JSONSerialization.isValidJSONObject(reply))
+            return try XCTUnwrap(reply["linkApps"] as? [[String: Any]])
+        }
+        XCTAssertTrue(try apps(["action": "state"]).isEmpty)
+        let added = try apps(["action": "addLinkApp", "value": "Example.com"])
+        XCTAssertEqual(added.count, 1)
+        XCTAssertEqual(added[0]["address"] as? String, "https://example.com/")
+        XCTAssertEqual(added[0]["app"] as? String, "Example")
+        XCTAssertEqual(added[0]["installed"] as? Bool, false)
+
+        XCTAssertNotNil(NativeSettingsBridge.respond(to: ["action": "addLinkApp", "value": "file:///etc"], host: host).error)
+        for value: Any in [1, NSNull(), String(repeating: "a", count: 2001)] {
+            XCTAssertNotNil(NativeSettingsBridge.respond(to: ["action": "addLinkApp", "value": value], host: host).error)
+        }
+        XCTAssertTrue(try apps(["action": "removeLinkApp", "value": "https://example.com/"]).isEmpty)
     }
 
     func testUnknownMessagesAreRefused() {

@@ -467,6 +467,7 @@ const ACT = {
   'settings.look': () => tut('next'),
   'settings.custom-style': () => tut('next'),
   'settings.other-devices': () => tut('next'),
+  'settings.link-apps': () => tut('next'),  // in the Mac app only; tests/browser/link_apps.mjs plays it
   'settings.replay': () => tut('next'),
   'settings.iphone': () => tut('next'),
 
