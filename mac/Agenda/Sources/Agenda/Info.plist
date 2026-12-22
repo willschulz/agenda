@@ -26,9 +26,9 @@
          CFBundleVersion is the build number and must increase monotonically
          for Sparkle to recognize an update. -->
     <key>CFBundleVersion</key>
-    <string>26</string>
+    <string>27</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.11.1</string>
+    <string>0.11.2</string>
 
     <!-- agenda://todo/<number> opens that todo (TodoLink.swift). -->
     <key>CFBundleURLTypes</key>
