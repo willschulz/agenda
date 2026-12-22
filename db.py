@@ -979,6 +979,30 @@ def _migrate_add_feature_flags(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _migrate_add_remote_devices(conn: sqlite3.Connection) -> None:
+    """Idempotent: devices paired with this Mac and remote-mode settings, for
+    the Labs switch remote_devices (remote_devices.py,
+    docs/features/remote_devices.md). Only token hashes are stored. Rows are
+    never deleted: revoking sets revoked_at, and turning the switch off
+    leaves both tables alone. Neither table is part of iCloud sync."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS remote_devices (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          name          TEXT NOT NULL,
+          token_hash    TEXT NOT NULL UNIQUE,
+          created_at    TEXT NOT NULL,
+          last_seen_at  TEXT,
+          revoked_at    TEXT
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS remote_settings (
+          key    TEXT PRIMARY KEY,
+          value  TEXT NOT NULL
+        )
+    """)
+
+
 def get_settings() -> dict:
     """Return the single settings row as a dict."""
     row = get_conn().execute("SELECT * FROM settings WHERE id = 1").fetchone()
@@ -1120,6 +1144,7 @@ def init_schema() -> None:
     _migrate_add_board_sort(conn)
     _migrate_add_todo_touched(conn)
     _migrate_add_feature_flags(conn)
+    _migrate_add_remote_devices(conn)
     custom_style.migrate(conn)
     meeting_store.migrate(conn)
     meeting_shred.migrate(conn)

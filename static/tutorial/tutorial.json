@@ -968,6 +968,63 @@
           "padding": 6
         }
       ]
+    },
+    {
+      "id": "remote-devices",
+      "feature": "remote_devices",
+      "title": "Use Agenda on your other devices",
+      "summary": "Pair a phone so it can reach this Mac's board over Tailscale.",
+      "wrapUp": "Pair your real phone the same way once Agenda is on it. <b>Remove</b> shuts a device out at once, and switching this off shuts every device out.",
+      "steps": [
+        {
+          "id": "setup",
+          "onStart": ["close", "settings", "click:#setting-open-labs", "scroll:#remote-devices-panel"],
+          "anchor": "#remote-setup",
+          "title": "Set up Tailscale once",
+          "body": "Your phone reaches this Mac through <b>Tailscale</b>, a free app that links your own devices privately. Install it on both, sign in to the same account, and run the command shown here once. Nothing is reachable until you pair a device.",
+          "padding": 4
+        },
+        {
+          "id": "name",
+          "anchor": "#remote-ts-name",
+          "also": ["#remote-ts-save"],
+          "onStart": ["focus"],
+          "title": "This Mac's name",
+          "body": "Agenda fills in this Mac's Tailscale name when it can find it. If the box is empty, copy the name from the Tailscale app: it ends in <kbd>ts.net</kbd>.",
+          "doThis": "Check the name, then click <b>Save</b>",
+          "completeOn": "api:PUT /api/remote/config",
+          "padding": 4
+        },
+        {
+          "id": "add",
+          "anchor": "#remote-device-name",
+          "also": ["#remote-device-add"],
+          "onStart": ["focus"],
+          "title": "Add a device",
+          "body": "Give each phone its own name, so you can tell them apart and remove one without the others. Try it with a practice name.",
+          "doThis": "Type a name, then click <b>Add device</b>",
+          "completeOn": "appear:#remote-pair-qr svg",
+          "missingHint": "Save this Mac's Tailscale name first.",
+          "padding": 4
+        },
+        {
+          "id": "pair",
+          "anchor": "#remote-pair",
+          "title": "Scan it on the phone",
+          "body": "Open Agenda on the phone and scan this code, or copy the code and paste it there. It's shown only this once and it lets the phone in, so don't share it.",
+          "padding": 4
+        },
+        {
+          "id": "remove",
+          "anchor": "#remote-device-list .remote-device-remove",
+          "title": "Remove a device",
+          "body": "Each paired device is listed here with when it last connected. <b>Remove</b> shuts it out at once. This one was practice, so remove it.",
+          "doThis": "Click <b>Remove</b>",
+          "completeOn": "api:DELETE /api/remote/devices/*",
+          "show": { "do": "click" },
+          "padding": 3
+        }
+      ]
     }
   ]
 }

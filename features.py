@@ -144,6 +144,19 @@ FEATURES: tuple[Feature, ...] = (
         contributors=("danny-daneri",),
         tutorial="web:calendar",
     ),
+    Feature(
+        key="remote_devices",
+        label="Use Agenda on your other devices",
+        summary="Lets a phone you pair here, such as Agenda for Android, reach this Mac's board "
+                "privately over Tailscale. Nothing is reachable until you pair a device.",
+        kind="bool",
+        default=False,
+        scope="board",
+        stage="labs",
+        doc="remote_devices.md",
+        contributors=("willschulz",),
+        tutorial="web:remote-devices",
+    ),
 )
 
 

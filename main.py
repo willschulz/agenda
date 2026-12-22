@@ -49,6 +49,7 @@ import meeting_crypto_trial
 import meeting_drop
 import meeting_shred
 import meeting_store
+import remote_devices
 import suggest
 import sync_recovery
 import sync_tombstones
@@ -1059,11 +1060,41 @@ def request_refusal(method: str, host: Optional[str], origin: Optional[str]) -> 
     return None
 
 
+def _remote_mode_on() -> bool:
+    try:
+        return remote_devices.enabled(db.get_conn())
+    except sqlite3.Error:
+        return False
+
+
 @app.middleware("http")
 async def _refuse_other_sites(request: Request, call_next):
     """Refuse requests another website makes through the visitor's browser
-    (see request_refusal). Added last, so it runs before every other check."""
-    reason = request_refusal(request.method, request.headers.get("host"), request.headers.get("origin"))
+    (see request_refusal). Added last, so it runs before every other check.
+
+    With the Labs switch "Use Agenda on your other devices" on, a request
+    that isn't addressed to this Mac, or that came through a proxy, may
+    instead be a paired device reaching Agenda through tailscale serve:
+    remote_devices.remote_refusal decides it. With the switch off, and for
+    every local request, this is exactly the check above."""
+    host = request.headers.get("host")
+    reason = request_refusal(request.method, host, request.headers.get("origin"))
+    host_is_local = host is None or _host_name(host) in LOCAL_HOSTS
+    maybe_remote = (not host_is_local) or (reason is None and remote_devices.looks_proxied(request.headers))
+    if maybe_remote and _remote_mode_on():
+        decision = remote_devices.remote_refusal(
+            db.get_conn(), method=request.method, path=request.url.path,
+            host_name=_host_name(host or ""), peer=request.client.host if request.client else None,
+            headers=request.headers)
+        if decision.status:
+            # The reason and path only: never headers, which hold the token.
+            log.info("remote request refused (%d): %s %s", decision.status, request.method, request.url.path)
+            headers = {"Retry-After": "60"} if decision.status == 429 else None
+            if decision.status == 429:
+                await asyncio.sleep(1)
+            return JSONResponse(status_code=decision.status, content={"detail": decision.reason}, headers=headers)
+        request.scope["agenda_remote_device"] = {"id": decision.device["id"], "name": decision.device["name"]}
+        return await call_next(request)
     if reason:
         return JSONResponse(status_code=403, content={"detail": reason})
     return await call_next(request)
@@ -2627,6 +2658,85 @@ async def revert_style(body: StyleRevert):
         raise HTTPException(status_code=400, detail=str(exc))
     _notify_change()
     return _style_payload(result)
+
+
+# ---------------------------------------------------------------------------
+# API: use Agenda on your other devices (Labs switch remote_devices;
+# remote_devices.py, docs/features/remote_devices.md). Only /api/remote/hello
+# is reachable from a paired device; the rest are for Settings on this Mac.
+# ---------------------------------------------------------------------------
+
+def _remote_conn_or_off() -> sqlite3.Connection:
+    conn = db.get_conn()
+    if not remote_devices.enabled(conn):
+        raise HTTPException(status_code=409, detail="Use Agenda on your other devices is off (Settings › Labs).")
+    return conn
+
+
+@app.get("/api/remote/hello")
+async def remote_hello(request: Request):
+    """What a paired device sees first: which Mac and Agenda it reached."""
+    conn = db.get_conn()
+    if not remote_devices.enabled(conn):
+        raise HTTPException(status_code=404, detail="Not Found")
+    device = request.scope.get("agenda_remote_device") or {}
+    return {"ok": True, "mac": await asyncio.to_thread(remote_devices.mac_name),
+            "agenda_version": remote_devices.agenda_version(),
+            "sync_schema": remote_devices.SYNC_SCHEMA, "device": device.get("name")}
+
+
+@app.get("/api/remote")
+async def remote_status(request: Request, detect: bool = True):
+    """Settings' view: the configured name, what Tailscale reports, the
+    serve command, and the paired devices. Reads Tailscale only while on."""
+    conn = db.get_conn()
+    if not remote_devices.enabled(conn):
+        return {"enabled": False}
+    found = await asyncio.to_thread(remote_devices.detect_tailscale) if detect else \
+        {"cli": remote_devices.tailscale_cli(), "name": None, "error": None}
+    port = request.url.port or int(os.environ.get("AGENDA_PORT", "8552"))
+    return {"enabled": True, "tailscale_name": remote_devices.configured_name(conn),
+            "detected": found, "serve_command": remote_devices.serve_command(found.get("cli"), port),
+            "devices": remote_devices.list_devices(conn)}
+
+
+class RemoteConfig(BaseModel):
+    tailscale_name: str
+
+
+@app.put("/api/remote/config")
+async def remote_config(body: RemoteConfig):
+    conn = _remote_conn_or_off()
+    try:
+        name = remote_devices.set_configured_name(conn, body.tailscale_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"tailscale_name": name}
+
+
+class RemoteDeviceCreate(BaseModel):
+    name: str
+
+
+@app.post("/api/remote/devices")
+async def remote_add_device(body: RemoteDeviceCreate):
+    """Pair a device. The token is in this response and nowhere else."""
+    conn = _remote_conn_or_off()
+    try:
+        mac = await asyncio.to_thread(remote_devices.mac_name)
+        result = remote_devices.add_device(conn, body.name, mac=mac)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.delete("/api/remote/devices/{device_id}")
+async def remote_revoke_device(device_id: int):
+    """Revoke a device at once. Works with the switch off too, so access can
+    always be taken back."""
+    if not remote_devices.revoke_device(db.get_conn(), device_id):
+        raise HTTPException(status_code=404, detail="No such paired device")
+    return {"ok": True, "devices": remote_devices.list_devices(db.get_conn())}
 
 
 # ---------------------------------------------------------------------------

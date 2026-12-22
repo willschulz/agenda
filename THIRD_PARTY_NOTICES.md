@@ -10,6 +10,7 @@ license, and all of those licenses are compatible with the GPL.
 |---|---|---|---|
 | [SortableJS](https://github.com/SortableJS/Sortable) | 1.15.2 | MIT | `static/vendor/Sortable.min.js` |
 | [marked](https://github.com/markedjs/marked) | 15.0.12 | MIT | `static/vendor/marked.min.js` |
+| [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) (Kazuhiko Arase) | 1.4.4 | MIT | `static/vendor/qrcode-generator.js` (unmodified; draws pairing codes in the page, no network) |
 
 ## Fetched at build time and bundled in the macOS app
 

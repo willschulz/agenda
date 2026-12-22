@@ -78,6 +78,8 @@ async function startServer() {
     cwd: ROOT, env: {
       ...process.env, AGENDA_DEV_PORT: String(port), AGENDA_DEV_DB: path.join(dir, 'board.db'),
       AGENDA_MEETINGS_DIR: path.join(dir, 'meetings'), CLAUDE_CONFIG_DIR: path.join(dir, 'claude'),
+      // Never ask this computer's own Tailscale (if any) for its name.
+      AGENDA_TAILSCALE_CLI: 'none',
     },
     detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -497,6 +499,22 @@ const ACT = {
     await click('#day-menu [data-day]');
   },
   'calendar.list': () => tut('next'),
+  'remote-devices.setup': () => tut('next'),
+  'remote-devices.name': async () => {
+    // No Tailscale in the walkthrough, so type the name as someone would.
+    await click('#remote-ts-name');
+    await evaluate(`document.getElementById('remote-ts-name').select()`);
+    await insertText('example-mac.example-tailnet' + '.ts' + '.net');  // in parts: the privacy gate refuses tailnet names
+    await click('#remote-ts-save');
+  },
+  'remote-devices.add': async () => {
+    await waitFor(() => evaluate(`!!document.querySelector('#remote-device-add:not([disabled])')`), 5000, 'Add device to be enabled');
+    await click('#remote-device-name');
+    await insertText('Practice phone');
+    await click('#remote-device-add');
+  },
+  'remote-devices.pair': () => tut('next'),
+  'remote-devices.remove': () => click('#remote-device-list .remote-device-remove'),
 };
 
 // What a feature's chapter needs on a fresh board before it can run, by

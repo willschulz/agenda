@@ -496,6 +496,26 @@
   .feature-doc-body p, .feature-doc-body ul, .feature-doc-body ol { margin: 0 0 8px; }
   .feature-doc-body ul, .feature-doc-body ol { padding-left: 20px; }
   .feature-doc-body code { font-size: 12px; }
+  /* Use Agenda on your other devices (Labs switch remote_devices; static/remote_devices.js) */
+  .remote-panel { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 2px;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 12px; color: var(--text); }
+  .remote-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
+  .remote-steps li > .settings-hint { display: block; }
+  .remote-inline { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 4px 0 2px; }
+  .remote-inline input[type="text"] { flex: 1 1 200px; min-width: 0; padding: 4px 8px; font-size: 12px;
+    border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .remote-inline code { flex: 1 1 auto; padding: 4px 8px; border-radius: 6px; background: var(--bg);
+    border: 1px solid var(--border); font-size: 11.5px; overflow-wrap: anywhere; }
+  .remote-section-title, .remote-pair-title { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-top: 4px; }
+  .remote-pair { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--radius-sm); background: var(--accent-soft); }
+  .remote-qr { width: 196px; height: 196px; }
+  .remote-qr svg { width: 100%; height: 100%; display: block; border-radius: 4px; }
+  .remote-code { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; font-size: 11px !important; }
+  .remote-devices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .remote-devices li { display: flex; align-items: center; gap: 10px; }
+  .remote-device-name { font-weight: 500; }
+  .remote-devices li .settings-hint { flex: 1 1 auto; }
+  .remote-error { color: var(--blocker-bar); }
   /* Custom style (Labs switch custom_style; static/custom_style.js) */
   #setting-custom-style[hidden] { display: none; }
   #setting-custom-style { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
@@ -3519,6 +3539,7 @@
 <link rel="stylesheet" href="/static/alternate.css">
 <!-- Custom style (Labs): adds the board's own CSS only while its switch is on. -->
 <script src="/static/custom_style.js"></script>
+<script src="/static/remote_devices.js"></script>
 </head>
 <body>
 <header id="topbar">
@@ -4258,7 +4279,17 @@ function renderFeatureRow(f) {
     el('p', { class: 'settings-hint' }, [f.summary]),
     ...(f.key === 'suggest_instructions' && value === true ? [suggestModelPicker()] : []),
     el('p', { class: 'settings-hint feature-meta' }, meta),
+    // Below Learn more and Show me, so they stay next to the switch.
+    ...(f.key === 'remote_devices' ? remoteDevicesPanelFor(value) : []),
   ]);
+}
+
+// Use Agenda on your other devices (Labs): setup and pairing under its switch
+// (static/remote_devices.js). Off, it shows nothing and forgets what it showed.
+function remoteDevicesPanelFor(value) {
+  if (!window.RemoteDevices) return [];
+  if (value !== true) { window.RemoteDevices.forget(); return []; }
+  return [window.RemoteDevices.panel()];
 }
 
 const SUGGEST_MODEL = 'agenda.suggestModel';

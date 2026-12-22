@@ -36,7 +36,9 @@ import features
 ROOT = Path(__file__).resolve().parent.parent
 WEB_CONTENT = ROOT / "static" / "tutorial" / "tutorial.json"
 MAIN = ROOT / "main.py"
-WEB_SOURCES = (ROOT / "static" / "index.html", ROOT / "static" / "tutorial" / "tutorial.js")
+# The page, the tutorial engine, and the page's own scripts (static/*.js, not vendor/).
+WEB_SOURCES = (ROOT / "static" / "index.html", ROOT / "static" / "tutorial" / "tutorial.js",
+               *sorted((ROOT / "static").glob("*.js")))
 IOS_CONTENT = ROOT / "ios" / "Sources" / "Tutorial" / "tutorial-chapters.json"
 IOS_SOURCES = ROOT / "ios" / "Sources"
 IOS_ANCHOR_MODEL = IOS_SOURCES / "Tutorial" / "TutorialModel.swift"
