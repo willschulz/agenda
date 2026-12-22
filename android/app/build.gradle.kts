@@ -6,6 +6,10 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Release signing, only from the environment (android/tools/build-release.sh);
+// no keystore or password is ever kept in the repository.
+val releaseKeystore: String? = System.getenv("AGENDA_ANDROID_KEYSTORE")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "com.willschulz.agenda"
     compileSdk = 36
@@ -18,6 +22,19 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Plain http to the device's own loopback (adb reverse to a dev server): debug and harness builds only.
+        buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "false")
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("AGENDA_ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("AGENDA_ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("AGENDA_ANDROID_KEY_PASSWORD") ?: System.getenv("AGENDA_ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -25,13 +42,41 @@ android {
             // Installs beside a release build, so a tester can keep both.
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "true")
         }
         release {
-            // Signed outside the repository (see android/README.md). No
-            // shrinking yet: the app is small, and it keeps stack traces readable.
-            isMinifyEnabled = false
+            // R8 shrinks and obfuscates; keep rules in proguard-rules.pro, tested
+            // by running the harness on the `harness` build below. The mapping
+            // (build/outputs/mapping/release/mapping.txt) turns a tester's stack trace back.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // A real key from the environment; otherwise unsigned, unless
+            // build-release.sh --debug-signed asks for the SDK's debug key.
+            signingConfig = when {
+                releaseKeystore != null -> signingConfigs.getByName("release")
+                System.getenv("AGENDA_ANDROID_DEBUG_SIGNED") == "1" -> signingConfigs.getByName("debug")
+                else -> null
+            }
+        }
+        // The release build, shrunk by R8 exactly as release is, but debug-signed,
+        // installable beside the others, and allowed to reach a dev server over
+        // adb reverse: the walkthrough and end-to-end tests run on it to prove
+        // the keep rules (android/tools/e2e.sh --build harness).
+        create("harness") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".harness"
+            versionNameSuffix = "-harness"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "true")
+            matchingFallbacks += listOf("release")
+            // The instrumented tests reach into the app (its container, repository).
+            proguardFiles("proguard-harness.pro")
         }
     }
+
+    // Which build the instrumented tests run against: debug, or harness (-Pagenda.testBuildType=harness).
+    testBuildType = (project.findProperty("agenda.testBuildType") as String?) ?: "debug"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -51,6 +96,8 @@ android {
         )
         // The recorded starter board, for the emulator smoke test's fake Mac.
         getByName("androidTest").assets.srcDir("src/test/resources")
+        // The harness build talks to a dev server like debug does.
+        getByName("harness").res.srcDir("src/debug/res")
     }
 
     testOptions {

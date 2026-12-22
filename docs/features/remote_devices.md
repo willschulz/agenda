@@ -74,7 +74,12 @@ Agenda, run `tailscale serve reset` in Terminal.
   `scope["agenda_remote_device"]` = `{id, name}`.
 - **Remote allowlist v1:** `GET /api/remote/hello`, `GET
   /api/sync/canonical-v2`, `GET /api/sync/board-order`, `POST
-  /api/sync/mutations`, `GET /api/sync/results`, `GET /api/sync/conflicts`.
+  /api/sync/mutations`, `GET /api/sync/results`, `GET /api/sync/conflicts`,
+  `POST /api/remote/feedback` (a tester's note and screenshot from Agenda
+  for Android, `android_feedback.py`: JSON `{id, note, screen, app_version,
+  device_model, android_version, created_at, screenshot_base64}`, capped at
+  6 MB (413 past it, refused before reading), 403 unless from a paired
+  device, the same id kept once, 507 past 500 items).
 - **API (local only):**
   - `GET /api/remote/hello` → `{"ok":true,"mac":…,"agenda_version":…,
     "sync_schema":2,"device":<name or null locally>}`; 404 while off.
@@ -96,16 +101,24 @@ Agenda, run `tailscale serve reset` in Terminal.
     without padding. The token is never returned again.
   - `DELETE /api/remote/devices/{id}` revokes (sets `revoked_at`); works
     while off.
+  - `GET /api/feedback` → `{folder, items:[…]}` newest first;
+    `GET /api/feedback/{id}`; `GET /api/feedback/{id}/screenshot`. Read
+    only, never on the remote allowlist. `scripts/android-feedback.sh
+    list|show <id>` reads the same folder without the server.
 - **Files touched:** `remote_devices.py`, `main.py`, `db.py`, `features.py`,
   `mac/Agenda/scripts/assemble-app.sh`, `static/index.html`,
   `static/remote_devices.js`, `static/vendor/qrcode-generator.js` (MIT,
   Kazuhiko Arase, 1.4.4, unmodified; listed in `THIRD_PARTY_NOTICES.md`),
   `static/tutorial/tutorial.json`, `tests/browser/tutorial_walkthrough.mjs`,
-  `tests/test_remote_devices.py`, this page
+  `tests/test_remote_devices.py`, `android_feedback.py`,
+  `scripts/android-feedback.sh`, `tests/test_android_feedback.py`, this page
 - **Data it stores:** tables `remote_devices` (id, name, token_hash,
   created_at, last_seen_at, revoked_at) and `remote_settings` (key, value;
   `tailscale_name`), added by `db._migrate_add_remote_devices`. Neither is
-  part of iCloud sync. Turning the switch off leaves both alone; revoking
+  part of iCloud sync. Feedback from paired phones is kept as files in
+  `feedback/` next to the board's database (`AGENDA_FEEDBACK_DIR` overrides),
+  one folder per item (`feedback.json`, `screenshot.png`); never synced or
+  sent anywhere. Turning the switch off leaves both alone; revoking
   keeps the row.
 - **Invariants:** with the switch off, every request is decided by
   `request_refusal` exactly as before (same status, same message) and the

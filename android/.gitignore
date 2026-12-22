@@ -19,3 +19,8 @@ screenshots/
 
 # The repo root ignores data/ (dev databases); this is source code.
 !app/src/main/java/com/willschulz/agenda/data/
+# Built apps and their signing passwords stay out too.
+*.p12
+*.apk
+*.aab
+signing.env

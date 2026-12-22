@@ -201,14 +201,16 @@ class WalkthroughTest {
             shot("back-online")
 
             // ---- A conflict: the Mac and the phone edit the same text --------------------
+            // The phone opens the todo and types; meanwhile the Mac changes it; then the
+            // phone saves an edit based on the old text. (Mac edit last, just before Save,
+            // so the phone's own refresh can't pick it up first.)
             sync()
-            mac.edit("Wait for the signed form", JSONObject().put("text", "Wait for the countersigned form"))
-            // The phone hasn't seen that yet: its edit is based on the old text.
             compose.onNodeWithTag("project").performScrollToNode(hasText("OTHERS…", substring = true))
             inProject("Wait for the signed form")
             compose.onNode(hasText("Wait for the signed form") and hasAnyAncestorTag("todo-Wait for the signed form")).performClick()
             compose.waitFor(hasTestTag("details-text"))
             tag("details-text").performTextReplacement("Wait for the form from Alex")
+            mac.edit("Wait for the signed form", JSONObject().put("text", "Wait for the countersigned form"))
             tag("details-save").performScrollTo().performClick()
             compose.waitFor(hasText("changed on your Mac first", substring = true), 20_000)
             compose.onNodeWithTag("project").performScrollToNode(hasText("changed on your Mac first", substring = true))
@@ -231,17 +233,8 @@ class WalkthroughTest {
             shot("search")
             compose.onNode(hasContentDescription("Back")).performClick()
 
-            // ---- Feedback offered after a screenshot (Android 14+) --------------------------
-            compose.waitFor(hasTestTag("board"))
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                shell("input keyevent 120") // the system screenshot, as power + volume down
-                compose.waitFor(hasTestTag("feedback-offer"), 10_000)
-                shot("feedback-offer")
-                text("Not now").performClick()
-                compose.waitGone(hasTestTag("feedback-offer"))
-            }
-
             // ---- Settings and feedback -----------------------------------------------------
+            compose.waitFor(hasTestTag("board"))
             tag("open-settings").performClick()
             compose.waitForText("Settings")
             shot("settings")
@@ -259,7 +252,21 @@ class WalkthroughTest {
             tag("send-feedback").performScrollTo()
             shot("feedback-sent")
 
+            // ---- Feedback offered after a screenshot (Android 14+) --------------------------
+            compose.onNode(hasContentDescription("Back")).performClick()
+            compose.waitFor(hasTestTag("board"))
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                shell("input keyevent 120") // the system screenshot, as power + volume down
+                compose.waitFor(hasTestTag("feedback-offer"), 10_000)
+                shot("feedback-offer")
+                text("Not now").performClick()
+                compose.waitGone(hasTestTag("feedback-offer"))
+                Thread.sleep(8_000) // the system's screenshot preview, gone before the next shots
+            }
+
             // ---- Revoked on the Mac: the phone says so ------------------------------------
+            tag("open-settings").performClick()
+            compose.waitForText("Check now")
             mac.revoke()
             text("Check now").performScrollTo().performClick()
             compose.waitForText("Didn’t accept this phone", substring = true, timeoutMillis = 20_000)

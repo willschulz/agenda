@@ -78,7 +78,7 @@ class AgendaViewModel(application: Application) : AndroidViewModel(application) 
 
     fun pair(raw: String) {
         val code = try {
-            PairingCode.parse(raw, allowLocalHttp = BuildConfig.DEBUG)
+            PairingCode.parse(raw, allowLocalHttp = BuildConfig.ALLOW_LOCAL_HTTP)
         } catch (error: PairingCode.Invalid) {
             _pairingState.value = PairingState.Failed(error.problem.message)
             return

@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -141,7 +141,10 @@ fun FeedbackScreen(draft: FeedbackDraft, mac: String, onCancel: () -> Unit, onSe
     }
 }
 
-/** "Send this screen to your Mac as feedback?", for a few seconds after a screenshot. */
+/**
+ * "Send this screen to your Mac as feedback?", for a few seconds after a
+ * screenshot. At the top: the system's own screenshot preview takes the bottom.
+ */
 @Composable
 fun FeedbackOfferBar(mac: String, onSend: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val p = Agenda.palette
@@ -149,7 +152,7 @@ fun FeedbackOfferBar(mac: String, onSend: () -> Unit, onDismiss: () -> Unit, mod
         shape = RoundedCornerShape(12.dp),
         color = p.elevated,
         shadowElevation = 6.dp,
-        modifier = modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding()
+        modifier = modifier.fillMaxWidth().statusBarsPadding().padding(16.dp)
             .border(1.dp, p.border, RoundedCornerShape(12.dp)).testTag("feedback-offer"),
     ) {
         Row(

@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                         }
                         if (offer != null && open == null) {
                             FeedbackOfferBar(mac, onSend = feedback::acceptOffer, onDismiss = feedback::dismissOffer,
-                                modifier = Modifier.align(Alignment.BottomCenter))
+                                modifier = Modifier.align(Alignment.TopCenter))
                         }
                     }
                 }

@@ -17,9 +17,7 @@ ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export ANDROID_HOME
 ADB_BIN="$ANDROID_HOME/platform-tools/adb"
 EMULATOR_BIN="$ANDROID_HOME/emulator/emulator"
-APP_ID="com.willschulz.agenda.debug"
-TEST_ID="$APP_ID.test"
-RUNNER="$TEST_ID/androidx.test.runner.AndroidJUnitRunner"
+BUILD="debug"
 
 AVD="${AGENDA_HARNESS_AVD:-agenda-harness}"
 EMU_PORT="${AGENDA_HARNESS_EMU_PORT:-5570}"
@@ -37,6 +35,8 @@ harness_usage_common() {
   --proxy-port N      the stand-in for tailscale serve (default 8596)
   --keep-emulator     leave an emulator this script booted running
   --no-build          don't rebuild or reinstall the app and its tests
+  --build debug|harness  which build to test (default debug). harness is the
+                      release build shrunk by R8, debug-signed: it proves the keep rules
 EOF
 }
 
@@ -52,6 +52,7 @@ harness_parse() {
             --keep-emulator) KEEP_EMULATOR=1; shift ;;
             --no-build) NO_BUILD=1; shift ;;
             --like-tailscale) LIKE_TAILSCALE=1; shift ;;
+            --build) BUILD="$2"; shift 2 ;;
             *) HARNESS_REST+=("$1"); shift ;;
         esac
     done
@@ -61,6 +62,13 @@ harness_parse() {
             exit 2
         fi
     done
+    case "$BUILD" in
+        debug|harness) ;;
+        *) echo "--build is debug or harness" >&2; exit 2 ;;
+    esac
+    APP_ID="com.willschulz.agenda.$BUILD"
+    TEST_ID="$APP_ID.test"
+    RUNNER="$TEST_ID/androidx.test.runner.AndroidJUnitRunner"
     SERIAL="emulator-$EMU_PORT"
     export ANDROID_SERIAL="$SERIAL"
 }
@@ -182,8 +190,9 @@ harness_stop_mac() {
 
 harness_install() {
     if [[ "$NO_BUILD" == 1 ]]; then return; fi
-    echo "==> Building and installing the debug app and its tests on $SERIAL"
-    (cd "$HARNESS_ROOT/android" && ./gradlew -q installDebug installDebugAndroidTest)
+    local cap; cap="$(tr '[:lower:]' '[:upper:]' <<<"${BUILD:0:1}")${BUILD:1}"
+    echo "==> Building and installing the $BUILD app and its tests on $SERIAL"
+    (cd "$HARNESS_ROOT/android" && ./gradlew -q -Pagenda.testBuildType="$BUILD" "install$cap" "install${cap}AndroidTest")
 }
 
 # harness_instrument <test class> <variant> — prints the runner's output, fails if a test did.

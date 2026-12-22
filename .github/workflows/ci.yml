@@ -78,3 +78,56 @@ jobs:
       - name: Unit tests, lint, debug build
         working-directory: android
         run: ./gradlew --no-daemon test lint assembleDebug
+      - name: Release and harness builds (R8), instrumented tests compile
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease assembleHarness assembleDebugAndroidTest
+      - name: Harness scripts parse
+        run: for f in android/tools/*.sh scripts/android-feedback.sh; do bash -n "$f"; done
+
+  android-emulator:
+    # The harness on an emulator against a dev server from this checkout:
+    # the end-to-end checks (plain and tailscale-serve headers) and the
+    # walkthrough in one look, its screenshots kept as an artifact. The full
+    # four-look walkthrough and the R8 (harness build) runs are local and
+    # pre-release (android/README.md).
+    name: Android emulator (end to end, walkthrough)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Android SDK platform and build tools
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.1.0" > /dev/null
+      - name: End to end and walkthrough
+        # reactivecircus/android-emulator-runner v2.38.0 (Apache-2.0), pinned.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        env:
+          AGENDA_HARNESS_PYTHON: python
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot-save -gpu swiftshader_indirect
+          script: bash android/tools/e2e.sh --emu-port 5554 && bash android/tools/walkthrough.sh /tmp/agenda-shots --emu-port 5554 --looks light-1.0x --no-build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-walkthrough
+          path: /tmp/agenda-shots
+          if-no-files-found: ignore
