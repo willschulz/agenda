@@ -131,15 +131,8 @@ class Base(unittest.TestCase):
             self.project = self.conn.execute(
                 "SELECT id, stable_uuid, name FROM projects ORDER BY id LIMIT 1").fetchone()
 
-    def switch(self, on: bool):
-        status, _ = call("PATCH", "/api/features",
-                         {"host": "127.0.0.1:8552", "origin": "http://127.0.0.1:8552",
-                          "content-type": "application/json"},
-                         body=json.dumps({"remote_devices": on}).encode())
-        self.assertEqual(status, 200)
-
     def pair(self, name="Pixel"):
-        self.switch(True)
+        """Save the name and pair a device, which opens remote access."""
         remote_devices.set_configured_name(self.conn, TS)
         self.token = remote_devices.add_device(self.conn, name)["pairing"]["token"]
         return self.token
@@ -189,18 +182,32 @@ class Base(unittest.TestCase):
         return self.remote("POST", "/api/remote/meetings/finish", body=self.details(**over))
 
 
-class OffAndAuthTests(Base):
-    def test_remote_meetings_off_unchanged(self):
-        """Switch off: the routes don't exist for this Mac, and a remote
-        request is refused as every remote request is."""
-        self.pair()
-        self.switch(False)
+class ClosedAndAuthTests(Base):
+    def assertClosed(self):
+        """Remote access closed: the routes don't exist for this Mac, and a
+        remote request is refused as every remote request is."""
         status, _ = call("GET", f"/api/remote/meetings/status?ids={MEETING}", {"host": "127.0.0.1:8552"})
         self.assertEqual(status, 404)
         status, reply = self.declare()
         self.assertEqual(status, 403)
         self.assertFalse((self.root / "uploads").exists())
         self.assertEqual(meeting_store.pending_transcriptions(self.conn), [])
+
+    def test_fresh_board_refuses(self):
+        self.token = "A" * 43
+        self.assertClosed()
+
+    def test_no_name_refuses(self):
+        self.pair()
+        with self.conn:
+            self.conn.execute("DELETE FROM remote_settings")
+        self.assertClosed()
+
+    def test_no_device_refuses(self):
+        self.pair()
+        device = self.conn.execute("SELECT id FROM remote_devices").fetchone()["id"]
+        remote_devices.revoke_device(self.conn, device)
+        self.assertClosed()
 
     def test_needs_a_paired_device(self):
         self.pair()

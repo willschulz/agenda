@@ -104,7 +104,7 @@ fun PairingScreen(vm: AgendaViewModel) {
         )
         Gap(20)
         Step(1, "Install Tailscale on this phone and on your Mac, signed in to the same account.")
-        Step(2, "On your Mac, open Agenda › Settings › Labs and turn on “Use Agenda on your other devices”. Follow its steps, then add this phone.")
+        Step(2, "On your Mac, open Agenda › Settings, find “Other devices” and click Set up…. Follow its steps, then add this phone.")
         Step(3, "Scan the QR code it shows, or copy its code and paste it here.")
         Gap(20)
 

@@ -2770,7 +2770,7 @@ async def remote_revoke_device(device_id: int):
 # ---------------------------------------------------------------------------
 # API: meetings recorded on a paired Android phone (remote_meetings.py).
 # Reachable from a paired device (REMOTE_ROUTES) and from this Mac; only
-# while "Use Agenda on your other devices" is on.
+# once remote access is open (remote_devices.enabled: a name saved and a device paired).
 # ---------------------------------------------------------------------------
 
 _remote_meeting_locks: dict[str, asyncio.Lock] = {}
