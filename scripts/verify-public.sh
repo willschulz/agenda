@@ -45,7 +45,20 @@ for f in "${files[@]}"; do
     [[ -f "$f" ]] && filtered+=("$f")
 done
 
-if rg -n -i --no-messages -f "$patterns" -- "${filtered[@]}"; then
+# A feature's contributor credit is public on purpose (features.py shows it in
+# Settings). Only a line that is nothing but GitHub usernames is let through,
+# and only in that file.
+credit='^features\.py:[0-9]+:[[:space:]]*contributors=\(("[A-Za-z0-9-]+",?[[:space:]]*)+\),?$'
+
+status=0
+matches="$(rg -n -i --no-messages --with-filename -f "$patterns" -- "${filtered[@]}")" || status=$?
+if (( status > 1 )); then
+    echo "ERROR: the privacy scan itself failed (rg exit $status)." >&2
+    exit 1
+fi
+matches="$(printf '%s' "$matches" | grep -v -E "$credit" || true)"
+if [[ -n "$matches" ]]; then
+    printf '%s\n' "$matches"
     echo "ERROR: private or credential-like content found (see matches above)." >&2
     echo "       Patterns: ${pattern_files[*]}" >&2
     exit 1
