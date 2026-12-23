@@ -106,16 +106,8 @@ final class MeetingsUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["record-summary"].label, "Meeting with Alex")
         app.buttons["Just me"].tap()
 
-        addUIInterruptionMonitor(withDescription: "Microphone") { alert in
-            let allow = alert.buttons["Allow"]
-            guard allow.exists else { return false }
-            allow.tap()
-            return true
-        }
-        app.buttons["record-meeting"].tap()
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
         let hint = app.staticTexts["recording-hint"]
-        XCTAssertTrue(hint.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tapToRecord(app.buttons["record-meeting"], started: hint))
         XCTAssertFalse(hint.label.contains("other person"))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Note '")).firstMatch.exists)
         shot("just-me-recording")
@@ -138,17 +130,8 @@ final class MeetingsUITests: XCTestCase {
     }
 
     func testRecordStartsAtOnceAndDetailsCanBeAddedWhileRecording() {
-        addUIInterruptionMonitor(withDescription: "Microphone") { alert in
-            let allow = alert.buttons["Allow"]
-            guard allow.exists else { return false }
-            allow.tap()
-            return true
-        }
-        app.buttons["record-meeting"].tap()
-        // A harmless tap (top edge) lets the monitor answer a permission alert.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
         let details = app.buttons["recording-details"]
-        XCTAssertTrue(details.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tapToRecord(app.buttons["record-meeting"], started: details))
         XCTAssertTrue(details.label.contains("Add details"))
         details.tap()
         let sheet = app.collectionViews["details-sheet"]

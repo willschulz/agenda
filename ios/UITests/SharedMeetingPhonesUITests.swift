@@ -62,7 +62,7 @@ final class SharedMeetingPhonesUITests: XCTestCase {
         }
         addUIInterruptionMonitor(withDescription: "Permissions") { alert in
             for label in ["Allow", "OK", "Allow While Using App"] where alert.buttons[label].exists {
-                alert.buttons[label].tap()
+                alert.buttons[label].firstMatch.tap()
                 return true
             }
             return false
