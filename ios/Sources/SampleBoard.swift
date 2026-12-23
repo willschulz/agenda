@@ -63,10 +63,17 @@ final class AgendaSampleBoard: ObservableObject {
 struct AgendaRootView: View {
     @ObservedObject var live: MobileSyncController
     @StateObject private var samples = AgendaSampleBoard()
+    @Environment(\.scenePhase) private var scenePhase
+    /// The app has been on screen since it launched. iOS also launches it
+    /// unseen, to sync, and stops it if its first screen takes too long: no
+    /// board is drawn until someone can see it. Once drawn, it stays.
+    @State private var hasBeenOnScreen = false
 
     var body: some View {
         Group {
-            if let sample = samples.sample {
+            if !hasBeenOnScreen && scenePhase == .background {
+                AgendaPalette.background.ignoresSafeArea()
+            } else if let sample = samples.sample {
                 ContentView()
                     .environmentObject(sample)
                     .id("sample")
@@ -77,6 +84,9 @@ struct AgendaRootView: View {
             }
         }
         .environmentObject(samples)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase != .background { hasBeenOnScreen = true }
+        }
         .onChange(of: live.store.projects.isEmpty, initial: true) { _, empty in
             samples.liveBoardChanged(hasBoard: !empty)
         }
