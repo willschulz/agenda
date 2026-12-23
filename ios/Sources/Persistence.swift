@@ -254,6 +254,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     private let container: ModelContainer
     private var context: ModelContext { container.mainContext }
     private var tombstoneRevisions: [String: Int] = [:]
+    /// Each shown todo as last decoded, so a reload decodes only what
+    /// changed.
+    private struct DecodedTodo {
+        let payload: Data
+        let record: AgendaTodoRecord
+    }
+    private var decodedTodos: [String: DecodedTodo] = [:]
     static let pendingStallInterval: TimeInterval = 120
 
     /// Kept in memory only (the sample board, previews, tests): nothing of
@@ -308,24 +315,24 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     func applyBoardOrder(_ snapshot: AgendaBoardOrderSnapshot) {
         guard snapshot.schemaVersion == agendaContractSchemaVersion else { return }
         let key = "board-order-v2"
-        if let existing = metadataValue(key: key),
-           let cached = try? JSONDecoder().decode(
-               AgendaBoardOrderSnapshot.self,
-               from: existing
-           ),
-           cached.generatedAt > snapshot.generatedAt {
-            return
+        let cached = metadataValue(key: key).flatMap {
+            try? JSONDecoder().decode(AgendaBoardOrderSnapshot.self, from: $0)
         }
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        upsertMetadata(key: key, value: data)
+        if let cached, cached.generatedAt > snapshot.generatedAt { return }
+        if cached != snapshot {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            upsertMetadata(key: key, value: data)
+        }
         let wasChained = chainedEditsSupported
         let numbersBefore = todoNumbersByID
         let daysBefore = scheduledDatesByID
         publishBoardOrder(snapshot)
-        reconcilePendingSettings(snapshot: snapshot)
-        reconcilePendingDays(snapshot: snapshot)
-        try? context.save()
-        if chainedEditsSupported != wasChained || todoNumbersByID != numbersBefore
+        let settled = [
+            reconcilePendingSettings(snapshot: snapshot),
+            reconcilePendingDays(snapshot: snapshot),
+        ].contains(true)
+        if context.hasChanges { try? context.save() }
+        if settled || chainedEditsSupported != wasChained || todoNumbersByID != numbersBefore
             || scheduledDatesByID != daysBefore {
             // Which todos wait for the Mac depends on chaining; numbers show
             // on the todos themselves.
@@ -438,7 +445,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
 
     /// A setting change stays pending until the Mac's board order shows it,
     /// or until a board order arrives after the Mac accepted it.
-    private func reconcilePendingSettings(snapshot: AgendaBoardOrderSnapshot) {
+    /// Returns whether any was settled (the board then needs a reload).
+    private func reconcilePendingSettings(snapshot: AgendaBoardOrderSnapshot) -> Bool {
+        var settled = false
         for proposal in pendingMutations() where proposal.entityKind == .setting {
             let wanted = AgendaSettingValue.from(
                 payload: proposal.proposedPayload, name: proposal.entityID
@@ -450,8 +459,10 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             if wanted == nil || wanted == shown || accepted {
                 clearPendingMutationMetadata(mutationID: proposal.mutationID)
                 deleteMetadata(key: "day-mutation-accepted-\(proposal.mutationID)")
+                settled = true
             }
         }
+        return settled
     }
 
     // MARK: Day overrides from the phone
@@ -472,7 +483,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     /// A day change stays pending until the Mac's board order shows it, or
     /// until a board order arrives after the Mac accepted it (someone may
     /// have flipped the day back on the Mac meanwhile).
-    private func reconcilePendingDays(snapshot: AgendaBoardOrderSnapshot) {
+    /// Returns whether any was settled (the board then needs a reload).
+    private func reconcilePendingDays(snapshot: AgendaBoardOrderSnapshot) -> Bool {
+        var settled = false
         let shown = Set(snapshot.dayOverrides ?? [])
         for proposal in pendingMutations() where proposal.entityKind == .day {
             let wanted = Self.dayOverrideValue(proposal)
@@ -482,9 +495,10 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             if wanted == shown.contains(proposal.entityID) || accepted {
                 clearPendingMutationMetadata(mutationID: proposal.mutationID)
                 deleteMetadata(key: "day-mutation-accepted-\(proposal.mutationID)")
+                settled = true
             }
         }
-        reloadPublishedValues()
+        return settled
     }
 
     static func dayOverrideValue(_ proposal: AgendaMutationProposal) -> Bool? {
@@ -572,6 +586,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         }
         if cycleAccepted {
             updateLiveCountBaselines()
+        }
+        // Most checks bring nothing. With no change waiting for the Mac
+        // either (how long one has waited shows on the board), the board is
+        // already right.
+        if cycle.records.isEmpty, !context.hasChanges, pendingMutationCount == 0 {
+            return cycleAccepted
         }
         try? context.save()
         reloadPublishedValues()
@@ -1967,7 +1987,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         )
         descriptor.fetchLimit = 1
         if let existing = try? context.fetch(descriptor).first {
-            existing.value = value
+            // The same value again isn't a change to save.
+            if existing.value != value { existing.value = value }
         } else {
             context.insert(SyncMetadata(key: key, value: value))
         }
@@ -2110,9 +2131,11 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 SortDescriptor(\.name),
             ]
         )
-        let todoDescriptor = FetchDescriptor<CachedTodo>(
-            sortBy: [SortDescriptor(\.displayOrder)]
-        )
+        // Sorted here, not by the database: SQLite sorts whole rows, notes
+        // and all, and on a big board writes them to a temporary file each
+        // time (gigabytes a day).
+        let cachedTodos = ((try? context.fetch(FetchDescriptor<CachedTodo>())) ?? [])
+            .sorted { $0.displayOrder < $1.displayOrder }
         let nextProjects = (try? context.fetch(projectDescriptor))?.compactMap {
             cached -> ProjectViewValue? in
             guard !cached.archived, cached.deletedAt == nil else { return nil }
@@ -2142,13 +2165,26 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         } ?? []
         // An undone delete shows its todos again while the Mac catches up.
         let restoring = restoringTodoIDs()
-        var visibleTodos: [TodoViewValue] = (
-            try? context.fetch(todoDescriptor)
-        )?.compactMap { cached -> TodoViewValue? in
+        var nextDecoded: [String: DecodedTodo] = [:]
+        nextDecoded.reserveCapacity(cachedTodos.count)
+        var visibleTodos = cachedTodos.compactMap { cached -> TodoViewValue? in
             guard cached.deletedAt == nil || restoring.contains(cached.stableID)
             else { return nil }
-            return Self.viewValue(cached, scheduledDates: scheduledDatesByID)
-        } ?? []
+            let payload = cached.payload
+            let decoded: DecodedTodo
+            if let known = decodedTodos[cached.stableID], known.payload == payload {
+                decoded = known
+            } else if let record = try? JSONDecoder().decode(
+                AgendaTodoRecord.self, from: payload
+            ) {
+                decoded = DecodedTodo(payload: payload, record: record)
+            } else {
+                return Self.viewValue(cached, scheduledDates: scheduledDatesByID)
+            }
+            nextDecoded[cached.stableID] = decoded
+            return Self.viewValue(decoded.record, scheduledDates: scheduledDatesByID)
+        }
+        decodedTodos = nextDecoded
 
         let pending = pendingMutations()
         let observedAt = Dictionary(
@@ -2394,27 +2430,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             AgendaTodoRecord.self,
             from: cached.payload
         ) {
-            return TodoViewValue(
-                id: value.stableID,
-                projectID: value.projectStableID,
-                parentID: value.parentStableID,
-                text: value.text,
-                isBlocker: value.isBlocker,
-                forLater: value.forLater,
-                inProgress: value.inProgress,
-                flagged: value.flagged,
-                awaitingReview: value.awaitingReview,
-                displayOrder: value.displayOrder,
-                completed: value.completed,
-                effort: value.effort,
-                deadline: value.deadline,
-                completedAt: value.completedAt,
-                notes: value.notes,
-                owner: value.owner,
-                brief: value.brief,
-                number: value.number,
-                scheduledDate: value.scheduledDate ?? scheduledDates[value.stableID]
-            )
+            return viewValue(value, scheduledDates: scheduledDates)
         }
         return TodoViewValue(
             id: cached.stableID,
@@ -2430,6 +2446,33 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             completed: cached.completed,
             effort: nil,
             deadline: nil
+        )
+    }
+
+    private static func viewValue(
+        _ value: AgendaTodoRecord,
+        scheduledDates: [String: String]
+    ) -> TodoViewValue {
+        TodoViewValue(
+            id: value.stableID,
+            projectID: value.projectStableID,
+            parentID: value.parentStableID,
+            text: value.text,
+            isBlocker: value.isBlocker,
+            forLater: value.forLater,
+            inProgress: value.inProgress,
+            flagged: value.flagged,
+            awaitingReview: value.awaitingReview,
+            displayOrder: value.displayOrder,
+            completed: value.completed,
+            effort: value.effort,
+            deadline: value.deadline,
+            completedAt: value.completedAt,
+            notes: value.notes,
+            owner: value.owner,
+            brief: value.brief,
+            number: value.number,
+            scheduledDate: value.scheduledDate ?? scheduledDates[value.stableID]
         )
     }
 
@@ -3344,8 +3387,10 @@ extension MobileAgendaStore {
     /// was refused joins that refusal in Needs Review. Returns the records
     /// to send.
     func releaseHeldStructureEdits() -> [CKRecord] {
+        let waiting = heldStructureEdits()
+        guard !waiting.isEmpty else { return [] }
         var records: [CKRecord] = []
-        for held in heldStructureEdits() {
+        for held in waiting {
             let key = Self.heldStructurePrefix + held.projectID
             let pending = pendingMutations()
             if structureBlocked(projectID: held.projectID, pending: pending) { continue }
@@ -3694,8 +3739,10 @@ extension MobileAgendaStore {
     /// revision the Mac confirmed. A todo the Mac never added (it refused
     /// the create) or already deleted needs none. Returns the records.
     func releaseHeldDeletes() -> [CKRecord] {
+        let waiting = heldDeletes()
+        guard !waiting.isEmpty else { return [] }
         var records: [CKRecord] = []
-        for held in heldDeletes() {
+        for held in waiting {
             let key = Self.heldDeletePrefix + held.todoID
             let subtree = macSubtree(rootID: held.todoID)
             if hasRestoreIntent(todoID: held.todoID) || isWaitingForTheMac(held.todoID) {

@@ -385,18 +385,10 @@ struct AgendaBoardPresentation: Hashable {
     }
 
     static func parseTimestamp(_ raw: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        if let date = formatter.date(from: raw) { return date }
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: raw) { return date }
-        // A naive timestamp: the Mac writes UTC.
-        formatter.formatOptions = [
-            .withFullDate, .withTime, .withColonSeparatorInTime,
-            .withDashSeparatorInDate,
-        ]
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        return formatter.date(from: raw.replacingOccurrences(of: " ", with: "T"))
+        timestamps.date(raw)
     }
+
+    private static let timestamps = AgendaTimestampReader()
 
     private static func makeTree(from todos: [TodoViewValue]) -> [AgendaTodoNode] {
         let byID = Dictionary(uniqueKeysWithValues: todos.map { ($0.id, $0) })
@@ -444,5 +436,37 @@ private extension Collection {
                 count += 1
             }
         }
+    }
+}
+
+/// Reads the Mac's timestamps. Making a formatter is slow and the board reads
+/// every finished todo's time on each draw, so the formatters are made once
+/// and the times already read are remembered.
+private final class AgendaTimestampReader: @unchecked Sendable {
+    private let lock = NSLock()
+    private var known: [String: Date?] = [:]
+    private let plain = ISO8601DateFormatter()
+    private let fractional = ISO8601DateFormatter()
+    private let naive = ISO8601DateFormatter()
+
+    init() {
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        // A naive timestamp: the Mac writes UTC.
+        naive.formatOptions = [
+            .withFullDate, .withTime, .withColonSeparatorInTime,
+            .withDashSeparatorInDate,
+        ]
+        naive.timeZone = TimeZone(identifier: "UTC")
+    }
+
+    func date(_ raw: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let seen = known[raw] { return seen }
+        let date = plain.date(from: raw) ?? fractional.date(from: raw)
+            ?? naive.date(from: raw.replacingOccurrences(of: " ", with: "T"))
+        if known.count > 20_000 { known.removeAll() }
+        known.updateValue(date, forKey: raw)
+        return date
     }
 }
