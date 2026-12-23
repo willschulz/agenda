@@ -55,12 +55,8 @@ final class MeetingJoinUITests: XCTestCase {
         launch(fakeSession: true)
         let join = app.buttons["join-recording"]
         XCTAssertTrue(join.waitForExistence(timeout: 10))
-        allowMicrophone()
-        join.tap()
-        // A harmless tap (top edge) lets the monitor answer a permission alert.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
         let stop = app.buttons["stop-recording"]
-        XCTAssertTrue(stop.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tapToRecord(join, started: stop))
         let timer = app.staticTexts["recording-timer"]
         XCTAssertTrue(timer.exists)
         // The clock moves on its own, with nothing else on screen changing.
@@ -96,15 +92,6 @@ final class MeetingJoinUITests: XCTestCase {
     private func waitForLabelChange(_ element: XCUIElement, from label: String) -> Bool {
         let changed = expectation(for: NSPredicate(format: "label != %@", label), evaluatedWith: element)
         return XCTWaiter().wait(for: [changed], timeout: 4) == .completed
-    }
-
-    private func allowMicrophone() {
-        addUIInterruptionMonitor(withDescription: "Microphone") { alert in
-            let allow = alert.buttons["Allow"]
-            guard allow.exists else { return false }
-            allow.tap()
-            return true
-        }
     }
 
     private func shot(_ name: String) {
