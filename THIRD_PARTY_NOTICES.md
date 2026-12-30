@@ -23,8 +23,9 @@ license, and all of those licenses are compatible with the GPL.
 | [Pydantic](https://github.com/pydantic/pydantic) | MIT | `requirements.txt` |
 | [Uvicorn](https://github.com/encode/uvicorn) and its `[standard]` extras | BSD-3-Clause (extras: MIT, BSD, Apache-2.0) | `requirements.txt` |
 
-Exact Python package versions are pinned when the app is built. Each
-package's license file ships inside the bundled `site-packages`.
+`requirements.txt` pins the exact version of every Python package in the app,
+including the dependencies not listed here. Each package's license file ships
+inside the bundled `site-packages`.
 
 ## Fetched at build time and bundled in the iOS app
 

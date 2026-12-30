@@ -1,0 +1,7 @@
+# The Python packages Agenda uses directly. Edit this file to add or remove
+# one, then regenerate requirements.txt, which pins the exact version of
+# these and of everything they depend on. How: CONTRIBUTING.md, "Updating the
+# Python packages".
+fastapi
+uvicorn[standard]
+pydantic

@@ -326,6 +326,33 @@ Database migrations only ever add, so the release still opens your board.
 app with your own build instead. Those builds have no iCloud sync and don't
 update themselves, so they're for the maintainer, not for everyday use.
 
+## Updating the Python packages
+
+The Mac app bundles its Python packages, so their versions are pinned:
+`requirements.in` lists the ones Agenda uses directly, and `requirements.txt`
+is generated from it with an exact version for each of those and everything
+they depend on. Don't edit `requirements.txt` by hand. To move to newer
+versions, with [uv](https://docs.astral.sh/uv/) installed:
+
+```bash
+uv pip compile requirements.in -o requirements.txt --universal \
+    --python-version 3.12 --upgrade --exclude-newer "7 days" \
+    --custom-compile-command 'see CONTRIBUTING.md, "Updating the Python packages"'
+mac/Agenda/scripts/vendor-python.sh   # reinstall them into the bundled Python
+scripts/check.sh
+```
+
+`--exclude-newer "7 days"` skips releases less than a week old, so a bad one
+has time to be noticed and withdrawn. For an urgent security fix, use a
+shorter time. To move one package only, replace `--upgrade` with
+`--upgrade-package <name>`.
+
+Always run `vendor-python.sh` after `requirements.txt` changes, before
+building the app. `scripts/dev.sh` notices the change by itself, but
+`assemble-app.sh` and `scripts/check.sh` reuse the Python that is already in
+`mac/Agenda/vendor`, with whatever versions it has. Commit both files in
+their own pull request.
+
 ## Signing, releases, and iCloud sync
 
 iCloud sync needs CloudKit entitlements tied to the official Apple Developer
