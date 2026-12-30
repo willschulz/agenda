@@ -32,6 +32,11 @@ public struct MeetingHelperJob: Codable, Sendable, Equatable {
     public var reuseArtifacts: Bool
     /// Shared with recordings of the same meeting on other devices.
     public var sessionID: String?
+    /// This Mac's own audio output (the far end of a call), recorded
+    /// beside the microphone on the same timeline. Nil: microphone only.
+    public var systemAudioPath: String?
+    /// Where to keep the words recognized in `systemAudioPath`.
+    public var systemArtifactsPath: String?
 
     public init(
         meetingID: String,
@@ -51,7 +56,9 @@ public struct MeetingHelperJob: Codable, Sendable, Equatable {
         outputPath: String,
         artifactsPath: String,
         reuseArtifacts: Bool = false,
-        sessionID: String? = nil
+        sessionID: String? = nil,
+        systemAudioPath: String? = nil,
+        systemArtifactsPath: String? = nil
     ) {
         self.meetingID = meetingID
         self.audioPath = audioPath
@@ -71,6 +78,8 @@ public struct MeetingHelperJob: Codable, Sendable, Equatable {
         self.artifactsPath = artifactsPath
         self.reuseArtifacts = reuseArtifacts
         self.sessionID = sessionID
+        self.systemAudioPath = systemAudioPath
+        self.systemArtifactsPath = systemArtifactsPath
     }
 }
 
