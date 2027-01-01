@@ -61,6 +61,12 @@ own. A todo with a small cloud and an arrow has a change that has waited more
 than two minutes: it's saved on the phone and will show on the Mac the next
 time Agenda there syncs.
 
+To add a note to a todo or change one, touch and hold the todo, choose
+**Details…** and use **Notes**. If the same note was changed on the Mac
+meanwhile, both versions are kept. This needs a version of Agenda on the Mac
+that takes notes from the phone; with an older one, the notes show but can't
+be changed.
+
 ## Meetings
 
 The iPhone records in-person meetings too (⋯ › **Meetings**). It

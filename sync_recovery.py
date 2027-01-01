@@ -181,6 +181,84 @@ def _is_day_or_none(value: Any) -> bool:
         return False
 
 
+# A phone's note changes. Each is {"id", "ts", "text"}, a new note, or the
+# same with "original": {"ts", "author", "text"}, the note it rewrites.
+MAX_NOTE_LENGTH = 50_000
+
+
+def _valid_note_edits(value: Any) -> bool:
+    if type(value) is not list or not value:
+        return False
+    for edit in value:
+        if type(edit) is not dict or not (
+            {"id", "ts", "text"} <= set(edit) <= {"id", "ts", "text", "original"}
+        ):
+            return False
+        if any(type(edit[key]) is not str or not edit[key].strip()
+               for key in ("id", "ts", "text")):
+            return False
+        if len(edit["text"]) > MAX_NOTE_LENGTH:
+            return False
+        try:
+            datetime.fromisoformat(edit["ts"].replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        original = edit.get("original")
+        if original is not None and (
+            type(original) is not dict or type(original.get("text")) is not str
+        ):
+            return False
+    return True
+
+
+def _applied_note_edit_ids(conn: sqlite3.Connection, entity_uuid: str) -> set[str]:
+    """Note changes already made to this todo. A phone's later edits carry its
+    unconfirmed earlier ones again, and each may be made only once."""
+    applied: set[str] = set()
+    for row in conn.execute(
+        "SELECT m.payload_json, r.result_json FROM sync_mutations m "
+        "JOIN sync_results r ON r.mutation_id = m.mutation_id "
+        "WHERE m.entity_kind = 'todo' AND m.entity_uuid = ? AND m.operation = ? "
+        "AND m.payload_json LIKE '%note_edits%'",
+        (entity_uuid, MutationOperation.SCALAR_EDIT.value),
+    ):
+        if json.loads(row["result_json"]).get("outcome") != ContractOutcome.ACCEPT.value:
+            continue
+        proposed = json.loads(json.loads(row["payload_json"])["proposed_payload"])
+        applied.update(edit["id"] for edit in proposed.get("note_edits", []))
+    return applied
+
+
+def _with_note_edits(
+    stored: str | None, edits: list[dict[str, Any]], applied: set[str]
+) -> list[Any]:
+    """The todo's notes (newest first) with a phone's changes made. A note that
+    changed or went away here meanwhile is left alone, and the phone's version
+    is added beside it, so neither is lost."""
+    try:
+        notes = json.loads(stored or "[]")
+    except json.JSONDecodeError:
+        notes = []
+    if not isinstance(notes, list):
+        notes = []
+    for edit in edits:
+        if edit["id"] in applied:
+            continue
+        text = edit["text"].strip()
+        original = edit.get("original")
+        if original is not None:
+            index = next((
+                i for i, note in enumerate(notes)
+                if isinstance(note, dict)
+                and all(note.get(key) == original.get(key) for key in ("ts", "author", "text"))
+            ), None)
+            if index is not None:
+                notes[index] = {**notes[index], "text": text}
+                continue
+        notes.insert(0, {"ts": edit["ts"], "author": "human", "text": text})
+    return notes
+
+
 def _same_value(key: str, value: Any, row: dict[str, Any]) -> bool:
     """Whether a proposed field already holds this value on the Mac."""
     if key not in row:
@@ -584,8 +662,10 @@ def _apply_accepted(
         # scheduled_date (the calendar, Labs): only phones that saw this
         # Mac's board order carry scheduled_dates send it; an older Mac
         # refuses it here as invalid_payload.
+        # note_edits likewise: only after seeing this Mac's note_edits flag.
         allowed = boolean_fields | {
             "text", "effort", "deadline", "owner", "scheduled_date",
+            "note_edits",
         }
         if not proposed or not set(proposed).issubset(allowed):
             return _conflict(decision, "invalid_payload")
@@ -608,7 +688,20 @@ def _apply_accepted(
             if key in proposed and not _is_day_or_none(proposed[key]):
                 return _conflict(decision, "invalid_payload")
 
+        if "note_edits" in proposed and not _valid_note_edits(proposed["note_edits"]):
+            return _conflict(decision, "invalid_payload")
+
         fields: dict[str, Any] = {}
+        if "note_edits" in proposed:
+            row = conn.execute(
+                "SELECT notes FROM todos WHERE stable_uuid = ?",
+                (mutation.entity_id,),
+            ).fetchone()
+            fields["notes"] = json.dumps(_with_note_edits(
+                row["notes"],
+                proposed["note_edits"],
+                _applied_note_edit_ids(conn, mutation.entity_id),
+            ))
         if "text" in proposed:
             if type(proposed["text"]) is not str:
                 return _conflict(decision, "invalid_payload")

@@ -134,11 +134,10 @@ struct ContentView: View {
         .sheet(item: $board.editDraft) { draft in
             AgendaTodoEditSheet(
                 draft: draft,
-                save: { values in
-                    sync.updateTodo(
-                        todoID: draft.todoID,
-                        fields: values.changes(from: draft.values)
-                    )
+                save: { values, notes in
+                    var fields = values.changes(from: draft.values)
+                    if !notes.isEmpty { fields[AgendaNoteEdit.field] = notes.map(\.payload) }
+                    sync.updateTodo(todoID: draft.todoID, fields: fields)
                 },
                 typingChanged: {
                     let sessionID = "edit-todo-\(draft.todoID)"
@@ -600,7 +599,9 @@ struct AgendaTodoEditDraft: Identifiable {
     let statusEditingDisabled: Bool
     /// A change to it is saved here and not yet on the Mac.
     var pending = false
+    /// Newest first, as on the Mac.
     var notes: [AgendaNote] = []
+    var notesEditable = false
     /// Shown read-only atop the sheet; the phone never edits or sends it.
     var brief: String = ""
     /// The todo's number on the Mac, shown beside the "Todo" header.
@@ -616,12 +617,16 @@ struct AgendaTodoEditSheet: View {
     @State private var textBuffer: AgendaTodoTextBuffer
     @State private var textIsValid: Bool
     let draft: AgendaTodoEditDraft
-    let save: (AgendaTodoEditValues) -> Void
+    /// Notes rewritten here, by their place in `draft.notes`.
+    @State private var rewritten: [Int: String] = [:]
+    @State private var newNote = ""
+    @FocusState private var focusedNote: Int?
+    let save: (AgendaTodoEditValues, [AgendaNoteEdit]) -> Void
     let typingChanged: (Bool) -> Void
 
     init(
         draft: AgendaTodoEditDraft,
-        save: @escaping (AgendaTodoEditValues) -> Void,
+        save: @escaping (AgendaTodoEditValues, [AgendaNoteEdit]) -> Void,
         typingChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         self.draft = draft
@@ -682,13 +687,18 @@ struct AgendaTodoEditSheet: View {
                         }
                     }
                 }
-                if !draft.notes.isEmpty {
+                if draft.notesEditable || !draft.notes.isEmpty {
                     Section("Notes") {
-                        ForEach(Array(draft.notes.enumerated().reversed()), id: \.offset) { _, note in
+                        if draft.notesEditable {
+                            TextField("Add note…", text: $newNote, axis: .vertical)
+                                .font(.subheadline)
+                                .focused($focusedNote, equals: -1)
+                                .accessibilityIdentifier("details-add-note")
+                                .tutorialAnchor(TutorialAnchorID.detailsAddNote)
+                        }
+                        ForEach(Array(draft.notes.enumerated()), id: \.offset) { index, note in
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(note.text)
-                                    .font(.subheadline)
-                                    .textSelection(.enabled)
+                                noteText(index, note)
                                 if let stamp = note.ts.flatMap(AgendaBoardPresentation.parseTimestamp) {
                                     Text(stamp.formatted(date: .abbreviated, time: .shortened))
                                         .font(.caption2)
@@ -805,7 +815,7 @@ struct AgendaTodoEditSheet: View {
                     Button("Save") {
                         var submitted = values
                         submitted.text = textBuffer.text
-                        save(submitted)
+                        save(submitted, noteEdits)
                         Tutorial.emit("detailsSaved", draft.todoID)
                         dismiss()
                     }
@@ -816,6 +826,47 @@ struct AgendaTodoEditSheet: View {
         }
         .onAppear { Tutorial.emit("detailsOpened", draft.todoID) }
         .onDisappear { Tutorial.emit("detailsClosed", draft.todoID) }
+    }
+
+    /// A note: tap it to rewrite it, when the Mac takes note changes.
+    @ViewBuilder
+    private func noteText(_ index: Int, _ note: AgendaNote) -> some View {
+        if rewritten[index] != nil {
+            TextField("Note", text: Binding(
+                get: { rewritten[index] ?? note.text },
+                set: { rewritten[index] = $0 }
+            ), axis: .vertical)
+                .font(.subheadline)
+                .focused($focusedNote, equals: index)
+                .accessibilityIdentifier("details-note-field")
+        } else if draft.notesEditable {
+            Text(note.text)
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    rewritten[index] = note.text
+                    DispatchQueue.main.async { focusedNote = index }
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Edits this note")
+        } else {
+            Text(note.text)
+                .font(.subheadline)
+                .textSelection(.enabled)
+        }
+    }
+
+    /// What changed in the notes. One emptied is left as it was: notes are
+    /// deleted on the Mac.
+    private var noteEdits: [AgendaNoteEdit] {
+        var edits = rewritten.sorted { $0.key > $1.key }.compactMap { index, text -> AgendaNoteEdit? in
+            let edit = AgendaNoteEdit(text: text, original: draft.notes[index])
+            return edit.text.isEmpty || edit.text == draft.notes[index].text ? nil : edit
+        }
+        let added = AgendaNoteEdit(text: newNote)
+        if !added.text.isEmpty { edits.append(added) }
+        return edits
     }
 
     private var hasDeadline: Binding<Bool> {

@@ -660,7 +660,11 @@ final class MobileSyncController: ObservableObject {
             }
         }
         if sent, let before {
-            registerFieldUndo(todoID: todoID, fields: fields, before: before, name: undoName)
+            // (Note changes have no undo: shaking takes back the rest.)
+            registerFieldUndo(
+                todoID: todoID, fields: fields.filter { $0.key != AgendaNoteEdit.field },
+                before: before, name: undoName
+            )
         }
     }
 
@@ -800,7 +804,7 @@ final class MobileSyncController: ObservableObject {
         before: TodoViewValue,
         name: String?
     ) {
-        guard !AgendaUndo.changesNothing(fields, on: before) else { return }
+        guard !fields.isEmpty, !AgendaUndo.changesNothing(fields, on: before) else { return }
         let inverse = AgendaUndo.inverseFields(of: fields, before: before)
         guard !inverse.isEmpty else { return }
         let name = name ?? AgendaUndo.actionName(

@@ -594,6 +594,7 @@ struct AgendaTodoRowView: View {
             statusEditingDisabled: context.locked,
             pending: context.pending,
             notes: todo.notes,
+            notesEditable: sync.store.noteEditsSupported,
             brief: todo.brief,
             number: todo.number
         )

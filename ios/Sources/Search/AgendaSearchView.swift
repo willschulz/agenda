@@ -58,11 +58,10 @@ struct AgendaSearchView: View {
         .sheet(item: $editDraft) { draft in
             AgendaTodoEditSheet(
                 draft: draft,
-                save: { values in
-                    sync.updateTodo(
-                        todoID: draft.todoID,
-                        fields: values.changes(from: draft.values)
-                    )
+                save: { values, notes in
+                    var fields = values.changes(from: draft.values)
+                    if !notes.isEmpty { fields[AgendaNoteEdit.field] = notes.map(\.payload) }
+                    sync.updateTodo(todoID: draft.todoID, fields: fields)
                 },
                 typingChanged: {
                     let sessionID = "edit-todo-\(draft.todoID)"
@@ -227,6 +226,7 @@ struct AgendaSearchView: View {
             statusEditingDisabled: sync.store.statusLockedTodoIDs.contains(todo.id),
             pending: sync.store.pendingTodoIDs.contains(todo.id),
             notes: todo.notes,
+            notesEditable: sync.store.noteEditsSupported,
             brief: todo.brief,
             number: todo.number
         )
