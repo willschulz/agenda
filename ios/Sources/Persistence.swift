@@ -268,6 +268,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         let record: AgendaTodoRecord
     }
     private var decodedTodos: [String: DecodedTodo] = [:]
+    private var loadedTodoRows: [CachedTodo]?
     static let pendingStallInterval: TimeInterval = 120
     /// How long a change waits for the Mac before its todo says so.
     static var quietPendingInterval: TimeInterval {
@@ -1033,9 +1034,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         let projects = (
             try? context.fetch(FetchDescriptor<CachedProject>())
         ) ?? []
-        let todos = (
-            try? context.fetch(FetchDescriptor<CachedTodo>())
-        ) ?? []
+        let todos = todoRows()
         let projectRevisions = Dictionary(
             uniqueKeysWithValues: projects.map {
                 (
@@ -1460,7 +1459,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         bypassCollapseGuard: Bool = false
     ) -> Bool {
         let cachedProjects = (try? context.fetch(FetchDescriptor<CachedProject>())) ?? []
-        let cachedTodos = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        let cachedTodos = todoRows()
         let projectByID = Dictionary(
             uniqueKeysWithValues: cachedProjects.map { ($0.stableID, $0) }
         )
@@ -1664,7 +1663,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     func heldDeletionItems() -> [AgendaHeldDeletionItem] {
         guard let batch = heldDeletionBatch else { return [] }
         let cachedProjects = (try? context.fetch(FetchDescriptor<CachedProject>())) ?? []
-        let cachedTodos = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        let cachedTodos = todoRows()
         let projectByID = Dictionary(
             cachedProjects.map { ($0.stableID, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -1880,9 +1879,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         let projectCount = (
             (try? context.fetch(FetchDescriptor<CachedProject>())) ?? []
         ).filter { $0.deletedAt == nil }.count
-        let todoCount = (
-            (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
-        ).filter { $0.deletedAt == nil }.count
+        let todoCount = todoRows().filter { $0.deletedAt == nil }.count
         if let data = try? JSONEncoder().encode(projectCount) {
             upsertMetadata(key: "live-project-baseline", value: data)
         }
@@ -1954,6 +1951,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                     systemFields: systemFields
                 )
             )
+            loadedTodoRows = nil
         }
     }
 
@@ -2103,6 +2101,21 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         return try? context.fetch(descriptor).first
     }
 
+    /// Every todo row, read from the database once and again only after one
+    /// is added. Rows are added only in `upsert(todo:)` and never removed (a
+    /// deleted todo keeps its row), and this store's one context hands out
+    /// the same live objects each time, so the list stays right without
+    /// reading it all on each sync check, tap or drop: on a big board that
+    /// froze typing.
+    private func todoRows() -> [CachedTodo] {
+        if let loadedTodoRows { return loadedTodoRows }
+        let rows = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        // Rows not saved yet have no place in the database's order, which
+        // decides between todos at the same position: a relaunch must agree.
+        if context.insertedModelsArray.isEmpty { loadedTodoRows = rows }
+        return rows
+    }
+
     private func reloadTombstoneIndex() {
         let all = (try? context.fetch(FetchDescriptor<CachedTombstone>())) ?? []
         tombstoneRevisions = all.reduce(into: [:]) { result, tombstone in
@@ -2152,7 +2165,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         // Sorted here, not by the database: SQLite sorts whole rows, notes
         // and all, and on a big board writes them to a temporary file each
         // time (gigabytes a day).
-        let cachedTodos = ((try? context.fetch(FetchDescriptor<CachedTodo>())) ?? [])
+        let cachedTodos = todoRows()
             .sorted { $0.displayOrder < $1.displayOrder }
         let nextProjects = (try? context.fetch(projectDescriptor))?.compactMap {
             cached -> ProjectViewValue? in
@@ -2607,9 +2620,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
 
     private func reloadConflicts() {
         let all = (try? context.fetch(FetchDescriptor<SyncMetadata>())) ?? []
-        let cachedTodos = (
-            try? context.fetch(FetchDescriptor<CachedTodo>())
-        ) ?? []
+        let cachedTodos = todoRows()
         let nextConflicts = all
             .filter { $0.key.hasPrefix("conflict-proposal-") }
             .compactMap { metadata -> AgendaTodoConflict? in
@@ -2868,7 +2879,7 @@ extension MobileAgendaStore {
             return true
         }
         guard !hasRestoreIntent(todoID: todoID) else { return true }
-        let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        let cached = todoRows()
         var intent: AgendaRestoreIntent
         if let delete = pendingDelete(todoID: todoID) {
             // Still queued: the subtree the Mac will delete is the live one.
@@ -3835,7 +3846,7 @@ extension MobileAgendaStore {
 
     /// The todo and its sub-items as the Mac has them (what its delete takes).
     private func macSubtree(rootID: String) -> [String] {
-        let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        let cached = todoRows()
         return Self.subtree(
             rootID: rootID,
             links: cached.filter { $0.deletedAt == nil }.map { ($0.stableID, $0.parentStableID) }
@@ -3846,7 +3857,7 @@ extension MobileAgendaStore {
     func heldDeleteSubtreeIDs() -> Set<String> {
         let deletes = heldDeletes()
         guard !deletes.isEmpty else { return [] }
-        let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+        let cached = todoRows()
         let links = cached.map { ($0.stableID, $0.parentStableID) }
         return Set(deletes.flatMap { Self.subtree(rootID: $0.todoID, links: links) })
     }
@@ -3886,7 +3897,7 @@ extension MobileAgendaStore {
         for mutation in pendingMutations() {
             if mutation.operation == .delete {
                 // As the Mac would: the todo and its sub-items are gone.
-                let cached = (try? context.fetch(FetchDescriptor<CachedTodo>())) ?? []
+                let cached = todoRows()
                 let ids = Set(Self.subtree(
                     rootID: mutation.entityID,
                     links: cached.filter { $0.deletedAt == nil }.map { ($0.stableID, $0.parentStableID) }
