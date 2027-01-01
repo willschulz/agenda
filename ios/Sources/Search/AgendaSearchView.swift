@@ -173,7 +173,7 @@ struct AgendaSearchView: View {
                                 AgendaSearchResultRow(
                                     result: result,
                                     tokens: tokens,
-                                    pending: sync.store.pendingTodoIDs.contains(result.todo.id)
+                                    pending: sync.store.waitingTodoIDs.contains(result.todo.id)
                                 )
                             }
                             .buttonStyle(AgendaSearchRowButtonStyle())

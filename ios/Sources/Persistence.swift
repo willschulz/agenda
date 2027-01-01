@@ -199,6 +199,13 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     @Published private(set) var syncNotice: AgendaSyncNotice?
     private var syncIssues = AgendaSyncIssueTracker()
     @Published private(set) var pendingTodoIDs = Set<String>()
+    /// The pending todos whose change has waited longer than
+    /// `quietPendingInterval`: only these show the cloud mark. A change on
+    /// its way as usual shows nothing.
+    @Published private(set) var waitingTodoIDs = Set<String>()
+    /// When each pending todo's oldest unconfirmed change was made.
+    private var pendingSince: [String: Date] = [:]
+    private var waitingTask: Task<Void, Never>?
     @Published private(set) var pendingCreateTodoIDs = Set<String>()
     /// Todos that can't take another edit until the Mac answers: ones in a
     /// pending delete and, with a Mac that can't chain edits, any todo with
@@ -262,6 +269,17 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     }
     private var decodedTodos: [String: DecodedTodo] = [:]
     static let pendingStallInterval: TimeInterval = 120
+    /// How long a change waits for the Mac before its todo says so.
+    static var quietPendingInterval: TimeInterval {
+#if DEBUG
+        // UI tests: `-AgendaPendingMarkAfter 0` shows the mark at once.
+        if let seconds = UserDefaults.standard.string(forKey: "AgendaPendingMarkAfter")
+            .flatMap(Double.init) {
+            return seconds
+        }
+#endif
+        return pendingStallInterval
+    }
 
     /// Kept in memory only (the sample board, previews, tests): nothing of
     /// it is written to disk.
@@ -2250,6 +2268,14 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             && !restoring.contains(mutation.entityID) {
             nextHeldTodoIDs.insert(mutation.entityID)
         }
+        var nextPendingSince: [String: Date] = [:]
+        func notePending(_ ids: some Sequence<String>, since date: Date?) {
+            guard let date else { return }
+            for id in ids { nextPendingSince[id] = min(nextPendingSince[id] ?? date, date) }
+        }
+        for mutation in pending where mutation.entityKind == .todo || mutation.entityKind == nil {
+            notePending([mutation.entityID], since: observedAt[mutation.mutationID])
+        }
         // A new todo goes on top of the main list, as on the Mac: each
         // newer one above the last.
         var createOrder = Int.min / 2
@@ -2293,6 +2319,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 // Shown pending, but not locked: their other changes go out
                 // as usual (a completion waits for the move: `holdsEdits`).
                 nextPendingTodoIDs.formUnion(scope)
+                notePending(scope, since: observedAt[mutation.mutationID])
                 for update in updates {
                     guard
                         let stableID = update["stable_id"] as? String,
@@ -2353,10 +2380,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 payload, to: visibleTodos[index]
             )
             nextPendingTodoIDs.insert(edit.todoID)
+            notePending([edit.todoID], since: edit.heldAt)
         }
         // Moves waiting on the phone for earlier changes to this list.
         for held in heldStructureEdits() {
             nextPendingTodoIDs.formUnion(held.scopeIDs)
+            notePending(held.scopeIDs, since: held.heldAt)
             for update in held.updates {
                 guard let index = visibleTodos.firstIndex(where: { $0.id == update.stableID })
                 else { continue }
@@ -2388,6 +2417,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         if pendingTodoIDs != nextPendingTodoIDs {
             pendingTodoIDs = nextPendingTodoIDs
         }
+        pendingSince = nextPendingSince
+        refreshWaitingTodos()
         if pendingCreateTodoIDs != nextPendingCreateTodoIDs {
             pendingCreateTodoIDs = nextPendingCreateTodoIDs
         }
@@ -2417,6 +2448,27 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
             todos = visibleTodos
         }
         reloadConflicts()
+    }
+
+    /// Which pending todos have waited long enough to say so, now, and
+    /// again when the next one will have.
+    func refreshWaitingTodos(now: Date = Date()) {
+        waitingTask?.cancel()
+        waitingTask = nil
+        let quiet = Self.quietPendingInterval
+        let next = Set(pendingSince.filter { now.timeIntervalSince($0.value) >= quiet }.keys)
+        if waitingTodoIDs != next { waitingTodoIDs = next }
+        guard let due = pendingSince.values
+            .map({ $0.addingTimeInterval(quiet) })
+            .filter({ $0 > now })
+            .min()
+        else { return }
+        let delay = due.timeIntervalSince(now) + 0.1
+        waitingTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.refreshWaitingTodos()
+        }
     }
 
     /// A cached todo as the board shows it (before any pending change).
@@ -3441,7 +3493,9 @@ extension MobileAgendaStore {
                     baseStructureRevision: base.1,
                     proposedPayload: try structurePayload(updates),
                     entityKind: .project,
-                    pendingTodoIDs: required.union(updates.map(\.stableID))
+                    // Only what was moved is waiting, not every todo of
+                    // the list (the move lists them all, for their order).
+                    pendingTodoIDs: required
                 ))
             } catch {
                 deleteMetadata(key: key)

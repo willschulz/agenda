@@ -107,6 +107,11 @@ final class AgendaBoardController: ObservableObject {
         didSet { save(closedOthersProjectIDs, key: Self.closedOthersKey) }
     }
     @Published var editingTodoID: String?
+    /// The blank row open for a new todo, if any.
+    @Published var inlineAdd: AgendaInlineAdd?
+    /// The todo being dragged (its own object, so a drag redraws only the
+    /// rows it touches).
+    let drag = AgendaTodoDrag()
     @Published var editDraft: AgendaTodoEditDraft?
     @Published var deleteRequest: AgendaTodoDeleteRequest?
     @Published var projectSheetID: String?

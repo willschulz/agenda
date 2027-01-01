@@ -13,6 +13,8 @@ final class SyncNoticeUITests: XCTestCase {
         app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
         app.launchEnvironment["AGENDA_DISABLE_CLOUDKIT"] = "1"
         app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES"]
+        // The cloud mark normally waits two minutes; here it shows at once.
+        app.launchArguments += ["-AgendaPendingMarkAfter", "0"]
         // As on a phone past its first run: no Learn Agenda offer at the bottom.
         app.launchArguments += ["-agenda.tutorial.offerDismissed", "YES"]
         if let appearance = ProcessInfo.processInfo.environment["AGENDA_UITEST_APPEARANCE"] {

@@ -97,8 +97,10 @@ enum AgendaRowTint {
 /// Everything a row needs to act on its todo, decided by the card.
 struct AgendaTodoRowContext {
     let projectPending: Bool
-    /// A change to it is still waiting for the Mac (shows the cloud mark).
+    /// A change to it is still waiting for the Mac.
     let pending: Bool
+    /// It has waited longer than usual (shows the cloud mark).
+    let waiting: Bool
     let pendingCreate: Bool
     /// It can't take another edit yet: see MobileAgendaStore.statusLockedTodoIDs.
     let locked: Bool
@@ -122,7 +124,8 @@ struct AgendaTodoRowView: View {
     let node: AgendaTodoNode
     let depth: Int
     let context: AgendaTodoRowContext
-    @State private var dropTargeted = false
+    @State private var drop = AgendaRowDropState()
+    @State private var height = AgendaRowHeight()
 
     private var todo: TodoViewValue { node.todo }
     private var canChangeStatus: Bool { !context.locked }
@@ -160,29 +163,105 @@ struct AgendaTodoRowView: View {
                 Rectangle().fill(bar).frame(width: max(2, scale.s(3)))
             }
         }
-        .overlay(alignment: .top) {
-            if dropTargeted {
-                Rectangle()
-                    .fill(AgendaPalette.accent)
-                    .frame(height: max(2, scale.s(2.5)))
+        .overlay {
+            if drop.nests {
+                RoundedRectangle(cornerRadius: scale.s(6))
+                    .fill(AgendaPalette.accent.opacity(0.12))
+                    .strokeBorder(AgendaPalette.accent, lineWidth: max(1.5, scale.s(2)))
+                    .padding(scale.s(2))
             }
         }
         .overlay(alignment: .bottom) {
             Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
         }
         .opacity(todo.completed ? 0.5 : 1)
+        .modifier(AgendaDraggedRowFade(drag: board.drag, todoID: todo.id))
         .contentShape(Rectangle())
         .tutorialAnchor(TutorialAnchorID.row + todo.id)
         .contextMenu { menu }
-        .modifier(AgendaRowDrag(todo: todo, enabled: canMove))
-        .dropDestination(for: String.self) { values, _ in
-            guard let moved = values.first, moved != todo.id, canMove else {
-                return false
-            }
-            return move(moved, intent: .before(todo.id))
-        } isTargeted: { targeted in
-            dropTargeted = targeted && canMove
+        .modifier(AgendaRowDrag(todo: todo, drag: board.drag, height: height, enabled: canMove))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [height] in
+            height.value = $0
         }
+        // The gap belongs to the row, so the finger over it is still here.
+        .padding(.top, drop.gap == .top ? gapHeight : 0)
+        .padding(.bottom, drop.gap == .bottom ? gapHeight : 0)
+        .background(drop.gap == nil ? Color.clear : AgendaPalette.accentSoft)
+        .onDrop(of: [.agendaTodo], delegate: AgendaRowDropDelegate(
+            drag: board.drag,
+            todoID: todo.id,
+            height: height,
+            canNest: !todo.completed,
+            state: $drop,
+            allows: { canDrop($0, $1) },
+            drop: { movedID, zone in
+                // On itself: put back where it was.
+                guard movedID != todo.id else { return false }
+                guard inSameList(movedID, zone) else {
+                    board.showToast("Others… lists what someone else is responsible for")
+                    return false
+                }
+                if zone == .inside { board.expandedTodoIDs.insert(todo.id) }
+                return sync.dropTodo(
+                    movedID, in: todo.projectID, intent: intent(for: zone), board: board
+                )
+            }
+        ))
+        .modifier(AgendaClosedWhileDragged(drag: board.drag, todoID: todo.id))
+    }
+
+    // MARK: Drag and drop
+
+    private var gapHeight: CGFloat { board.drag.liftedHeight }
+
+    private func intent(for zone: AgendaRowDropZone) -> AgendaStructureDropIntent {
+        switch zone {
+        case .above: return .before(todo.id)
+        case .inside: return .childOf(todo.id)
+        case .below:
+            // Right below a todo with its sub-items open is their top.
+            if board.expandedTodoIDs.contains(todo.id), let first = node.children.first {
+                return .before(first.id)
+            }
+            return .after(todo.id)
+        }
+    }
+
+    /// The main list and Others… are drawn apart by who is responsible, so
+    /// a top-level todo can't be dropped from one into the other.
+    private func inSameList(_ movedID: String, _ zone: AgendaRowDropZone) -> Bool {
+        guard zone != .inside, context.parent == nil,
+              let moved = sync.store.todos.first(where: { $0.id == movedID })
+        else { return true }
+        if case .before(todo.id) = intent(for: zone) {} else if case .after = intent(for: zone) {} else {
+            return true
+        }
+        return moved.owner.isEmpty == todo.owner.isEmpty
+    }
+
+    private func canDrop(_ movedID: String, _ zone: AgendaRowDropZone) -> Bool {
+        guard inSameList(movedID, zone) else { return false }
+        do {
+            _ = try AgendaStructurePlanner.plan(
+                todos: sync.store.todos.filter { $0.projectID == todo.projectID },
+                movedID: movedID,
+                intent: intent(for: zone)
+            )
+            return true
+        } catch {
+            return error as? AgendaStructurePlannerError == .noChange
+        }
+    }
+
+    private func addHere(_ place: AgendaInlineAdd.Place) {
+        switch place {
+        case let .under(id):
+            board.expandedTodoIDs.insert(id)
+        case .below:
+            // Past the card's first few, the new row would be out of sight.
+            if context.parent == nil { board.showAllProjectIDs.insert(todo.projectID) }
+        }
+        board.inlineAdd = AgendaInlineAdd(projectID: todo.projectID, place: place)
     }
 
     // MARK: Check
@@ -270,7 +349,7 @@ struct AgendaTodoRowView: View {
             || todo.deadline != nil
             || (calendarOn && todo.scheduledDate != nil)
             || !todo.notes.isEmpty
-            || context.pending
+            || context.waiting
     }
 
     private var accessories: some View {
@@ -305,7 +384,7 @@ struct AgendaTodoRowView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Notes")
             }
-            if context.pending {
+            if context.waiting {
                 AgendaPendingMark(size: scale.s(11))
             }
         }
@@ -403,6 +482,17 @@ struct AgendaTodoRowView: View {
         }
         if canMove {
             Section {
+                Button("Add Sub-item", systemImage: "text.badge.plus") {
+                    addHere(.under(todo.id))
+                }
+                // (A new todo is the person's own, so not in Others….)
+                if context.parent != nil || todo.owner.isEmpty {
+                    Button("Add Below", systemImage: "plus") {
+                        addHere(.below(todo.id))
+                    }
+                }
+            }
+            Section {
                 if context.previousSiblingID != nil {
                     Button("Move Up", systemImage: "arrow.up") {
                         _ = move(todo.id, intent: .before(context.previousSiblingID!))
@@ -492,29 +582,9 @@ struct AgendaTodoRowView: View {
 
     @discardableResult
     private func move(_ movedID: String, intent: AgendaStructureDropIntent) -> Bool {
-        guard
-            let moved = sync.store.todos.first(where: { $0.id == movedID }),
-            moved.projectID == todo.projectID,
-            !moved.completed
-        else {
-            board.showToast("Todos move within their own project")
-            return false
+        withAnimation(.snappy(duration: 0.28)) {
+            sync.dropTodo(movedID, in: todo.projectID, intent: intent, board: board)
         }
-        do {
-            _ = try AgendaStructurePlanner.plan(
-                todos: sync.store.todos.filter { $0.projectID == todo.projectID },
-                movedID: movedID,
-                intent: intent
-            )
-        } catch AgendaStructurePlannerError.noChange {
-            return false
-        } catch {
-            board.showToast(error.localizedDescription)
-            return false
-        }
-        AgendaHaptics.tap()
-        sync.moveTodo(projectID: todo.projectID, todoID: movedID, intent: intent)
-        return true
     }
 
     private func openDetails() {
@@ -561,13 +631,44 @@ struct AgendaTodoRowView: View {
     }
 }
 
+/// The dragged todo's own row, faint while it's over a place to land.
+private struct AgendaDraggedRowFade: ViewModifier {
+    let drag: AgendaTodoDrag
+    let todoID: String
+
+    func body(content: Content) -> some View {
+        content.opacity(drag.movingID == todoID ? 0.35 : 1)
+    }
+}
+
+/// The dragged todo's row (or its open sub-items) closed up while the todo
+/// is over another row.
+struct AgendaClosedWhileDragged: ViewModifier {
+    let drag: AgendaTodoDrag
+    let todoID: String
+
+    func body(content: Content) -> some View {
+        let closed = drag.closedID == todoID
+        content
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(height: closed ? 0 : nil, alignment: .top)
+            .clipped()
+            .opacity(closed ? 0 : 1)
+            .allowsHitTesting(!closed)
+    }
+}
+
 private struct AgendaRowDrag: ViewModifier {
     let todo: TodoViewValue
+    let drag: AgendaTodoDrag
+    let height: AgendaRowHeight
     let enabled: Bool
 
     func body(content: Content) -> some View {
         if enabled {
-            content.draggable(todo.id) {
+            content.onDrag {
+                drag.lift(todo.id, height: height.value)
+            } preview: {
                 Text(todo.text)
                     .font(.subheadline)
                     .lineLimit(2)

@@ -13,6 +13,8 @@ final class ShakeUndoUITests: XCTestCase {
         app.launchEnvironment["AGENDA_PREVIEW_DATA"] = "1"
         app.launchEnvironment["AGENDA_DISABLE_CLOUDKIT"] = "1"
         app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES"]
+        // The cloud mark normally waits two minutes; here it shows at once.
+        app.launchArguments += ["-AgendaPendingMarkAfter", "0"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
     }
@@ -142,8 +144,7 @@ final class ShakeUndoUITests: XCTestCase {
         undoButton().tap()
         XCTAssertTrue(notes.waitForExistence(timeout: 3), "the undo shows at once")
         // Drag it to the top straight away.
-        notes.press(forDuration: 0.6, thenDragTo: review, withVelocity: .slow,
-                    thenHoldForDuration: 0.6)
+        drag(notes, above: review)
         XCTAssertTrue(waitUntil { notes.frame.minY < review.frame.minY }, "the drag shows at once")
         XCTAssertFalse(app.staticTexts["Wait for the current structure change to finish."].exists)
         shot("undo-then-drag")
@@ -158,12 +159,10 @@ final class ShakeUndoUITests: XCTestCase {
         let notes = app.staticTexts["Write the release notes"]
         let review = app.staticTexts["Review iOS board on physical iPhone"]
         let harden = app.staticTexts["Harden broad CloudKit editing"]
-        notes.press(forDuration: 0.6, thenDragTo: review, withVelocity: .slow,
-                    thenHoldForDuration: 0.6)
+        drag(notes, above: review)
         XCTAssertTrue(waitUntil { notes.frame.minY < review.frame.minY })
         // No Mac answers in preview: the first move is still on its way.
-        harden.press(forDuration: 0.6, thenDragTo: notes, withVelocity: .slow,
-                     thenHoldForDuration: 0.6)
+        drag(harden, above: notes)
         XCTAssertTrue(waitUntil { harden.frame.minY < notes.frame.minY }, "the second drag shows at once")
         XCTAssertTrue(notes.frame.minY < review.frame.minY)
         shot("drag-twice")
@@ -260,6 +259,15 @@ final class ShakeUndoUITests: XCTestCase {
             return XCTFail("notify_post unavailable")
         }
         _ = unsafeBitCast(symbol, to: NotifyPost.self)("com.apple.UIKit.SimulatorShake")
+    }
+
+    /// Onto the top edge of a row: just above it. (Its middle makes a sub-item.)
+    private func drag(_ row: XCUIElement, above target: XCUIElement) {
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(
+            forDuration: 0.6,
+            thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0)),
+            withVelocity: .slow, thenHoldForDuration: 0.6
+        )
     }
 
     private func undoButton() -> XCUIElement {

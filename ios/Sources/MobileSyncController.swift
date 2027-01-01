@@ -540,9 +540,15 @@ final class MobileSyncController: ObservableObject {
     }
 
     /// Returns the new todo's id (Learn Agenda follows the todos it asks
-    /// the person to add).
+    /// the person to add). With `place`, it goes there rather than on top
+    /// of the main list: the add is followed by a move, which waits on the
+    /// phone until the Mac has the todo.
     @discardableResult
-    func createTodo(projectID: String, text: String) -> String? {
+    func createTodo(
+        projectID: String,
+        text: String,
+        at place: AgendaStructureDropIntent? = nil
+    ) -> String? {
         let before = store.pendingCreateTodoIDs
         submit(statusText: "Creating todo…") {
             try self.store.makeCreateTodoMutation(
@@ -550,7 +556,12 @@ final class MobileSyncController: ObservableObject {
                 text: text
             )
         }
-        return store.pendingCreateTodoIDs.subtracting(before).first
+        let created = store.pendingCreateTodoIDs.subtracting(before).first
+        if let created, let place {
+            // Not its own step to undo: the person only added a todo.
+            moveTodo(projectID: projectID, todoID: created, intent: place, undoable: false)
+        }
+        return created
     }
 
     func editTodo(todoID: String, text: String) {
@@ -668,8 +679,9 @@ final class MobileSyncController: ObservableObject {
         }
     }
 
-    /// Push deferred store changes to the UI now, even mid-typing (used
-    /// after the person's own edit, so it shows while the keyboard stays up).
+    /// Push deferred store changes to the UI now, even mid-typing. Every
+    /// change the person makes here calls this: only news from the Mac
+    /// waits for them to finish typing.
     func refreshUI() {
         objectWillChange.send()
     }
@@ -696,7 +708,8 @@ final class MobileSyncController: ObservableObject {
     func moveTodo(
         projectID: String,
         todoID: String,
-        intent: AgendaStructureDropIntent
+        intent: AgendaStructureDropIntent,
+        undoable: Bool = true
     ) {
         let before = store.todos.filter { $0.projectID == projectID }
         let plan: AgendaStructurePlan
@@ -711,7 +724,7 @@ final class MobileSyncController: ObservableObject {
             updates: plan.updates,
             pendingTodoIDs: plan.pendingTodoIDs,
             statusText: "Saving structure…"
-        ) else { return }
+        ), undoable else { return }
         let text = before.first { $0.id == todoID }?.text
         registerStructureUndo(
             projectID: projectID,
@@ -740,6 +753,7 @@ final class MobileSyncController: ObservableObject {
                 return
             }
             status = "Deleted — goes to your Mac after the change before it"
+            refreshUI()
             registerRestoreUndo(todoID: todoID, name: name)
             sendQueuedChanges()
             return
@@ -766,6 +780,7 @@ final class MobileSyncController: ObservableObject {
             return
         }
         status = "Bringing the todo back…"
+        refreshUI()
         registerUndo(name: undoName, waitMessage: { [weak self] in
             guard let self else { return nil }
             return self.store.restoreIntents().contains(where: {
@@ -829,6 +844,7 @@ final class MobileSyncController: ObservableObject {
             return false
         }
         status = "Saved — goes to your Mac after the change before it"
+        refreshUI()
         sendQueuedChanges()
         return true
     }
@@ -843,13 +859,12 @@ final class MobileSyncController: ObservableObject {
     ) {
         guard !inverse.isEmpty else { return }
         let ids = Set(inverse.map(\.stableID))
-        let scope = pendingTodoIDs.union(ids)
         registerUndo(name: name, waitMessage: { [weak self] in
             guard let self else { return nil }
             return ids.allSatisfy { id in self.store.todos.contains { $0.id == id } }
                 ? nil : "Can’t undo: that todo is no longer on the board"
         }) { target in
-            target.moveBack(projectID: projectID, targets: inverse, pendingTodoIDs: scope, name: name)
+            target.moveBack(projectID: projectID, targets: inverse, pendingTodoIDs: pendingTodoIDs, name: name)
         }
     }
 
@@ -880,7 +895,7 @@ final class MobileSyncController: ObservableObject {
         let sent = submitStructure(
             projectID: projectID,
             updates: updates,
-            pendingTodoIDs: pendingTodoIDs.union(updates.map(\.stableID)),
+            pendingTodoIDs: pendingTodoIDs,
             statusText: "Undoing…"
         )
         guard sent else {
@@ -1023,6 +1038,7 @@ final class MobileSyncController: ObservableObject {
             return false
         }
         status = "Saved — goes to your Mac after the change before it"
+        refreshUI()
         // The Mac may have it by now: send at once if so.
         sendQueuedChanges()
         return true
@@ -1044,6 +1060,7 @@ final class MobileSyncController: ObservableObject {
             status = "Edit could not be queued: \(error.localizedDescription)"
             return false
         }
+        refreshUI()
         scheduleStandInConfirmation()
         Task {
             if engine == nil {
@@ -1073,6 +1090,7 @@ final class MobileSyncController: ObservableObject {
         replacement: (record: CKRecord, replacedRecordID: CKRecord.ID)
     ) {
         status = statusText
+        refreshUI()
         scheduleStandInConfirmation()
         Task {
             if engine == nil {
