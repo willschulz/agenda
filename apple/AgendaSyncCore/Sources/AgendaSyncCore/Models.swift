@@ -457,6 +457,10 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
     /// empty) means the Mac accepts `scheduled_date` in the phone's scalar
     /// edits; older Macs omit it and refuse the field.
     public let scheduledDates: [String: String]?
+    /// Whether the Mac accepts `note_edits` (new and rewritten todo notes)
+    /// in the phone's scalar edits. Optional: older Macs omit it and refuse
+    /// the field, so the phone shows notes read-only.
+    public let noteEdits: Bool?
 
     public init(
         schemaVersion: Int = agendaContractSchemaVersion,
@@ -471,7 +475,8 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         touchedTodoIDs: [String]? = nil,
         chainedScalarEdits: Bool? = nil,
         todoNumbers: [String: Int]? = nil,
-        scheduledDates: [String: String]? = nil
+        scheduledDates: [String: String]? = nil,
+        noteEdits: Bool? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.generatedAt = generatedAt
@@ -486,6 +491,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         self.chainedScalarEdits = chainedScalarEdits
         self.todoNumbers = todoNumbers
         self.scheduledDates = scheduledDates
+        self.noteEdits = noteEdits
     }
 
     /// Whether two snapshots say the same thing (ignoring when each was
@@ -502,6 +508,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
             && chainedScalarEdits == other.chainedScalarEdits
             && todoNumbers == other.todoNumbers
             && scheduledDates == other.scheduledDates
+            && noteEdits == other.noteEdits
     }
 
     enum CodingKeys: String, CodingKey {
@@ -518,6 +525,7 @@ public struct AgendaBoardOrderSnapshot: Codable, Hashable, Sendable {
         case chainedScalarEdits = "chained_scalar_edits"
         case todoNumbers = "todo_numbers"
         case scheduledDates = "scheduled_dates"
+        case noteEdits = "note_edits"
     }
 }
 

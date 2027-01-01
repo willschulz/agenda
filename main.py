@@ -1467,6 +1467,8 @@ def _sync_progress_fields(conn) -> dict[str, Any]:
     # phone's earlier unconfirmed ones (sync_recovery.stale_gap), so the
     # phone may send another change to a todo without waiting.
     fields["chained_scalar_edits"] = True
+    # It also takes note_edits (new and rewritten todo notes) in those edits.
+    fields["note_edits"] = True
     return fields
 
 

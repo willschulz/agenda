@@ -149,6 +149,7 @@ enum TutorialAnchorID {
     static let detailsSave = "details.save"
     static let detailsCancel = "details.cancel"
     static let detailsNumber = "details.number"
+    static let detailsAddNote = "details.addNote"
     static let sampleBanner = "sample.banner"
     static let searchField = "search.field"
     static let searchFirstResult = "search.firstResult"
@@ -176,7 +177,7 @@ enum TutorialAnchorID {
         card, cardHeader, addTodo, projectContext, later, row, check,
         todayDot, dayDetail, more, searchButton, settingsButton,
         projectSheet, projectDone, projectCompleted, detailsDeadline, detailsSave, detailsCancel,
-        detailsNumber, sampleBanner,
+        detailsNumber, detailsAddNote, sampleBanner,
         searchField, searchFirstResult, searchDone,
         settingsBoard, settingsLearn, settingsDone,
         meetingsButton, meetingsRecord, meetingsJoin, meetingsDone, meetingsSensitive,

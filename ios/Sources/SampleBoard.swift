@@ -244,7 +244,8 @@ enum AgendaSampleBoardContent {
                     // Several changes in a row to one todo, as a current Mac allows.
                     chainedScalarEdits: true,
                     // A current Mac takes planned days (the calendar, Labs).
-                    scheduledDates: [:]
+                    scheduledDates: [:],
+                    noteEdits: true
                 )
             )
         } catch {

@@ -470,10 +470,39 @@ final class BoardUITests: XCTestCase {
         app.staticTexts["Harden broad CloudKit editing"].press(forDuration: 1.0)
         app.buttons["Details…"].tap()
         XCTAssertTrue(app.navigationBars["Todo Details"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts[
+        // A button: tapping a note edits it.
+        XCTAssertTrue(app.buttons[
             "Conflicts resolve on the Mac; the phone shows them as Needs Review."
         ].waitForExistence(timeout: 2))
         shot("details")
+        app.buttons["Cancel"].tap()
+    }
+
+    func testAddAndRewriteANote() {
+        let todo = app.staticTexts["Harden broad CloudKit editing"]
+        let old = "Conflicts resolve on the Mac; the phone shows them as Needs Review."
+        todo.press(forDuration: 1.0)
+        app.buttons["Details…"].tap()
+        let add = app.descendants(matching: .any)["details-add-note"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 3))
+        add.tap()
+        add.typeText("Call them first")
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", old)).firstMatch.tap()
+        let field = app.descendants(matching: .any)["details-note-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText(" Checked.")
+        shot("notes-editing")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(todo.waitForExistence(timeout: 3))
+        todo.press(forDuration: 1.0)
+        app.buttons["Details…"].tap()
+        XCTAssertTrue(app.navigationBars["Todo Details"].waitForExistence(timeout: 3))
+        let label = { (text: String) in
+            self.app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        }
+        XCTAssertTrue(label("Call them first").waitForExistence(timeout: 3))
+        XCTAssertTrue(label("Checked.").exists)
+        shot("notes-saved")
         app.buttons["Cancel"].tap()
     }
 

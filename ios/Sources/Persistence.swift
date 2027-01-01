@@ -253,6 +253,9 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
     /// board order carries `scheduled_dates` (even empty). Older Macs
     /// refuse the field, so the phone offers planning only when this is on.
     @Published private(set) var scheduledDatesSupported = false
+    /// Whether the Mac takes note changes from this phone; an older Mac
+    /// refuses them, and the details sheet then only shows notes.
+    @Published private(set) var noteEditsSupported = false
     @Published private(set) var heldDeletionBatch: AgendaHeldDeletionBatch?
     /// The Mac's AI usage (read-only): the dials' readings and the panel.
     @Published private(set) var usageLimits: AgendaUsageLimits?
@@ -380,6 +383,8 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
         scheduledDatesByID = snapshot.scheduledDates ?? [:]
         let daysSupported = snapshot.scheduledDates != nil
         if scheduledDatesSupported != daysSupported { scheduledDatesSupported = daysSupported }
+        let notes = snapshot.noteEdits == true
+        if noteEditsSupported != notes { noteEditsSupported = notes }
     }
 
     private func reloadBoardOrder() {
@@ -1388,7 +1393,12 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 let fields = try? JSONSerialization.jsonObject(with: raw)
                     as? [String: Any]
             else { continue }
+            let notes = AgendaNoteEdit.merged(
+                merged[AgendaNoteEdit.field], fields[AgendaNoteEdit.field]
+            )
             merged.merge(fields) { _, newer in newer }
+            // Each note change is its own: a later one doesn't replace it.
+            if !notes.isEmpty { merged[AgendaNoteEdit.field] = notes }
         }
         if merged["completed"] as? Bool == true {
             merged["in_progress"] = false
@@ -2609,7 +2619,7 @@ final class MobileAgendaStore: ObservableObject, AgendaCloudSyncStore, @unchecke
                 ? payload["deadline"] as? String : current.deadline,
             completedAt: completed == current.completed
                 ? current.completedAt : nil,
-            notes: current.notes,
+            notes: AgendaNoteEdit.applying(payload[AgendaNoteEdit.field], to: current.notes),
             owner: payload["owner"] as? String ?? current.owner,
             brief: current.brief,
             number: current.number,
@@ -3890,7 +3900,8 @@ extension MobileAgendaStore {
                     velGoal: current.velGoal, retireHours: current.retireHours, boardSort: current.boardSort
                 ),
                 touchedTodoIDs: base?.touchedTodoIDs,
-                chainedScalarEdits: base?.chainedScalarEdits
+                chainedScalarEdits: base?.chainedScalarEdits,
+                noteEdits: base?.noteEdits
             ))
         }
         let now = ISO8601DateFormatter().string(from: Date())

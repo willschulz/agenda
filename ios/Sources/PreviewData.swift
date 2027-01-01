@@ -45,7 +45,9 @@ enum AgendaPreviewData {
                 // A current Mac takes planned days (the calendar, Labs); the
                 // todos carry their own, so the map is empty.
                 scheduledDates: UserDefaults.standard.bool(forKey: "AgendaPreviewOldMac")
-                    ? nil : [:]
+                    ? nil : [:],
+                noteEdits: UserDefaults.standard.bool(forKey: "AgendaPreviewOldMac")
+                    ? nil : true
             ))
             AgendaUsagePreviewData.seed(store)
         } catch {

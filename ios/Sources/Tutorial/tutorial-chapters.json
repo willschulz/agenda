@@ -206,6 +206,14 @@
           "body": "The todo's number on your Mac, the one your agents use. Copy Task #… in a todo's touch-and-hold menu copies it, ready to give them."
         },
         {
+          "id": "notes",
+          "onlyIfPresent": "details.addNote",
+          "anchor": "details.addNote",
+          "padding": 6,
+          "title": "Keep notes on it",
+          "body": "Type a note here, or tap one below to change it. The newest is on top, as on your Mac."
+        },
+        {
           "id": "deadline",
           "onStart": "showDeadline",
           "anchor": "details.deadline",
@@ -220,7 +228,7 @@
           "id": "save",
           "anchor": "details.save",
           "title": "Save it",
-          "body": "Cancel drops your edits. Notes added on the Mac show in this sheet too.",
+          "body": "Nothing you changed here, notes included, is kept until you save. Cancel drops it.",
           "doThis": "Tap Save",
           "completeOn": "detailsSaved",
           "param": "{made:todo3}"

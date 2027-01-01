@@ -1616,5 +1616,106 @@ class QueuedPhoneMoveTests(unittest.TestCase):
         )
 
 
+class NoteEditTests(unittest.TestCase):
+    """A phone adds and rewrites todo notes (the board order's note_edits)."""
+
+    setUp = SyncRecoveryScratchTests.setUp
+    tearDown = SyncRecoveryScratchTests.tearDown
+    proposal = SyncRecoveryScratchTests.proposal
+    apply = SyncRecoveryScratchTests.apply
+    chained = SameDeviceChainTests.chained
+
+    OLD = {"ts": "2026-12-01T10:00:00+00:00", "author": "agent", "text": "Old"}
+
+    def set_notes(self, *notes):
+        self.conn.execute(
+            "UPDATE todos SET notes = ? WHERE stable_uuid='todo-1'", (json.dumps(notes),)
+        )
+
+    def notes(self):
+        return json.loads(self.conn.execute(
+            "SELECT notes FROM todos WHERE stable_uuid='todo-1'"
+        ).fetchone()[0])
+
+    def texts(self):
+        return [note["text"] for note in self.notes()]
+
+    def revision(self):
+        return self.conn.execute(
+            "SELECT sync_revision FROM todos WHERE stable_uuid='todo-1'"
+        ).fetchone()[0]
+
+    def note(self, id, text, original=None):
+        value = {"id": id, "ts": "2026-12-31T12:00:00Z", "text": text}
+        return {**value, "original": original} if original else value
+
+    def test_a_new_note_goes_on_top(self):
+        self.set_notes(self.OLD)
+        result = self.apply(self.chained(
+            "m1", 1, {"note_edits": [self.note("n1", " New ")]}, base=self.revision()))
+        self.assertEqual(result["outcome"], "accept")
+        self.assertEqual(self.notes(), [
+            {"ts": "2026-12-31T12:00:00Z", "author": "human", "text": "New"}, self.OLD,
+        ])
+
+    def test_a_rewritten_note_keeps_its_place_time_and_author(self):
+        top = {**self.OLD, "text": "Top"}
+        self.set_notes(top, self.OLD)
+        self.apply(self.chained(
+            "m1", 1, {"note_edits": [self.note("n1", "Better", self.OLD)]}, base=self.revision()))
+        self.assertEqual(self.notes(), [top, {**self.OLD, "text": "Better"}])
+
+    def test_a_note_changed_here_meanwhile_keeps_both(self):
+        self.set_notes(self.OLD)
+        base = self.revision()
+        self.set_notes({**self.OLD, "text": "Changed on the Mac"})
+        result = self.apply(self.chained(
+            "m1", 1, {"note_edits": [self.note("n1", "Changed on the phone", self.OLD)]}, base=base))
+        self.assertEqual(result["outcome"], "accept", "a note change never conflicts")
+        self.assertEqual(self.texts(), ["Changed on the phone", "Changed on the Mac"])
+
+    def test_a_later_edit_carrying_it_again_makes_it_once(self):
+        first = self.note("n1", "One")
+        self.apply(self.chained("m1", 1, {"note_edits": [first]}))
+        self.apply(self.chained(
+            "m2", 2, {"note_edits": [first, self.note("n2", "Two")], "flagged": True}))
+        self.assertEqual(self.texts(), ["Two", "One"])
+
+    def test_carried_again_after_the_mac_changed_it_leaves_the_macs(self):
+        first = self.note("n1", "One")
+        self.apply(self.chained("m1", 1, {"note_edits": [first]}))
+        self.set_notes({**self.notes()[0], "text": "Edited on the Mac"})
+        result = self.apply(self.chained("m2", 2, {"note_edits": [first], "flagged": True}))
+        self.assertEqual(result["outcome"], "accept")
+        self.assertEqual(self.texts(), ["Edited on the Mac"])
+
+    def test_out_of_order_makes_each_once(self):
+        first = self.note("n1", "One")
+        self.apply(self.chained("m2", 2, {"note_edits": [first, self.note("n2", "Two")]}))
+        earlier = self.apply(self.chained("m1", 1, {"note_edits": [first]}))
+        self.assertEqual(earlier["reason"], "superseded")
+        self.assertEqual(self.texts(), ["Two", "One"])
+
+    def test_rewriting_a_note_the_phone_just_added(self):
+        first = self.note("n1", "One")
+        again = self.note("n2", "One, better", {
+            "ts": first["ts"], "author": "human", "text": "One"})
+        self.apply(self.chained("m1", 1, {"note_edits": [first]}))
+        self.apply(self.chained("m2", 2, {"note_edits": [first, again]}))
+        self.assertEqual(self.texts(), ["One, better"])
+
+    def test_malformed_note_edits_change_nothing(self):
+        self.set_notes(self.OLD)
+        for index, bad in enumerate([
+            [], "x", [{}], [self.note("n", "  ")], [{**self.note("n", "a"), "extra": 1}],
+            [{**self.note("n", "a"), "ts": "yesterday"}], [{**self.note("n", "a"), "original": "x"}],
+            [self.note("n", "a" * 50_001)],
+        ]):
+            result = self.apply(self.chained(
+                f"bad-{index}", index + 1, {"note_edits": bad}, base=self.revision()))
+            self.assertEqual(result["reason"], "invalid_payload", bad)
+        self.assertEqual(self.notes(), [self.OLD])
+
+
 if __name__ == "__main__":
     unittest.main()
