@@ -100,11 +100,13 @@ struct AgendaProjectCardView: View {
                 .padding(.horizontal, scale.s(16))
                 .padding(.vertical, scale.s(12))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(AgendaListEndDrop(projectID: projectID))
                 .overlay(alignment: .bottom) {
                     Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
                 }
         } else {
             AgendaTodoTree(
+                projectID: projectID,
                 roots: visible,
                 allSiblings: mainRoots,
                 parent: nil,
@@ -112,6 +114,14 @@ struct AgendaProjectCardView: View {
                 rootForLater: false,
                 projectPending: projectPending
             )
+            if let last = visible.last, !last.children.isEmpty,
+               board.expandedTodoIDs.contains(last.id) {
+                // Below open sub-items, a drop on the last row goes among
+                // them; this strip is the end of the list itself.
+                Color.clear
+                    .frame(height: scale.s(16))
+                    .modifier(AgendaListEndDrop(projectID: projectID))
+            }
             if mainRoots.count > Self.rootLimit {
                 Button {
                     withAnimation(.snappy(duration: 0.25)) {
@@ -166,6 +176,7 @@ struct AgendaProjectCardView: View {
             .accessibilityIdentifier("others-\(projectID)")
             if open {
                 AgendaTodoTree(
+                    projectID: projectID,
                     roots: roots,
                     allSiblings: roots,
                     parent: nil,
@@ -193,6 +204,7 @@ struct AgendaProjectCardView: View {
         )
         if open {
             AgendaTodoTree(
+                projectID: projectID,
                 roots: laterRoots,
                 allSiblings: laterRoots,
                 parent: nil,
@@ -209,6 +221,8 @@ struct AgendaProjectCardView: View {
 struct AgendaTodoTree: View {
     @EnvironmentObject private var sync: MobileSyncController
     @EnvironmentObject private var board: AgendaBoardController
+    @Environment(\.agendaBoardScale) private var scale
+    let projectID: String
     let roots: [AgendaTodoNode]
     /// Every sibling (roots may be a shortened prefix of these).
     let allSiblings: [AgendaTodoNode]
@@ -219,10 +233,82 @@ struct AgendaTodoTree: View {
     let rootForLater: Bool
     let projectPending: Bool
 
+    /// A row of the list: a todo, or the blank row for a new one. One list,
+    /// so the blank row keeps the keyboard as it moves down it.
+    private enum Item: Identifiable {
+        case todo(AgendaTodoNode)
+        case add(AgendaInlineAdd)
+
+        var id: String {
+            switch self {
+            case let .todo(node): node.id
+            case .add: "inline-add"
+            }
+        }
+    }
+
+    private var items: [Item] {
+        var items = roots.map(Item.todo)
+        guard let adding = board.inlineAdd else { return items }
+        switch adding.place {
+        case let .under(id):
+            if id == parent?.id { items.append(.add(adding)) }
+        case let .below(id):
+            if let index = roots.firstIndex(where: { $0.id == id }) {
+                items.insert(.add(adding), at: index + 1)
+            }
+        }
+        return items
+    }
+
+    private var addingHere: Bool {
+        guard let parent else { return false }
+        return board.inlineAdd?.place == .under(parent.id)
+    }
+
     var body: some View {
         // Moves only consider open siblings, as the structure planner does.
         let openSiblings = allSiblings.filter { !$0.todo.completed }.map(\.id)
-        ForEach(roots) { node in
+        ForEach(items) { item in
+            switch item {
+            case let .todo(node):
+                row(node, openSiblings: openSiblings)
+            case let .add(adding):
+                AgendaInlineAddRow(adding: adding, depth: depth)
+            }
+        }
+        if let parent, !parent.todo.completed, !addingHere {
+            addSubItemButton(parent)
+        }
+    }
+
+    /// The quiet last line of an open sub-item list.
+    private func addSubItemButton(_ parent: AgendaTodoNode) -> some View {
+        Button {
+            board.inlineAdd = AgendaInlineAdd(projectID: projectID, place: .under(parent.id))
+        } label: {
+            HStack(spacing: 0) {
+                Image(systemName: "plus")
+                    .font(scale.font(11, weight: .semibold))
+                    .frame(width: scale.s(42))
+                Text("Add sub-item…")
+                    .font(scale.font(13))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(AgendaPalette.faint)
+            .padding(.vertical, scale.s(8))
+            .padding(.leading, scale.s(CGFloat(min(depth, 4)) * 18))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(AgendaPalette.softBorder).frame(height: 1)
+        }
+        .accessibilityIdentifier("add-sub-item-\(parent.id)")
+    }
+
+    @ViewBuilder
+    private func row(_ node: AgendaTodoNode, openSiblings: [String]) -> some View {
             let index = openSiblings.firstIndex(of: node.id)
             AgendaTodoRowView(
                 node: node,
@@ -230,6 +316,7 @@ struct AgendaTodoTree: View {
                 context: AgendaTodoRowContext(
                     projectPending: projectPending,
                     pending: sync.store.pendingTodoIDs.contains(node.id),
+                    waiting: sync.store.waitingTodoIDs.contains(node.id),
                     pendingCreate: sync.store.pendingCreateTodoIDs.contains(node.id),
                     locked: sync.store.statusLockedTodoIDs.contains(node.id),
                     previousSiblingID: index.flatMap {
@@ -247,12 +334,15 @@ struct AgendaTodoTree: View {
                     rootForLater: rootForLater
                 )
             )
-            if !node.children.isEmpty, board.expandedTodoIDs.contains(node.id) {
+            if !node.children.isEmpty && board.expandedTodoIDs.contains(node.id)
+                || board.inlineAdd?.place == .under(node.id) {
                 let nextOpenSibling = index.flatMap {
                     $0 + 1 < openSiblings.count ? openSiblings[$0 + 1] : nil
                 }
                 AnyView(
+                    VStack(spacing: 0) {
                     AgendaTodoTree(
+                        projectID: projectID,
                         roots: node.children,
                         allSiblings: node.children,
                         parent: node,
@@ -262,9 +352,10 @@ struct AgendaTodoTree: View {
                         rootForLater: rootForLater,
                         projectPending: projectPending
                     )
+                    }
+                    .modifier(AgendaClosedWhileDragged(drag: board.drag, todoID: node.id))
                 )
             }
-        }
     }
 }
 
@@ -304,18 +395,14 @@ struct AgendaLaterToggle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .dropDestination(for: String.self) { values, _ in
-            guard
-                let movedID = values.first,
-                let moved = sync.store.todos.first(where: { $0.id == movedID }),
-                moved.projectID == projectID,
-                !moved.completed
+        .onDrop(of: [.agendaTodo], delegate: AgendaSlotDropDelegate(
+            drag: board.drag, targeted: $targeted
+        ) { movedID in
+            guard sync.dropTodo(movedID, in: projectID, intent: .root(forLater: true), board: board)
             else { return false }
-            AgendaHaptics.tap()
-            sync.moveTodo(projectID: projectID, todoID: movedID, intent: .root(forLater: true))
             Tutorial.emit("movedToLater", movedID)
             return true
-        } isTargeted: { targeted = $0 }
+        })
         .accessibilityLabel(count > 0 ? "Later, \(count) todos" : "Later, empty")
         .accessibilityIdentifier("later-\(projectID)")
         .tutorialAnchor(TutorialAnchorID.later + projectID)

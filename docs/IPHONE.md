@@ -56,8 +56,10 @@ board** opens made-up projects to try the app on. They stay on the iPhone and
 are never synced. When your real board arrives, the banner at the top says
 so; tap **Open your board**.
 
-A todo marked "waiting for your Mac" means the change is saved on the phone
-and will show on the Mac the next time Agenda there syncs.
+Changes you make on the iPhone show there at once and go to the Mac on their
+own. A todo with a small cloud and an arrow has a change that has waited more
+than two minutes: it's saved on the phone and will show on the Mac the next
+time Agenda there syncs.
 
 ## Meetings
 

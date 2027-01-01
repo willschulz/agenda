@@ -67,8 +67,8 @@
     {
       "id": "todos",
       "title": "Add and finish a todo",
-      "summary": "Add one, start it, finish it, and watch your Mac confirm it.",
-      "wrapUp": "Add, start, finish: the circle does it all, and your Mac confirms each change.",
+      "summary": "Add one, start it, finish it, without waiting for your Mac.",
+      "wrapUp": "Add, start, finish: the circle does it all, and your Mac catches up on its own.",
       "steps": [
         {
           "id": "add",
@@ -85,7 +85,7 @@
           "onStart": "dismissKeyboard",
           "anchor": "board.row.{made:todo1}",
           "title": "Your Mac adds it",
-          "body": "Your phone sends each change to your Mac through your own iCloud, and the Mac puts it on the board. Until then the row shows a small cloud with an arrow.",
+          "body": "Your phone sends each change to your Mac through your own iCloud, and the Mac puts it on the board. You don't have to wait for it. If a change takes more than two minutes, its todo shows a small cloud with an arrow.",
           "ring": "steady",
           "completeOn": "macConfirmed",
           "param": "{made:todo1}"
@@ -107,7 +107,7 @@
           "padding": 5,
           "waitsForMac": "{made:todo1}",
           "title": "Finish it",
-          "body": "Tap again when it's done. No need to wait for your Mac: the cloud stays until it has every change, even if it's asleep right now.",
+          "body": "Tap again when it's done. No need to wait for your Mac, even if it's asleep right now: changes are saved here and go out when it's back.",
           "doThis": "Tap the circle again",
           "completeOn": "todoCompleted",
           "param": "{made:todo1}"
@@ -160,7 +160,13 @@
           "id": "bring-back",
           "anchor": "board.row.{made:todo2}",
           "title": "Bring it back any time",
-          "body": "Touch and hold a parked todo and choose Move to Main List. You can also drag a todo onto Later… to park it, or onto another todo to put it just above."
+          "body": "Touch and hold a parked todo and choose Move to Main List. You can also drag a todo onto Later… to park it."
+        },
+        {
+          "id": "drag",
+          "anchor": "board.row.{made:todo2}",
+          "title": "Move and add right where you want",
+          "body": "Touch and hold a todo, then drag: a gap opens where it will land. Drop it on the middle of another todo to make it a sub-item. Add Below and Add Sub-item, in the touch-and-hold menu, open a blank row in place."
         }
       ]
     },
@@ -448,7 +454,7 @@
           "id": "home-base",
           "anchor": "header.more",
           "title": "Your Mac is home base",
-          "body": "Your board lives on your Mac, and this iPhone shows it through your own iCloud, offline too. While changes wait for the Mac, ⋯ turns into a cloud. New projects and rows are made on the Mac."
+          "body": "Your board lives on your Mac, and this iPhone shows it through your own iCloud, offline too. Changes you make while it's asleep are saved here and sent when it's back. New projects and rows are made on the Mac."
         },
         {
           "id": "refresh",

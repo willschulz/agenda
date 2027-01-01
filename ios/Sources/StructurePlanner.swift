@@ -21,6 +21,7 @@ struct AgendaStructurePlan: Hashable {
 
 enum AgendaStructureDropIntent: Hashable {
     case before(String)
+    case after(String)
     case childOf(String)
     case root(forLater: Bool)
 }
@@ -87,15 +88,21 @@ enum AgendaStructurePlanner {
         let oldGroup = group(for: moved)
         let newParent: String?
         let insertionTarget: String?
+        var insertsAfter = false
         let newRootLater: Bool?
         switch intent {
-        case let .before(targetID):
+        case let .before(targetID), let .after(targetID):
             guard targetID != movedID else {
                 throw AgendaStructurePlannerError.noChange
             }
-            guard openIDs.contains(targetID), let target = states[targetID] else {
+            // A finished todo still shown in the list is a place too.
+            guard let target = states[targetID] else {
                 throw AgendaStructurePlannerError.missingTodo
             }
+            if let parent = target.parentID, !openIDs.contains(parent), parent != moved.parentID {
+                throw AgendaStructurePlannerError.missingTodo
+            }
+            if case .after = intent { insertsAfter = true }
             guard target.projectID == moved.projectID else {
                 throw AgendaStructurePlannerError.crossProject
             }
@@ -154,7 +161,13 @@ enum AgendaStructurePlanner {
             if siblingGroup == newGroup {
                 if let insertionTarget,
                    let index = siblings.firstIndex(of: insertionTarget) {
-                    siblings.insert(movedID, at: index)
+                    siblings.insert(movedID, at: insertsAfter ? index + 1 : index)
+                } else if let insertionTarget, let target = initialStates[insertionTarget] {
+                    // Next to a finished todo: after the open ones above it.
+                    let above = siblings.count(where: { id in
+                        initialStates[id].map { stateOrder($0, target) } ?? false
+                    })
+                    siblings.insert(movedID, at: above)
                 } else {
                     siblings.append(movedID)
                 }

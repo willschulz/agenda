@@ -568,19 +568,17 @@ struct AgendaTopBar: View {
         }
     }
 
-    /// Offline is not trouble: changes wait, and the rows' cloud marks show them.
+    /// Offline is not trouble: changes wait, and its button says how many.
     private var syncTrouble: Bool {
         sync.store.lastError != nil
             || sync.store.syncNotice?.isProblem == true
             || (!offline && sync.store.stalledPendingMutationCount > 0)
     }
 
-    /// The "…" shows sync trouble or unsent changes while the buttons are away.
+    /// The "…" shows sync trouble while the buttons are away. Changes on
+    /// their way as usual are not trouble, and show nothing.
     private var collapsedIcon: String {
         if syncTrouble { return "exclamationmark.icloud" }
-        // Offline has its own button beside this one.
-        if offline { return "ellipsis" }
-        if sync.store.pendingMutationCount > 0 { return "arrow.triangle.2.circlepath.icloud" }
         return "ellipsis"
     }
 

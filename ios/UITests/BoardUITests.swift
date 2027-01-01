@@ -13,6 +13,8 @@ final class BoardUITests: XCTestCase {
         // Unsigned simulator builds have no iCloud entitlement.
         app.launchEnvironment["AGENDA_DISABLE_CLOUDKIT"] = "1"
         app.launchArguments += ["-AgendaResetBoardState", "YES", "-AgendaNoPulse", "YES"]
+        // The cloud mark normally waits two minutes; here it shows at once.
+        app.launchArguments += ["-AgendaPendingMarkAfter", "0"]
         app.launch()
         XCTAssertTrue(app.staticTexts["Write the release notes"].waitForExistence(timeout: 10))
     }
